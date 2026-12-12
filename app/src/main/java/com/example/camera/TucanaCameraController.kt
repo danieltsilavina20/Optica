@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Range
 import android.view.Surface
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
@@ -32,9 +33,11 @@ import com.example.camera.model.LogLevel
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -237,7 +240,10 @@ class TucanaCameraController(
         onSessionState(SessionVisualState.Opening(node.id))
         onLog(logEntry(node.id, LogLevel.INFO, "Fermeture session précédente et ouverture ID ${node.id}…"))
 
-        closeInternalLocked()
+        val closedPrevious = closeInternalLocked()
+        if (closedPrevious) {
+            delay(140L)
+        }
 
         val previewSize = node.selectedPreviewSize
         val captureSize = node.selectedCaptureSize ?: previewSize
@@ -282,6 +288,7 @@ class TucanaCameraController(
 
             if (generation.get() != currentGen) {
                 openedDevice.close()
+                withTimeoutOrNull(2500L) { closedSignal.await() }
                 return@withLock Result.failure(IllegalStateException("Ouverture annulée par un changement d'ID"))
             }
 
@@ -303,12 +310,45 @@ class TucanaCameraController(
             )
             activeImageReader = imageReader
 
-            val session = createSessionAwait(
+            val sessionParamRequest = buildSafeRequest(
                 device = openedDevice,
-                outputs = listOf(previewSurface, imageReader.surface),
-            )
+                template = CameraDevice.TEMPLATE_PREVIEW,
+                node = node,
+                requestKeySet = requestKeySet,
+                chars = chars,
+                targets = emptyList(),
+            ).build()
+
+            var previewOnlyMode = false
+            val session = try {
+                createSessionAwait(
+                    device = openedDevice,
+                    outputs = listOf(previewSurface, imageReader.surface),
+                    sessionParameters = sessionParamRequest,
+                )
+            } catch (primaryErr: Throwable) {
+                val idInt = node.id.toIntOrNull() ?: -1
+                if (idInt >= 6 && generation.get() == currentGen) {
+                    onLog(
+                        logEntry(
+                            node.id,
+                            LogLevel.WARN,
+                            "Session Preview+JPEG refusée sur ID logique ${node.id}, tentative Preview seul…",
+                        ),
+                    )
+                    previewOnlyMode = true
+                    runCatching { imageReader.close() }
+                    activeImageReader = null
+                    createSessionAwait(
+                        device = openedDevice,
+                        outputs = listOf(previewSurface),
+                        sessionParameters = sessionParamRequest,
+                    )
+                } else {
+                    throw primaryErr
+                }
+            }
             if (generation.get() != currentGen) {
-                runCatching { session.close() }
                 closeInternalLocked()
                 return@withLock Result.failure(IllegalStateException("Session annulée"))
             }
@@ -369,14 +409,19 @@ class TucanaCameraController(
                 logEntry(
                     node.id,
                     LogLevel.SUCCESS,
-                    "Streaming actif: Preview=${previewSize.label}, JPEG=${captureSize.label}, ZSL=${if (node.supportsZslControl) "OFF" else "N/A"}",
+                    "Streaming actif: Preview=${previewSize.label}, JPEG=${if (previewOnlyMode) "N/A (Preview seul)" else captureSize.label}, ZSL=${if (node.supportsZslControl) "OFF" else "N/A"}",
                 ),
             )
             onSessionState(SessionVisualState.Streaming(node.id, previewSize))
             Result.success(previewSize)
         } catch (t: Throwable) {
             closeInternalLocked()
-            val detail = "${t::class.java.simpleName}: ${t.message ?: "échec ouverture"}"
+            val idInt = node.id.toIntOrNull() ?: -1
+            val detail = if (idInt >= 6 && t.message?.contains("onConfigureFailed") == true) {
+                "Caméra logique Xiaomi (#${node.id}) refusée en mode Camera2 standard (nécessite opmode propriétaire MIUI)."
+            } else {
+                "${t::class.java.simpleName}: ${t.message ?: "échec ouverture"}"
+            }
             onLog(logEntry(node.id, LogLevel.ERROR, detail))
             onSessionState(SessionVisualState.Error(node.id, "Échec ouverture ID ${node.id}", detail))
             Result.failure(t)
@@ -556,40 +601,44 @@ class TucanaCameraController(
         cameraThread.quitSafely()
     }
 
-    private suspend fun closeInternalLocked() {
+    private suspend fun closeInternalLocked(): Boolean = withContext(NonCancellable) {
         pendingCaptureDeferred?.cancel()
         pendingCaptureDeferred = null
 
         val session = activeSession
-        activeSession = null
-        if (session != null) {
-            runCatching { session.stopRepeating() }
-            runCatching { session.abortCaptures() }
-            runCatching { session.close() }
-        }
-
         val reader = activeImageReader
-        activeImageReader = null
-        runCatching { reader?.close() }
-
         val surface = activePreviewSurface
-        activePreviewSurface = null
-        runCatching { surface?.release() }
-
         val device = activeDevice
         val closedDeferred = activeClosedDeferred
+
+        activeSession = null
+        activeImageReader = null
+        activePreviewSurface = null
         activeDevice = null
         activeClosedDeferred = null
         activeNode = null
         activeCharacteristics = null
         activeSupportedRequestKeys = emptySet()
 
+        val hadDevice = device != null
+        if (session != null) {
+            runCatching { session.stopRepeating() }
+        }
+
+        // CRITICAL for QCOM CamX (especially ov08a10 Tele 5x OIS):
+        // Close CameraDevice and wait for onClosed() BEFORE releasing output Surfaces/ImageReader,
+        // and avoid abortCaptures() which triggers a 30s CamX OIS/IFE flush timeout.
         if (device != null) {
             runCatching { device.close() }
             if (closedDeferred != null) {
-                withTimeoutOrNull(2500L) { closedDeferred.await() }
+                withTimeoutOrNull(3500L) { closedDeferred.await() }
             }
         }
+
+        runCatching { session?.close() }
+        runCatching { reader?.close() }
+        runCatching { surface?.release() }
+        hadDevice
     }
 
     @SuppressLint("MissingPermission")
@@ -641,6 +690,7 @@ class TucanaCameraController(
     private suspend fun createSessionAwait(
         device: CameraDevice,
         outputs: List<Surface>,
+        sessionParameters: CaptureRequest? = null,
     ): CameraCaptureSession {
         val deferred = CompletableDeferred<CameraCaptureSession>()
         val callback = object : CameraCaptureSession.StateCallback() {
@@ -664,7 +714,11 @@ class TucanaCameraController(
                 configs,
                 cameraExecutor,
                 callback,
-            )
+            ).apply {
+                if (sessionParameters != null) {
+                    this.sessionParameters = sessionParameters
+                }
+            }
             device.createCaptureSession(sessionConfig)
         } else {
             device.createCaptureSession(outputs, callback, cameraHandler)
@@ -701,6 +755,12 @@ class TucanaCameraController(
             builder.set(CaptureRequest.CONTROL_AE_MODE, aeMode)
         }
 
+        val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
+        val safeFps = selectSafeFpsRange(fpsRanges)
+        if (safeFps != null && requestKeySet.contains(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE.name)) {
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, safeFps)
+        }
+
         val awbModes = chars.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toList().orEmpty()
         if (awbModes.contains(CaptureRequest.CONTROL_AWB_MODE_AUTO) &&
             requestKeySet.contains(CaptureRequest.CONTROL_AWB_MODE.name)
@@ -708,7 +768,21 @@ class TucanaCameraController(
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         }
 
+        if (node.hasOis && requestKeySet.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE.name)) {
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON,
+            )
+        }
+
         return builder
+    }
+
+    private fun selectSafeFpsRange(ranges: List<Range<Int>>): Range<Int>? {
+        if (ranges.isEmpty()) return null
+        return ranges.firstOrNull { it.lower <= 15 && it.upper == 30 }
+            ?: ranges.firstOrNull { it.upper == 30 }
+            ?: ranges.firstOrNull()
     }
 
     private fun extractTelemetry(

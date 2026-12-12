@@ -30,6 +30,55 @@ object TucanaRoleClassifier {
         hasOis: Boolean,
         capabilities: List<String>,
     ): RoleClassification {
+        // On tucana, IDs 6..14 are Xiaomi/CamX logical or Type-6 cameras (even when LOGICAL_MULTI_CAM bit is omitted)
+        when (id) {
+            "6" -> return RoleClassification(
+                shortBadge = "SAT#6",
+                displayName = "Logique SAT #6",
+                tucanaHint = "CamX role 60 • Zoom logique 1–50x (MIUI)",
+            )
+            "7" -> return RoleClassification(
+                shortBadge = "Bokeh#7",
+                displayName = "Dual Bokeh #7",
+                tucanaHint = "CamX role 61 • Dual Bokeh logique (MIUI)",
+            )
+            "8" -> return RoleClassification(
+                shortBadge = "SAT#8",
+                displayName = "Logique SAT #8",
+                tucanaHint = "CamX role 62 • Zoom logique 1–50x (MIUI)",
+            )
+            "9" -> return RoleClassification(
+                shortBadge = "Bokeh#9",
+                displayName = "Dual Bokeh #9",
+                tucanaHint = "CamX role 63 • Dual Bokeh logique (MIUI)",
+            )
+            "10" -> return RoleClassification(
+                shortBadge = "SAT#10",
+                displayName = "Logique SAT #10",
+                tucanaHint = "CamX role 120 • Zoom logique 1–50x (MIUI)",
+            )
+            "11" -> return RoleClassification(
+                shortBadge = "SAT#11",
+                displayName = "Logique SAT #11",
+                tucanaHint = "CamX role 180 • Zoom logique 1–50x (MIUI)",
+            )
+            "12" -> return RoleClassification(
+                shortBadge = "Aux#12",
+                displayName = "Spéciale Type6 #12",
+                tucanaHint = "CamX role 100 • logical_camera_type=6",
+            )
+            "13" -> return RoleClassification(
+                shortBadge = "F#13",
+                displayName = "Frontale Type6 #13",
+                tucanaHint = "CamX role 101 • logical_camera_type=6",
+            )
+            "14" -> return RoleClassification(
+                shortBadge = "Aux#14",
+                displayName = "Spéciale Type6 #14",
+                tucanaHint = "CamX role 102 • logical_camera_type=6",
+            )
+        }
+
         if (facing == CameraFacingKind.FRONT) {
             return if (id == "1" || activeWidth >= 3000) {
                 RoleClassification(
@@ -47,21 +96,11 @@ object TucanaRoleClassifier {
         }
 
         if (isLogicalMultiCamera || physicalIds.size > 1) {
-            val isDualBokeh = id == "7" || id == "9" ||
-                (physicalIds.size == 2 && !capabilities.contains("RAW"))
-            return if (isDualBokeh) {
-                RoleClassification(
-                    shortBadge = "Bokeh#$id",
-                    displayName = "Dual Bokeh #$id",
-                    tucanaHint = "Caméra logique Dual Bokeh (${physicalIds.joinToString("+")})",
-                )
-            } else {
-                RoleClassification(
-                    shortBadge = "SAT#$id",
-                    displayName = "Logique SAT #$id",
-                    tucanaHint = "Multi-caméra logique (${physicalIds.joinToString("+").ifEmpty { "HAL CamX" }})",
-                )
-            }
+            return RoleClassification(
+                shortBadge = "Log#$id",
+                displayName = "Multi-Caméra #$id",
+                tucanaHint = "Multi-caméra logique (${physicalIds.joinToString("+").ifEmpty { "HAL CamX" }})",
+            )
         }
 
         // Physical rear sensors on Xiaomi Mi Note 10 (tucana)
@@ -91,21 +130,6 @@ object TucanaRoleClassifier {
                 shortBadge = "5x",
                 displayName = "Téléobjectif 5x OIS",
                 tucanaHint = "ov08a10_tucana • 8MP OIS 8.74mm",
-            )
-            id in listOf("6", "8", "10", "11") -> RoleClassification(
-                shortBadge = "SAT#$id",
-                displayName = "Logique SAT #$id",
-                tucanaHint = "Zoom logique CamX (1–50x)",
-            )
-            id in listOf("7", "9") -> RoleClassification(
-                shortBadge = "Bokeh#$id",
-                displayName = "Dual Bokeh #$id",
-                tucanaHint = "Caméra logique Dual Bokeh",
-            )
-            id in listOf("12", "13", "14") -> RoleClassification(
-                shortBadge = "Aux#$id",
-                displayName = "Caméra Spéciale #$id",
-                tucanaHint = "Flux auxiliaire CamX Type 6",
             )
             else -> RoleClassification(
                 shortBadge = "ID $id",

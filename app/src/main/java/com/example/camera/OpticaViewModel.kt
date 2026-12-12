@@ -159,6 +159,13 @@ class OpticaViewModel(
 
     fun selectCamera(cameraId: String) {
         if (!_uiState.value.hasCameraPermission) return
+        val currentState = _uiState.value
+        if (cameraId == currentState.selectedCameraId &&
+            (currentState.sessionState is SessionVisualState.Streaming ||
+                currentState.sessionState is SessionVisualState.Opening)
+        ) {
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,

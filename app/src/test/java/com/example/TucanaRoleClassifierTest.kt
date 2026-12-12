@@ -72,6 +72,36 @@ class TucanaRoleClassifierTest {
             capabilities = listOf("BACKWARD_COMPATIBLE", "LOGICAL_MULTI_CAM"),
         )
         assertEquals("Bokeh#7", dualBokeh.shortBadge)
+
+        val sat6WithoutLogicalFlag = TucanaRoleClassifier.classify(
+            id = "6",
+            facing = CameraFacingKind.BACK,
+            focalLengthMm = 6.74f,
+            aperture = 1.69f,
+            activeWidth = 6016,
+            activeHeight = 4512,
+            isLogicalMultiCamera = false,
+            physicalIds = emptyList(),
+            minFocusDistance = 10f,
+            hasOis = true,
+            capabilities = listOf("BACKWARD_COMPATIBLE"),
+        )
+        assertEquals("SAT#6", sat6WithoutLogicalFlag.shortBadge)
+
+        val aux12WithoutLogicalFlag = TucanaRoleClassifier.classify(
+            id = "12",
+            facing = CameraFacingKind.BACK,
+            focalLengthMm = 6.74f,
+            aperture = 1.69f,
+            activeWidth = 6016,
+            activeHeight = 4512,
+            isLogicalMultiCamera = false,
+            physicalIds = emptyList(),
+            minFocusDistance = 10f,
+            hasOis = false,
+            capabilities = listOf("BACKWARD_COMPATIBLE"),
+        )
+        assertEquals("Aux#12", aux12WithoutLogicalFlag.shortBadge)
     }
 
     @Test

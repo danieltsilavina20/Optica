@@ -1,0 +1,41 @@
+====================================================
+OPTICA LIVE LOG - XIAOMI MI NOTE 10 (TUCANA)
+====================================================
+Session   : 20261212_191122
+Package   : org.codeaurora.snapcam
+Device    : Xiaomi Mi Note 10 (tucana / sm6150)
+Android   : 17 (SDK 37)
+Build     : CP2A.260605.016
+19:11:23.892 [INFO] [ID:0] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:23.921 [INFO] [ID:1] Détecté (public): Frontale 32MP [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:11:23.947 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:23.968 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:23.979 [INFO] [ID:4] Détecté (public): Macro 2MP [LEVEL_3, Preview=1600×1200, JPEG=1600×1200]
+19:11:23.991 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [LEVEL_3, Preview=1600×1200, JPEG=3264×2448]
+19:11:24.012 [INFO] [ID:6] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.022 [INFO] [ID:7] Détecté (public): Téléobjectif 2x [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.032 [INFO] [ID:8] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.043 [INFO] [ID:9] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.053 [INFO] [ID:10] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.064 [INFO] [ID:11] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.074 [INFO] [ID:12] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.083 [INFO] [ID:13] Détecté (public): Frontale 32MP [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:11:24.094 [INFO] [ID:14] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:11:24.095 [SUCCESS] [ID:-] 15 IDs caméra inventoriés avec succès.
+19:11:24.253 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0…
+19:11:24.799 [SUCCESS] [ID:0] Streaming actif: Preview=1600×1200, JPEG=4032×3024, ZSL=OFF
+19:11:28.450 [INFO] [ID:1] Fermeture session précédente et ouverture ID 1…
+19:11:28.874 [SUCCESS] [ID:1] Streaming actif: Preview=1600×1200, JPEG=3280×2464, ZSL=OFF
+19:11:30.521 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2…
+19:11:30.892 [SUCCESS] [ID:2] Streaming actif: Preview=1600×1200, JPEG=4032×3024, ZSL=OFF
+19:11:32.617 [INFO] [ID:3] Fermeture session précédente et ouverture ID 3…
+19:11:32.945 [SUCCESS] [ID:3] Streaming actif: Preview=1600×1200, JPEG=4032×3024, ZSL=OFF
+19:11:34.744 [INFO] [ID:4] Fermeture session précédente et ouverture ID 4…
+19:11:35.132 [SUCCESS] [ID:4] Streaming actif: Preview=1600×1200, JPEG=1600×1200, ZSL=OFF
+19:11:41.209 [INFO] [ID:4] AF déclenché (35%, 36%)
+19:11:42.334 [INFO] [ID:4] AF déclenché (37%, 32%)
+19:11:44.319 [INFO] [ID:4] AF déclenché (5%, 9%)
+19:11:45.257 [INFO] [ID:4] AF déclenché (43%, 37%)
+19:11:47.195 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5…
+19:11:48.723 [SUCCESS] [ID:5] Streaming actif: Preview=1600×1200, JPEG=3264×2448, ZSL=OFF
+19:12:01.691 [INFO] [ID:6] Fermeture session précédente et ouverture ID 6…
