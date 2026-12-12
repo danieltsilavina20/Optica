@@ -1,0 +1,513 @@
+
+====================================================================
+=== 0. PATH VERIFICATION (2026-12-12 16:44:53)
+====================================================================
+
+--- $ ls -ld "/data/local/UnpackerSystem/erofs/system/system" "/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera" && ls -la "/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera" ---
+drwxr-xr-x. 20 root root 3452 Dec 12 14:15 /data/local/UnpackerSystem/erofs/system/system
+drwxr-xr-x.  3 root root 3452 Dec 12 14:14 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera
+total 162127
+drwxr-xr-x.   3 root root      3452 Dec 12 14:14 .
+drwxr-xr-x. 204 root root     20480 Dec 12 14:14 ..
+-rw-r--r--.   1 root root 165828925 Jan  1  1970 MiuiCamera.apk
+drwxr-xr-x.   3 root root      3452 Dec 12 14:14 lib
+
+====================================================================
+=== 1. SYSTEM BUILD PROPS & CAMERA FLAGS (2026-12-12 16:44:53)
+====================================================================
+
+--- $ for p in "/data/local/UnpackerSystem/erofs/system/system/build.prop" "/data/local/UnpackerSystem/erofs/system/system/product/etc/build.prop" "/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/build.prop"; do [ -f "$p" ] && echo "### $p" && grep -iE "cam|camera|bokeh|zoom|hdr|night|mivi|miui|qti|sdk|abi|fingerprint|tucana" "$p" | sort -u; done ---
+### /data/local/UnpackerSystem/erofs/system/system/build.prop
+# --- port tucana
+# ro.product.cpu.abi and ro.product.cpu.abi2 are obsolete,
+# use ro.product.cpu.abilist instead.
+#Add snapcam in privapp list
+#Expose aux camera for below packages
+persist.vendor.camera.privapp.list=org.codeaurora.snapcam
+ro.bluetooth.library_name=libbluetooth_qti.so
+ro.build.version.min_supported_target_sdk=28
+ro.build.version.preview_sdk=0
+ro.build.version.preview_sdk_fingerprint=REL
+ro.build.version.sdk=36
+ro.build.version.sdk_full=36.0
+ro.camerax.extensions.enabled=true
+ro.product.cpu.abi=arm64-v8a
+ro.system.build.fingerprint=samsung/a73xqxx/qssi:16/BP2A.250605.031.A3/A736BXXSCGZH1:user/release-keys
+ro.system.build.version.sdk=36
+ro.system.build.version.sdk_full=36.0
+ro.system.product.cpu.abilist32=armeabi-v7a,armeabi
+ro.system.product.cpu.abilist64=arm64-v8a
+ro.system.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi
+ro.vendor.qti.va_aosp.support=1
+vendor.camera.aux.packagelist=org.codeaurora.snapcam
+### /data/local/UnpackerSystem/erofs/system/system/product/etc/build.prop
+# ro.product.cpu.abi and ro.product.cpu.abi2 are obsolete,
+# use ro.product.cpu.abilist instead.
+ro.build.description=tucana-user 17 CP2A.260605.016 1792438068 test-keys
+ro.build.fingerprint=Xiaomi/tucana/tucana:17/CP2A.260605.016/1792438068:user/test-keys
+ro.build.flavor=tucana-user
+ro.build.version.min_supported_target_sdk=28
+ro.build.version.preview_sdk=0
+ro.build.version.preview_sdk_fingerprint=REL
+ro.build.version.sdk=37
+ro.build.version.sdk_full=37.0
+ro.lineage.device=tucana
+ro.mist.device=tucana
+ro.mist.display.version=MistOS-5.1-Beta-VANILLA-tucana-UNOFFICIAL-20261020-0057
+ro.mist.version=MistOS-5.1-Beta-17.0-VANILLA-20261020-0057-tucana-UNOFFICIAL
+ro.product.build.fingerprint=Xiaomi/tucana/tucana:17/CP2A.260605.016/1792438068:user/test-keys
+ro.product.build.version.sdk=37
+ro.product.build.version.sdk_full=37.0
+ro.product.cpu.abi=arm64-v8a
+ro.product.product.device=tucana
+ro.product.product.name=tucana
+### /data/local/UnpackerSystem/erofs/system/system/system_ext/etc/build.prop
+ro.system_ext.build.fingerprint=samsung/a73xqxx/qssi:16/BP2A.250605.031.A3/A736BXXSCGZH1:user/release-keys
+ro.system_ext.build.version.sdk=36
+ro.system_ext.build.version.sdk_full=36.0
+
+====================================================================
+=== 2. MIUICAMERA DIRECTORY TREE & SIZES (2026-12-12 16:44:53)
+====================================================================
+
+--- $ find "/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera" -maxdepth 4 -ls 2>/dev/null | sort ---
+   230968      4 drwxr-xr-x   3 root     root         3452 Dec 12 14:14 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera
+   230969      4 drwxr-xr-x   3 root     root         3452 Dec 12 14:14 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib
+   230970      4 drwxr-xr-x   2 root     root         3452 Dec 12 14:14 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64
+   235997 162104 -rw-r--r--   1 root     root     165828925 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/MiuiCamera.apk
+   236038    484 -rw-r--r--   1 root     root       493736 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libCameraEffectJNI.so
+   236039  13452 -rw-r--r--   1 root     root     13755200 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libDocumentProcess_qcom.so
+   236044  10544 -rw-r--r--   1 root     root     10788360 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libDollyZoom.so
+   236047   1032 -rw-r--r--   1 root     root      1054640 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libc++_shared.so
+   236048  17188 -rw-r--r--   1 root     root     17577504 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcamera_ambilight_ambt_qcom.so
+   236054    496 -rw-r--r--   1 root     root       503848 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcamera_ambilight_utils_qcom.so
+   236055    104 -rw-r--r--   1 root     root       104704 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcamera_mialgo_ambilight_qcom.so
+   236056      8 -rw-r--r--   1 root     root         5304 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcamera_wideselfie_mpbase.so
+   236057   1032 -rw-r--r--   1 root     root      1054640 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libclone_c++_shared.so
+   236058     76 -rw-r--r--   1 root     root        74568 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcom.xiaomi.camera.mianodejni.so
+   236059     12 -rw-r--r--   1 root     root        11160 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libcom.xiaomi.camera.requestutil.so
+   236060   5984 -rw-r--r--   1 root     root      6120408 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libfenshen_snpe.so
+   236062  10180 -rw-r--r--   1 root     root     10414680 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libffmpeg.so
+   236065  11300 -rw-r--r--   1 root     root     11559120 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libinception_video.so
+   236068     12 -rw-r--r--   1 root     root        11272 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libjni_jpegutil_xiaomi.so
+   236069  28556 -rw-r--r--   1 root     root     29206632 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_avatarengine.so
+   236078   7732 -rw-r--r--   1 root     root      7906736 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_bokeh_845_video.so
+   236081   1156 -rw-r--r--   1 root     root      1182632 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_jni.so
+   236082    260 -rw-r--r--   1 root     root       265688 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_soundsupport.so
+   236083   4092 -rw-r--r--   1 root     root      4183416 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_tracking.so
+   236085  11160 -rw-r--r--   1 root     root     11417904 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmimoji_video2gif.so
+   236088   4096 -rw-r--r--   1 root     root      4188232 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libmulti-wakeup-engine.so
+   236090  11212 -rw-r--r--   1 root     root     11469008 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/librecord_video.so
+   236093   1032 -rw-r--r--   1 root     root      1054640 Jan  1  1970 /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/libvvc++_shared.so
+
+--- $ du -sh "/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera" "/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera"/* 2>/dev/null || true ---
+296.2M	/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera
+158.3M	/data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/MiuiCamera.apk
+
+====================================================================
+=== 3. SYSTEM CAMERA PERMISSIONS, FEATURES & SHARED JARS (2026-12-12 16:44:53)
+====================================================================
+
+--- $ grep -rnE "camera|CAMERA|mivi|miui\.camera|parallel|bokeh" "/data/local/UnpackerSystem/erofs/system/system/etc/permissions" "/data/local/UnpackerSystem/erofs/system/system/product/etc/permissions" "/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/permissions" 2>/dev/null | head -n 200 || true ---
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/com.samsung.android.sdk.camera.processor.effect.xml:4:    <feature name="com.samsung.android.sdk.camera.processor.effect" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/com.samsung.android.sdk.camera.processor.xml:4:    <feature name="com.samsung.android.sdk.camera.processor" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/manager_wrapper_compat.xml:4:    <feature name="com.samsung.android.camera.deviceinjector" version="4" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/miuicamera-cloud-common.xml:4:    <library name="cloud-common.jar" file="/system/framework/miuicamera-res.apk"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:144:	    <group gid="camera" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:210:    <assign-permission name="android.permission.MODIFY_AUDIO_SETTINGS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:211:    <assign-permission name="android.permission.INTERACT_ACROSS_USERS_FULL" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:212:    <assign-permission name="android.permission.ACCESS_SURFACE_FLINGER" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:213:    <assign-permission name="android.permission.WAKE_LOCK" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:214:    <assign-permission name="android.permission.UPDATE_DEVICE_STATS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:215:    <assign-permission name="android.permission.UPDATE_APP_OPS_STATS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:216:    <assign-permission name="android.permission.GET_PROCESS_STATE_AND_OOM_SCORE" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:217:    <assign-permission name="android.permission.PACKAGE_USAGE_STATS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:218:    <assign-permission name="android.permission.WATCH_APPOPS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:219:    <assign-permission name="android.permission.MANAGE_APP_OPS_MODES" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:220:    <assign-permission name="android.permission.OBSERVE_SENSOR_PRIVACY" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:221:    <assign-permission name="android.permission.REAL_GET_TASKS" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:222:    <assign-permission name="android.permission.LOG_FOREGROUND_RESOURCE_USE" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:223:    <assign-permission name="com.samsung.permission.HRM_EXT" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/platform.xml:224:    <assign-permission name="com.samsung.permission.SSENSOR" uid="cameraserver" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-com.samsung.android.globalpostprocmgr.xml:7:            <permission name="com.samsung.android.camera.core2.processor.work.REQUEST_WORK"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-com.sec.android.app.camera.xml:23:    <privapp-permissions package="com.sec.android.app.camera">
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-com.sec.android.app.camera.xml:45:       <permission name="android.permission.SYSTEM_CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/scamera_sep.xml:3:    <library name="scamera_sep" file="/system/framework/scamera_sep.jar"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/worker_wrapper_compat.xml:4:    <feature name="com.samsung.android.camera.cameraserviceworker" version="2" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-com.sec.android.mimage.avatarstickers.xml:8:            <permission name="android.permission.CAMERA"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/sec_camerax_impl.xml:3:    <library name="androidx.camera.extensions.impl" file="/system/framework/sec_camerax_impl.jar"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.kidshome.xml:44:    <signature-permissions package="com.sec.kidsplat.camera">
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.xml:38:        <permission name="com.samsung.android.camera.iris.permission.MANAGE_IRIS"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.xml:39:        <permission name="com.samsung.android.camera.iris.permission.RESET_IRIS_LOCKOUT"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.xml:40:        <permission name="com.samsung.android.camera.iris.permission.USE_IRIS"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:311:        <permission name="com.samsung.android.camera.iris.permission.USE_IRIS" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:707:    <signature-permissions package="com.samsung.android.app.cameraassistant">
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:709:        <permission name="com.sec.android.app.camera.permission.CameraSettingProvider.READ_WRITE" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:749:		<permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:2849:        <permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:2882:        <permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:2915:        <permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3005:		<permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3158:        <permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3212:        <permission name="android.permission.CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3387:	    <permission name="android.permission.SYSTEM_CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3455:        <permission name="android.permission.CAMERA_SEND_SYSTEM_EVENTS"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3456:        <permission name="android.permission.CAMERA_PRIVACY_ALLOWLIST"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3457:        <permission name="android.permission.CAMERA_HEADLESS_SYSTEM_USER"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3458:        <permission name="android.permission.CAMERA_OPEN_CLOSE_LISTENER"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3459:        <permission name="android.permission.CAMERA_INJECT_EXTERNAL_CAMERA"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3460:        <permission name="android.permission.CAMERA_DISABLE_TRANSMIT_LED"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-downloadable.xml:3618:		<permission name="android.permission.MANAGE_DEVICE_POLICY_CAMERA" />			
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-platform.xml:257:        <permission name="android.permission.CAMERA_HEADLESS_SYSTEM_USER"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-platform.xml:390:        <!-- Permission required to test system only camera devices. -->
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-platform.xml:391:        <permission name="android.permission.SYSTEM_CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/scamera_sdk_util.xml:3:    <library name="scamera_sdk_util" file="/system/framework/scamera_sdk_util.jar"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.beta.xml:38:        <permission name="com.samsung.android.camera.iris.permission.MANAGE_IRIS"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.beta.xml:39:        <permission name="com.samsung.android.camera.iris.permission.RESET_IRIS_LOCKOUT"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/signature-permissions-com.sec.android.app.sbrowser.beta.xml:40:        <permission name="com.samsung.android.camera.iris.permission.USE_IRIS"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-miuicamera.xml:2:<!-- [port] MiuiCamera (camera-install.sh) -->
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-miuicamera.xml:4:    <privapp-permissions package="com.android.camera">
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-miuicamera.xml:19:        <permission name="android.permission.SYSTEM_CAMERA"/>
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/sec_camerax_service.xml:3:    <feature name="com.samsung.android.cameraxservice" />
+/data/local/UnpackerSystem/erofs/system/system/product/etc/permissions/NikGapps-privapp-permissions-google-p.xml:22:    <privapp-permissions package="com.google.android.apps.camera.services">
+/data/local/UnpackerSystem/erofs/system/system/product/etc/permissions/NikGapps-privapp-permissions-google-p.xml:201:        <permission name="android.permission.SYSTEM_CAMERA" />
+/data/local/UnpackerSystem/erofs/system/system/product/etc/permissions/com.google.android.gms.xml:53:		<permission name="android.permission.CAMERA"/>
+/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/permissions/com.android.systemui.xml:79:        <permission name="android.permission.CAMERA_OPEN_CLOSE_LISTENER" />
+/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/permissions/privapp-permissions-co.aospa.sense.xml:5:        <permission name="android.permission.SYSTEM_CAMERA"/>
+/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/permissions/privapp-permissions-co.aospa.sense.xml:11:        <permission name="android.permission.CAMERA_OPEN_CLOSE_LISTENER"/>
+
+--- $ find "/data/local/UnpackerSystem/erofs/system/system/framework" "/data/local/UnpackerSystem/erofs/system/system/product/framework" "/data/local/UnpackerSystem/erofs/system/system/system_ext/framework" -iname "*cam*" -o -iname "*miui*" -o -iname "*cloud*" 2>/dev/null | sort ---
+/data/local/UnpackerSystem/erofs/system/system/framework/miuicamera-res.apk
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm/scamera_sdk_util.odex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm/scamera_sdk_util.vdex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm/sec_camerax_impl.odex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm/sec_camerax_impl.vdex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm64/scamera_sdk_util.odex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm64/scamera_sdk_util.vdex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm64/sec_camerax_impl.odex
+/data/local/UnpackerSystem/erofs/system/system/framework/oat/arm64/sec_camerax_impl.vdex
+/data/local/UnpackerSystem/erofs/system/system/framework/scamera_sdk_util.jar
+/data/local/UnpackerSystem/erofs/system/system/framework/sec_camerax_impl.jar
+
+====================================================================
+=== 4. SYSTEM & PRODUCT CAMERA BINARIES / LIBS (2026-12-12 16:44:53)
+====================================================================
+
+--- $ find "/data/local/UnpackerSystem/erofs/system/system/bin" "/data/local/UnpackerSystem/erofs/system/system/lib64" "/data/local/UnpackerSystem/erofs/system/system/lib" "/data/local/UnpackerSystem/erofs/system/system/product/lib64" "/data/local/UnpackerSystem/erofs/system/system/system_ext/lib64" -maxdepth 3 -iname "*cam*" -o -iname "*mivi*" -o -iname "*bokeh*" -o -iname "*portrait*" -o -iname "*arcsoft*" -o -iname "*megvii*" 2>/dev/null | sort ---
+/data/local/UnpackerSystem/erofs/system/system/bin/cameraserver
+/data/local/UnpackerSystem/erofs/system/system/bin/virtual_camera
+/data/local/UnpackerSystem/erofs/system/system/lib/android.hardware.camera.common@1.0.so
+/data/local/UnpackerSystem/erofs/system/system/lib/android.hardware.camera.device@3.2.so
+/data/local/UnpackerSystem/erofs/system/system/lib/camera_platform_flags_c_lib.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libFace_Landmark_API.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libInteractiveSegmentation.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libMattingCore.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libOpenCv.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libSegmentationCore.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libcamera2ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libcamera_client.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libcamera_metadata.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libcore2nativeutil.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libexifa.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libface_landmark.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libjpega.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libsec_camerax_util_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libseccameracore2.so
+/data/local/UnpackerSystem/erofs/system/system/lib/libsecjpeginterface.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.common-V1-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.common@1.0.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device-V3-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@1.0.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.2.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.3.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.4.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.5.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.6.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.device@3.7.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata-V3-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata@3.2.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata@3.3.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata@3.4.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata@3.5.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.metadata@3.6.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.provider-V3-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.provider@2.4.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.provider@2.5.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/android.hardware.camera.provider@2.6.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/camera_platform_flags_c_lib.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/extractors/libsecamrextractor.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libBeauty_v4.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libC2paDps.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libDLInterface_aidl.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libDocRectifyWrapper.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libEventDetector.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFacePreProcessing_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFaceRestoration.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFace_Landmark_API.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFace_Landmark_Engine.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFacialAttributeDetection.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFacialBasedSelfieCorrection.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFacialStickerEngine.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFood.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libFoodDetector.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libGalleryDistortionCorrection.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libGalleryDistortionDetector.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libHIDTSnapJNI.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libHprFace_GAE_api.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libHprFace_GAE_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libHpr_RecFace_dl_v1.0.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libHpr_RecGAE_cvFeature_v1.0.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libImageCropper.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libImageScreener.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libImageTagger.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libInteractiveSegmentation.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libMattingCore.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libMyFilter.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libMyFilterPlugin.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libOpenCv.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libPortraitDistortionCorrection.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libPortraitDistortionCorrectionCali.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libPortraitSolution.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libQREngine.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libRectify.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libRemasterEngine.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libSegmentationCore.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libSimpleDocRectify.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libSmartScan.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libStride.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libStrideTensorflowLite.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libUltraWideDistortionCorrection.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libarcsoft_photoeditor.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libarcsoft_wideselfie.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libbeautyshot.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libcamera2ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libcamera_algoup_jni.xiaomi.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libcamera_client.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libcamera_metadata.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libcore2nativeutil.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_portraitlighting_gallery_360.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_refocus_gallery_48.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_refocus_gallery_54.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_refocus_gallery_beyond.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_refocus_gallery_front_beyond.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libdualcam_refocus_gallery_wt_beyond.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libexifa.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libface_landmark.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libfacialrestoration.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libhigh_dynamic_range.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libhumantracking.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libhumantracking_util.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libimage_enhancement.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libjpega.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/liblow_light_hdr.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libmidas_DNNInterface.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libmidas_core.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libobjectcapture.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libobjectcapture_jni.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libportrait_controller_engine.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libportrait_controller_interface_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsaiv_HprFace_cmh_support_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsec_camerax_util_jni.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsecbufferhandler.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libseccameracore2.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsecimaging.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsecimaging_pdk.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsecjpeginterface.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsmart_cropping.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsrib_CNNInterface.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsrib_MQA.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsrib_humanaware_engine.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libsurfaceutil.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtensorflowLite.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtensorflowLite.myfilter.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtensorflowlite_c.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtensorflowlite_inference_api.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtensorflowlite_inference_api.myfilter.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libtflite2.myfilters.camera.samsung.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/libveengine.arcsoft.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/vendor.samsung.hardware.camera.device-V1-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/vendor.samsung.hardware.camera.device@5.0.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/vendor.samsung.hardware.camera.provider-V1-ndk.so
+/data/local/UnpackerSystem/erofs/system/system/lib64/vendor.samsung.hardware.camera.provider@4.0.so
+/data/local/UnpackerSystem/erofs/system/system/system_ext/lib64/libMegviiUnlock-jni-1.2.so
+/data/local/UnpackerSystem/erofs/system/system/system_ext/lib64/libMegviiUnlock.so
+/data/local/UnpackerSystem/erofs/system/system/system_ext/lib64/libimscamera_jni.so
+/data/local/UnpackerSystem/erofs/system/system/system_ext/lib64/vendor.qti.hardware.seccam@1.0.so
+
+====================================================================
+=== 5. SYSTEM CAMERA CONFIGS / ASSETS / SELINUX (2026-12-12 16:44:53)
+====================================================================
+
+--- $ find "/data/local/UnpackerSystem/erofs/system/system/etc" "/data/local/UnpackerSystem/erofs/system/system/product/etc" "/data/local/UnpackerSystem/erofs/system/system/system_ext/etc" -maxdepth 4 -iname "*cam*" -o -iname "*mivi*" 2>/dev/null | sort ---
+/data/local/UnpackerSystem/erofs/system/system/etc/default-permissions/default-permissions-com.samsung.android.vtcamerasettings.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/default-permissions/default-permissions-com.sec.factory.cameralyzer.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/default-permissions/default-permissions-miuicamera.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/init/cameraserver.rc
+/data/local/UnpackerSystem/erofs/system/system/etc/init/miuicamera-ids.rc
+/data/local/UnpackerSystem/erofs/system/system/etc/init/virtual_camera.hal.rc
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/com.samsung.android.sdk.camera.processor.effect.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/com.samsung.android.sdk.camera.processor.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/miuicamera-cloud-common.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-com.sec.android.app.camera.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-miuicamera.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/scamera_sdk_util.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/scamera_sep.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/sec_camerax_impl.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/permissions/sec_camerax_service.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/public.libraries-camera.samsung.txt
+/data/local/UnpackerSystem/erofs/system/system/etc/sysconfig/miuicamera-hiddenapi.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/sysconfig/miuicamera-miuicore.xml
+/data/local/UnpackerSystem/erofs/system/system/etc/vintf/manifest/manifest_android.frameworks.cameraservice.service.xml
+/data/local/UnpackerSystem/erofs/system/system/product/etc/sysconfig/GoogleCamera_6gb_or_more_ram.xml
+
+--- $ grep -rnE "camera|cameraserver|mivi|miui_camera" "/data/local/UnpackerSystem/erofs/system/system/etc/selinux" "/data/local/UnpackerSystem/erofs/system/system/system_ext/etc/selinux" "/data/local/UnpackerSystem/erofs/system/system/product/etc/selinux" 2>/dev/null | head -n 150 || true ---
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:166:(expandtypeattribute (camera2_extensions_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:167:(expandtypeattribute (camera_calibration_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:168:(expandtypeattribute (camera_config_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:169:(expandtypeattribute (camera_data_file_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:170:(expandtypeattribute (camera_device_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:171:(expandtypeattribute (cameraproxy_service_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:172:(expandtypeattribute (cameraserver_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:173:(expandtypeattribute (cameraserver_exec_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:174:(expandtypeattribute (cameraserver_service_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:175:(expandtypeattribute (cameraserver_tmpfs_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:176:(expandtypeattribute (camerax_extensions_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:273:(expandtypeattribute (device_config_camera_native_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:344:(expandtypeattribute (exported_camera_prop_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:393:(expandtypeattribute (fwk_camera_hwservice_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:394:(expandtypeattribute (fwk_camera_service_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:441:(expandtypeattribute (hal_camera_hwservice_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:442:(expandtypeattribute (hal_camera_service_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1334:(expandtypeattribute (virtual_camera_service_202404) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1558:(typeattributeset camera2_extensions_prop_202404 (camera2_extensions_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1559:(typeattributeset camera_calibration_prop_202404 (camera_calibration_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1560:(typeattributeset camera_config_prop_202404 (camera_config_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1561:(typeattributeset camera_data_file_202404 (camera_data_file))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1562:(typeattributeset camera_device_202404 (camera_device))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1563:(typeattributeset cameraproxy_service_202404 (cameraproxy_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1564:(typeattributeset cameraserver_202404 (cameraserver))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1565:(typeattributeset cameraserver_exec_202404 (cameraserver_exec))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1566:(typeattributeset cameraserver_service_202404 (cameraserver_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1567:(typeattributeset cameraserver_tmpfs_202404 (cameraserver_tmpfs))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1568:(typeattributeset camerax_extensions_prop_202404 (camerax_extensions_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1665:(typeattributeset device_config_camera_native_prop_202404 (device_config_camera_native_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1736:(typeattributeset exported_camera_prop_202404 (exported_camera_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1785:(typeattributeset fwk_camera_hwservice_202404 (fwk_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1786:(typeattributeset fwk_camera_service_202404 (fwk_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1833:(typeattributeset hal_camera_hwservice_202404 (hal_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:1834:(typeattributeset hal_camera_service_202404 (hal_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202404.cil:2726:(typeattributeset virtual_camera_service_202404 (virtual_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:457:(typeattributeset virtual_camera_202504 (virtual_camera))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:458:(expandtypeattribute (virtual_camera_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:459:(typeattribute virtual_camera_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:562:(typeattributeset cameraserver_tmpfs_202504 (cameraserver_tmpfs))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:563:(expandtypeattribute (cameraserver_tmpfs_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:564:(typeattribute cameraserver_tmpfs_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:754:(typeattributeset cameraproxy_service_202504 (cameraproxy_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:755:(expandtypeattribute (cameraproxy_service_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:756:(typeattribute cameraproxy_service_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1147:(typeattributeset camera_device_202504 (camera_device))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1148:(expandtypeattribute (camera_device_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1149:(typeattribute camera_device_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1240:(typeattributeset camera_calibration_prop_202504 (camera_calibration_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1241:(expandtypeattribute (camera_calibration_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1242:(typeattribute camera_calibration_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1372:(typeattributeset device_config_camera_native_prop_202504 (device_config_camera_native_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1373:(expandtypeattribute (device_config_camera_native_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1374:(typeattribute device_config_camera_native_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1933:(typeattributeset camera_config_prop_202504 (camera_config_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1934:(expandtypeattribute (camera_config_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:1935:(typeattribute camera_config_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2041:(typeattributeset cameraserver_202504 (cameraserver))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2042:(expandtypeattribute (cameraserver_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2043:(typeattribute cameraserver_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2383:(typeattributeset cameraserver_service_202504 (cameraserver_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2384:(expandtypeattribute (cameraserver_service_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2385:(typeattribute cameraserver_service_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2695:(typeattributeset camerax_extensions_prop_202504 (camerax_extensions_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2696:(expandtypeattribute (camerax_extensions_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2697:(typeattribute camerax_extensions_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2755:(typeattributeset camera2_extensions_prop_202504 (camera2_extensions_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2756:(expandtypeattribute (camera2_extensions_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2757:(typeattribute camera2_extensions_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2791:(typeattributeset fwk_camera_hwservice_202504 (fwk_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2792:(expandtypeattribute (fwk_camera_hwservice_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2793:(typeattribute fwk_camera_hwservice_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2965:(typeattributeset fwk_camera_service_202504 (fwk_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2966:(expandtypeattribute (fwk_camera_service_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:2967:(typeattribute fwk_camera_service_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3025:(typeattributeset camera_data_file_202504 (camera_data_file))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3026:(expandtypeattribute (camera_data_file_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3027:(typeattribute camera_data_file_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3079:(typeattributeset cameraserver_exec_202504 (cameraserver_exec))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3080:(expandtypeattribute (cameraserver_exec_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3081:(typeattribute cameraserver_exec_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3136:(typeattributeset virtual_camera_exec_202504 (virtual_camera_exec))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3137:(expandtypeattribute (virtual_camera_exec_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3138:(typeattribute virtual_camera_exec_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3199:(typeattributeset hal_camera_service_202504 (hal_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3200:(expandtypeattribute (hal_camera_service_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3201:(typeattribute hal_camera_service_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3265:(typeattributeset hal_camera_hwservice_202504 (hal_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3266:(expandtypeattribute (hal_camera_hwservice_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3267:(typeattribute hal_camera_hwservice_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3745:(typeattributeset virtual_camera_service_202504 (virtual_camera_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3746:(expandtypeattribute (virtual_camera_service_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3747:(typeattribute virtual_camera_service_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3898:(typeattributeset exported_camera_prop_202504 (exported_camera_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3899:(expandtypeattribute (exported_camera_prop_202504) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/202504.cil:3900:(typeattribute exported_camera_prop_202504)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:186:(expandtypeattribute (camera_data_file_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:187:(expandtypeattribute (camera_device_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:188:(expandtypeattribute (cameraproxy_service_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:189:(expandtypeattribute (cameraserver_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:190:(expandtypeattribute (cameraserver_exec_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:191:(expandtypeattribute (cameraserver_service_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:192:(expandtypeattribute (cameraserver_tmpfs_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:357:(expandtypeattribute (fwk_camera_hwservice_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:384:(expandtypeattribute (hal_camera_hwservice_29_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1160:(typeattributeset camera_data_file_29_0 (camera_data_file))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1161:(typeattributeset camera_device_29_0 (camera_device))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1162:(typeattributeset cameraproxy_service_29_0 (cameraproxy_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1163:(typeattributeset cameraserver_29_0 (cameraserver))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1164:(typeattributeset cameraserver_exec_29_0 (cameraserver_exec))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1165:(typeattributeset cameraserver_service_29_0 (cameraserver_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1166:(typeattributeset cameraserver_tmpfs_29_0 (cameraserver_tmpfs))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1285:(typeattributeset exported3_default_prop_29_0 (camera_calibration_prop camera_config_prop charger_config_prop drm_service_config_prop exported3_default_prop hdmi_config_prop keyguard_config_prop lmkd_config_prop media_config_prop mediadrm_config_prop oem_unlock_prop packagemanager_config_prop recovery_config_prop sendbug_config_prop storagemanager_config_prop telephony_config_prop tombstone_config_prop vts_status_prop wifi_config_prop zram_config_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1331:(typeattributeset fwk_camera_hwservice_29_0 (fwk_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/29.0.cil:1358:(typeattributeset hal_camera_hwservice_29_0 (hal_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:197:(expandtypeattribute (camera_data_file_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:198:(expandtypeattribute (camera_device_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:199:(expandtypeattribute (cameraproxy_service_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:200:(expandtypeattribute (cameraserver_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:201:(expandtypeattribute (cameraserver_exec_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:202:(expandtypeattribute (cameraserver_service_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:203:(expandtypeattribute (cameraserver_tmpfs_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:338:(expandtypeattribute (exported_camera_prop_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:381:(expandtypeattribute (fwk_camera_hwservice_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:409:(expandtypeattribute (hal_camera_hwservice_30_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1281:(typeattributeset camera_data_file_30_0 (camera_data_file))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1282:(typeattributeset camera_device_30_0 (camera_device))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1283:(typeattributeset cameraproxy_service_30_0 (cameraproxy_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1284:(typeattributeset cameraserver_30_0 (cameraserver))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1285:(typeattributeset cameraserver_exec_30_0 (cameraserver_exec))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1286:(typeattributeset cameraserver_service_30_0 (cameraserver_service))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1287:(typeattributeset cameraserver_tmpfs_30_0 (cameraserver_tmpfs))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1417:(typeattributeset exported3_default_prop_30_0 (camera_calibration_prop camera_config_prop charger_config_prop drm_service_config_prop exported3_default_prop hdmi_config_prop keyguard_config_prop lmkd_config_prop media_config_prop mediadrm_config_prop oem_unlock_prop packagemanager_config_prop recovery_config_prop sendbug_config_prop storagemanager_config_prop telephony_config_prop tombstone_config_prop vts_status_prop wifi_config_prop zram_config_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1422:(typeattributeset exported_camera_prop_30_0 (exported_camera_prop))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1465:(typeattributeset fwk_camera_hwservice_30_0 (fwk_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/30.0.cil:1493:(typeattributeset hal_camera_hwservice_30_0 (hal_camera_hwservice))
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:186:(expandtypeattribute (camera2_extensions_prop_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:187:(expandtypeattribute (camera_calibration_prop_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:188:(expandtypeattribute (camera_config_prop_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:189:(expandtypeattribute (camera_data_file_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:190:(expandtypeattribute (camera_device_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:191:(expandtypeattribute (cameraproxy_service_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:192:(expandtypeattribute (cameraserver_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:193:(expandtypeattribute (cameraserver_exec_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:194:(expandtypeattribute (cameraserver_service_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:195:(expandtypeattribute (cameraserver_tmpfs_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:196:(expandtypeattribute (camerax_extensions_prop_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:338:(expandtypeattribute (exported_camera_prop_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:379:(expandtypeattribute (fwk_camera_hwservice_31_0) true)
+/data/local/UnpackerSystem/erofs/system/system/etc/selinux/mapping/31.0.cil:415:(expandtypeattribute (hal_camera_hwservice_31_0) true)

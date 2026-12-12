@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="diagnostic_logs" path="reports/" />
+    <external-files-path name="optica_pictures" path="Pictures/" />
+</paths>

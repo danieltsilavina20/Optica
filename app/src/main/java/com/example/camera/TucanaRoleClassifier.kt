@@ -1,0 +1,247 @@
+package com.example.camera
+
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.os.Build
+import com.example.camera.model.CameraFacingKind
+import com.example.camera.model.CameraNodeInfo
+import com.example.camera.model.CameraSize
+import com.example.camera.model.SessionLogEntry
+import kotlin.math.abs
+
+object TucanaRoleClassifier {
+
+    data class RoleClassification(
+        val shortBadge: String,
+        val displayName: String,
+        val tucanaHint: String,
+    )
+
+    fun classify(
+        id: String,
+        facing: CameraFacingKind,
+        focalLengthMm: Float?,
+        aperture: Float?,
+        activeWidth: Int,
+        activeHeight: Int,
+        isLogicalMultiCamera: Boolean,
+        physicalIds: List<String>,
+        minFocusDistance: Float,
+        hasOis: Boolean,
+        capabilities: List<String>,
+    ): RoleClassification {
+        if (facing == CameraFacingKind.FRONT) {
+            return if (id == "1" || activeWidth >= 3000) {
+                RoleClassification(
+                    shortBadge = "Front",
+                    displayName = "Frontale 32MP",
+                    tucanaHint = "s5kgd1_tucana • Active ${activeWidth}×${activeHeight}",
+                )
+            } else {
+                RoleClassification(
+                    shortBadge = "F#$id",
+                    displayName = "Frontale Logique #$id",
+                    tucanaHint = "ID frontal auxiliaire / Type 6",
+                )
+            }
+        }
+
+        if (isLogicalMultiCamera || physicalIds.size > 1) {
+            val isDualBokeh = id == "7" || id == "9" ||
+                (physicalIds.size == 2 && !capabilities.contains("RAW"))
+            return if (isDualBokeh) {
+                RoleClassification(
+                    shortBadge = "Bokeh#$id",
+                    displayName = "Dual Bokeh #$id",
+                    tucanaHint = "Caméra logique Dual Bokeh (${physicalIds.joinToString("+")})",
+                )
+            } else {
+                RoleClassification(
+                    shortBadge = "SAT#$id",
+                    displayName = "Logique SAT #$id",
+                    tucanaHint = "Multi-caméra logique (${physicalIds.joinToString("+").ifEmpty { "HAL CamX" }})",
+                )
+            }
+        }
+
+        // Physical rear sensors on Xiaomi Mi Note 10 (tucana)
+        val focal = focalLengthMm ?: 0f
+        return when {
+            id == "0" || (activeWidth >= 5800 && focal in 5.5f..7.5f) -> RoleClassification(
+                shortBadge = "1x",
+                displayName = "Principal 108/27MP",
+                tucanaHint = "s5khmx_tucana • ${if (hasOis) "OIS" else "6.74mm"} f/${aperture ?: 1.69f}",
+            )
+            id == "2" || (focal in 7.6f..8.45f && !hasOis) -> RoleClassification(
+                shortBadge = "2x",
+                displayName = "Téléobjectif 2x",
+                tucanaHint = "s5k2l7 • 12MP Portrait 8.16mm",
+            )
+            id == "3" || (focal in 2.15f..3.0f && activeWidth >= 4000) -> RoleClassification(
+                shortBadge = "UW",
+                displayName = "Ultra Grand-Angle",
+                tucanaHint = "imx350_tucana • 20MP 2.35mm",
+            )
+            id == "4" || (focal in 1.5f..2.14f && (minFocusDistance >= 10f || activeWidth <= 2000)) -> RoleClassification(
+                shortBadge = "Macro",
+                displayName = "Macro 2MP",
+                tucanaHint = "ov02a10_tucana • 1.94mm AF proche",
+            )
+            id == "5" || (focal >= 8.45f && (hasOis || activeWidth in 3000..3600)) -> RoleClassification(
+                shortBadge = "5x",
+                displayName = "Téléobjectif 5x OIS",
+                tucanaHint = "ov08a10_tucana • 8MP OIS 8.74mm",
+            )
+            id in listOf("6", "8", "10", "11") -> RoleClassification(
+                shortBadge = "SAT#$id",
+                displayName = "Logique SAT #$id",
+                tucanaHint = "Zoom logique CamX (1–50x)",
+            )
+            id in listOf("7", "9") -> RoleClassification(
+                shortBadge = "Bokeh#$id",
+                displayName = "Dual Bokeh #$id",
+                tucanaHint = "Caméra logique Dual Bokeh",
+            )
+            id in listOf("12", "13", "14") -> RoleClassification(
+                shortBadge = "Aux#$id",
+                displayName = "Caméra Spéciale #$id",
+                tucanaHint = "Flux auxiliaire CamX Type 6",
+            )
+            else -> RoleClassification(
+                shortBadge = "ID $id",
+                displayName = "Capteur #$id",
+                tucanaHint = "Détecté via HAL (${activeWidth}×${activeHeight})",
+            )
+        }
+    }
+
+    /**
+     * Picks a safe SurfaceTexture preview size aligned with tucana's working Aperture profile
+     * (prefers 4:3 aspect ratio with width <= 1920 and height <= 1440, targeting 1600x1200 or 1440x1080).
+     */
+    fun selectSafePreviewSize(sizes: List<CameraSize>): CameraSize? {
+        if (sizes.isEmpty()) return null
+        val bounded = sizes.filter { it.width in 640..1920 && it.height in 480..1440 }
+        val pool = bounded.ifEmpty { sizes }
+
+        val fourByThree = pool.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
+        val preferred = fourByThree.sortedByDescending { it.width * it.height }
+        if (preferred.isNotEmpty()) {
+            return preferred.firstOrNull { it.width <= 1600 } ?: preferred.first()
+        }
+        return pool
+            .sortedByDescending { it.width * it.height }
+            .firstOrNull { it.width <= 1920 } ?: pool.minByOrNull { it.width * it.height }
+    }
+
+    /**
+     * Picks the largest standard 4:3 JPEG capture size exposed in SCALER_STREAM_CONFIGURATION_MAP.
+     * Avoids forcing unexposed QCFA full-sensor streams in Step 1.
+     */
+    fun selectSafeJpegSize(sizes: List<CameraSize>): CameraSize? {
+        if (sizes.isEmpty()) return null
+        val fourByThree = sizes.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
+        return (fourByThree.ifEmpty { sizes })
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+    }
+
+    fun selectSafeAfMode(
+        availableAfModes: List<Int>,
+        minFocusDistance: Float,
+    ): Int? {
+        if (availableAfModes.isEmpty()) return null
+        if (minFocusDistance <= 0f && availableAfModes.contains(CaptureRequest.CONTROL_AF_MODE_OFF)) {
+            return CaptureRequest.CONTROL_AF_MODE_OFF
+        }
+        val order = listOf(
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+            CaptureRequest.CONTROL_AF_MODE_AUTO,
+            CaptureRequest.CONTROL_AF_MODE_MACRO,
+            CaptureRequest.CONTROL_AF_MODE_OFF,
+        )
+        return order.firstOrNull { availableAfModes.contains(it) } ?: availableAfModes.first()
+    }
+
+    fun selectSafeAeMode(availableAeModes: List<Int>): Int? {
+        if (availableAeModes.isEmpty()) return null
+        return if (availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_ON)) {
+            CaptureRequest.CONTROL_AE_MODE_ON
+        } else {
+            availableAeModes.first()
+        }
+    }
+
+    fun hardwareLevelName(level: Int?): String = when (level) {
+        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+        else -> "UNKNOWN($level)"
+    }
+
+    fun capabilityNames(rawCaps: IntArray?): List<String> {
+        if (rawCaps == null) return emptyList()
+        return rawCaps.map { cap ->
+            when (cap) {
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE -> "BACKWARD_COMPATIBLE"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR -> "MANUAL_SENSOR"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING -> "MANUAL_POST_PROC"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW -> "RAW"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING -> "PRIVATE_REPROC"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_READ_SENSOR_SETTINGS -> "READ_SENSOR_SETTINGS"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE -> "BURST_CAPTURE"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING -> "YUV_REPROC"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT -> "DEPTH_OUTPUT"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO -> "HFR_VIDEO"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA -> "LOGICAL_MULTI_CAM"
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR -> "ULTRA_HIGH_RES"
+                else -> "CAP_$cap"
+            }
+        }
+    }
+
+    fun buildDiagnosticReport(
+        packageName: String,
+        cameras: List<CameraNodeInfo>,
+        logs: List<SessionLogEntry>,
+    ): String = buildString {
+        appendLine("====================================================")
+        appendLine("OPTICA - RAPPORT DIAGNOSTIC CAMERA2 (TUCANA STEP 1)")
+        appendLine("====================================================")
+        appendLine("Package      : $packageName")
+        appendLine("Device       : ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE} / ${Build.BOARD})")
+        appendLine("Android      : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+        appendLine("Build ID     : ${Build.DISPLAY}")
+        appendLine("Total IDs    : ${cameras.size}")
+        appendLine()
+        appendLine("--- RESUME DES TESTS PAR ID ---")
+        cameras.forEach { cam ->
+            appendLine(
+                "[ID ${cam.id.padEnd(2)}] ${cam.displayName.padEnd(22)} | ${cam.testStatus.label.padEnd(11)} | " +
+                    "Pub=${cam.inPublicList} | ${cam.facing.label} | ${cam.primaryFocalLabel} ${cam.primaryApertureLabel} | " +
+                    "HW=${cam.hardwareLevel} | Preview=${cam.selectedPreviewSize?.label ?: "—"} | JPEG=${cam.selectedCaptureSize?.label ?: "—"}"
+            )
+            cam.lastError?.let { err ->
+                appendLine("       -> Erreur: $err")
+            }
+        }
+        appendLine()
+        appendLine("--- DETAILS TECHNIQUES DES CAPTEURS ---")
+        cameras.forEach { cam ->
+            appendLine("Camera ID ${cam.id} (${cam.displayName} — ${cam.tucanaHint})")
+            appendLine("  ActiveArray : ${cam.activeArrayWidth}x${cam.activeArrayHeight} (${cam.activeArrayMegaPixels})")
+            appendLine("  MinFocusDist: ${cam.minFocusDistance} dioptres | OIS=${cam.hasOis} | ZslCtrl=${cam.supportsZslControl} | RAW=${cam.supportsRaw}")
+            appendLine("  LogicalMulti: ${cam.isLogicalMultiCamera} | PhysicalIDs=${cam.physicalCameraIds}")
+            appendLine("  ZoomRange   : ${cam.zoomRatioRange.first}x .. ${cam.zoomRatioRange.second}x (MaxDigital=${cam.maxDigitalZoom}x)")
+            appendLine("  Capabilities: ${cam.capabilities.joinToString(", ")}")
+            appendLine("  JPEG Sizes  : ${cam.availableJpegSizes.take(8).joinToString(", ") { it.label }}")
+            appendLine("  VendorKeys  : ${cam.vendorKeyCount} (Sample: ${cam.vendorKeySample.take(6).joinToString(", ")})")
+            appendLine()
+        }
+        appendLine("--- JOURNAL D'EXECUTION (${logs.size} entrees) ---")
+        logs.forEach { entry ->
+            appendLine("${entry.timestamp} [${entry.level.name}] [ID:${entry.cameraId}] ${entry.message}")
+        }
+    }
+}

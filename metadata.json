@@ -1,0 +1,6 @@
+{
+  "name": "Optica",
+  "description": "Banc de test et diagnostic matériel Camera2 pour Xiaomi Mi Note 10 (tucana) sur custom ROM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

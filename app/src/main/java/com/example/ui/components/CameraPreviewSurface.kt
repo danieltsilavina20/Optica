@@ -1,0 +1,288 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.os.Build
+import android.view.Surface
+import android.view.TextureView
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.camera.FocusReticleState
+import com.example.camera.model.CameraFacingKind
+import com.example.camera.model.CameraSize
+import kotlinx.coroutines.delay
+
+@Composable
+fun CameraPreviewSurface(
+    previewSize: CameraSize?,
+    facing: CameraFacingKind,
+    showGrid: Boolean,
+    focusReticle: FocusReticleState?,
+    captureFlashTick: Long,
+    onSurfaceAvailable: (SurfaceTexture) -> Unit,
+    onSurfaceDestroyed: () -> Unit,
+    onTapToFocus: (normX: Float, normY: Float, viewX: Float, viewY: Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val displayRotation = remember(previewSize) { currentDisplayRotation(context) }
+
+    var flashVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(captureFlashTick) {
+        if (captureFlashTick > 0L) {
+            flashVisible = true
+            delay(90L)
+            flashVisible = false
+        }
+    }
+
+    val targetAspect = remember(previewSize, displayRotation) {
+        if (previewSize == null || previewSize.height == 0 || previewSize.width == 0) {
+            3f / 4f
+        } else {
+            val isLandscapeDisplay = displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270
+            if (isLandscapeDisplay) {
+                previewSize.width.toFloat() / previewSize.height.toFloat()
+            } else {
+                previewSize.height.toFloat() / previewSize.width.toFloat()
+            }
+        }
+    }
+
+    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+
+    LaunchedEffect(previewSize, displayRotation, textureViewRef) {
+        val tv = textureViewRef ?: return@LaunchedEffect
+        if (tv.width > 0 && tv.height > 0 && previewSize != null) {
+            configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.75f
+        val frameModifier = if (containerAspect > targetAspect) {
+            Modifier.fillMaxSize().aspectRatio(targetAspect, matchHeightConstraintsFirst = true)
+        } else {
+            Modifier.fillMaxSize().aspectRatio(targetAspect, matchHeightConstraintsFirst = false)
+        }
+
+        Box(
+            modifier = frameModifier
+                .background(MaterialTheme.colorScheme.background)
+                .pointerInput(facing, displayRotation) {
+                    detectTapGestures { offset ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val nx = (offset.x / w).coerceIn(0f, 1f)
+                        val ny = (offset.y / h).coerceIn(0f, 1f)
+                        val (sensorX, sensorY) = mapTapToSensorNormalized(nx, ny, facing, displayRotation)
+                        onTapToFocus(sensorX, sensorY, offset.x, offset.y)
+                    }
+                },
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    TextureView(ctx).apply {
+                        textureViewRef = this
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(
+                                surface: SurfaceTexture,
+                                width: Int,
+                                height: Int,
+                            ) {
+                                configureTextureTransform(this@apply, width, height, previewSize, displayRotation)
+                                onSurfaceAvailable(surface)
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(
+                                surface: SurfaceTexture,
+                                width: Int,
+                                height: Int,
+                            ) {
+                                configureTextureTransform(this@apply, width, height, previewSize, displayRotation)
+                            }
+
+                            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                onSurfaceDestroyed()
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                        }
+                    }
+                },
+                update = { tv ->
+                    textureViewRef = tv
+                    if (tv.width > 0 && tv.height > 0 && previewSize != null) {
+                        configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
+                    }
+                },
+            )
+
+            if (showGrid) {
+                ViewfinderGridOverlay(modifier = Modifier.fillMaxSize())
+            }
+
+            if (focusReticle != null) {
+                FocusReticleOverlay(
+                    reticle = focusReticle,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = flashVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.White.copy(alpha = 0.55f)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewfinderGridOverlay(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.dp.toPx()
+        val lineColor = Color.White.copy(alpha = 0.22f)
+        val thirdW = size.width / 3f
+        val thirdH = size.height / 3f
+
+        drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = stroke)
+        drawLine(lineColor, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), strokeWidth = stroke)
+        drawLine(lineColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = stroke)
+        drawLine(lineColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), strokeWidth = stroke)
+    }
+}
+
+@Composable
+private fun FocusReticleOverlay(
+    reticle: FocusReticleState,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    var scaleTarget by remember(reticle.id) { mutableFloatStateOf(1.35f) }
+    LaunchedEffect(reticle.id) {
+        scaleTarget = 1f
+    }
+    val scale by animateFloatAsState(
+        targetValue = scaleTarget,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
+        label = "focus_reticle_scale",
+    )
+
+    Canvas(modifier = modifier) {
+        val radius = 28.dp.toPx() * scale
+        val center = Offset(reticle.xPx, reticle.yPx)
+        drawCircle(
+            color = accentColor,
+            radius = radius,
+            center = center,
+            style = Stroke(width = 2.dp.toPx()),
+        )
+        drawCircle(
+            color = accentColor.copy(alpha = 0.8f),
+            radius = 3.dp.toPx(),
+            center = center,
+        )
+    }
+}
+
+private fun configureTextureTransform(
+    textureView: TextureView,
+    viewWidth: Int,
+    viewHeight: Int,
+    previewSize: CameraSize?,
+    displayRotation: Int,
+) {
+    if (viewWidth <= 0 || viewHeight <= 0 || previewSize == null) return
+    val matrix = Matrix()
+    val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
+    val bufferRect = RectF(0f, 0f, previewSize.height.toFloat(), previewSize.width.toFloat())
+    val centerX = viewRect.centerX()
+    val centerY = viewRect.centerY()
+
+    if (displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270) {
+        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+        val scale = maxOf(
+            viewHeight.toFloat() / previewSize.height.toFloat(),
+            viewWidth.toFloat() / previewSize.width.toFloat(),
+        )
+        matrix.postScale(scale, scale, centerX, centerY)
+        matrix.postRotate(90f * (displayRotation - 2), centerX, centerY)
+    } else if (displayRotation == Surface.ROTATION_180) {
+        matrix.postRotate(180f, centerX, centerY)
+    }
+    textureView.setTransform(matrix)
+}
+
+private fun mapTapToSensorNormalized(
+    nx: Float,
+    ny: Float,
+    facing: CameraFacingKind,
+    displayRotation: Int,
+): Pair<Float, Float> {
+    val (rx, ry) = when (displayRotation) {
+        Surface.ROTATION_0 -> ny to (1f - nx)
+        Surface.ROTATION_90 -> nx to ny
+        Surface.ROTATION_180 -> (1f - ny) to nx
+        Surface.ROTATION_270 -> (1f - nx) to (1f - ny)
+        else -> ny to (1f - nx)
+    }
+    return if (facing == CameraFacingKind.FRONT) {
+        (1f - rx).coerceIn(0f, 1f) to ry.coerceIn(0f, 1f)
+    } else {
+        rx.coerceIn(0f, 1f) to ry.coerceIn(0f, 1f)
+    }
+}
+
+@Suppress("DEPRECATION")
+fun currentDisplayRotation(context: Context): Int {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching { context.display?.rotation }.getOrNull() ?: Surface.ROTATION_0
+    } else {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+    }
+}
