@@ -280,7 +280,7 @@ private fun mapTapToSensorNormalized(
 @Suppress("DEPRECATION")
 fun currentDisplayRotation(context: Context): Int {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        runCatching { context.display?.rotation }.getOrNull() ?: Surface.ROTATION_0
+        runCatching { context.display.rotation }.getOrNull() ?: Surface.ROTATION_0
     } else {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0

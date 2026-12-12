@@ -47,17 +47,9 @@ jobs:
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
           else
-            gradle assembleDebug --no-daemon
-          fi
-
-      - name: Run Unit Tests
-        run: |
-          if [ -f ./gradlew ]; then
-            ./gradlew :app:testDebugUnitTest --no-daemon
-          else
-            gradle :app:testDebugUnitTest --no-daemon
+            gradle assembleDebug --no-daemon --no-configuration-cache --stacktrace
           fi
 
       - name: Upload Debug APK artifact
@@ -66,3 +58,11 @@ jobs:
           name: Optica-tucana-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Run Unit Tests
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          else
+            gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          fi
