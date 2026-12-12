@@ -5,6 +5,7 @@ import com.example.camera.TucanaRoleClassifier
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,6 +106,77 @@ class TucanaRoleClassifierTest {
     }
 
     @Test
+    fun `filters previewable ids to the 6 physical sensors on tucana`() {
+        // IDs 0..5 with logical_camera_type = 0 and role < 60 are previewable
+        assertTrue(
+            TucanaRoleClassifier.isPreviewSupported(
+                id = "5",
+                logicalCameraType = 0,
+                xiaomiCameraRole = 23,
+                isLogicalMultiCamera = false,
+                physicalIds = emptyList(),
+                capabilities = listOf("BACKWARD_COMPATIBLE", "YUV_REPROC"),
+                hasPreviewSizes = true,
+                isTucanaDevice = true,
+            )
+        )
+
+        // IDs 6..14 with vendor tags logical_camera_type=2 / role=60 are non-previewable
+        assertFalse(
+            TucanaRoleClassifier.isPreviewSupported(
+                id = "6",
+                logicalCameraType = 2,
+                xiaomiCameraRole = 60,
+                isLogicalMultiCamera = false,
+                physicalIds = emptyList(),
+                capabilities = listOf("BACKWARD_COMPATIBLE"),
+                hasPreviewSizes = true,
+                isTucanaDevice = true,
+            )
+        )
+
+        // Fallback when vendor tags are stripped on tucana for IDs >= 6
+        assertFalse(
+            TucanaRoleClassifier.isPreviewSupported(
+                id = "12",
+                logicalCameraType = null,
+                xiaomiCameraRole = null,
+                isLogicalMultiCamera = false,
+                physicalIds = emptyList(),
+                capabilities = listOf("BACKWARD_COMPATIBLE"),
+                hasPreviewSizes = true,
+                isTucanaDevice = true,
+            )
+        )
+
+        // Missing BACKWARD_COMPATIBLE or empty preview sizes are rejected
+        assertFalse(
+            TucanaRoleClassifier.isPreviewSupported(
+                id = "0",
+                logicalCameraType = 0,
+                xiaomiCameraRole = 0,
+                isLogicalMultiCamera = false,
+                physicalIds = emptyList(),
+                capabilities = listOf("RAW"),
+                hasPreviewSizes = true,
+                isTucanaDevice = true,
+            )
+        )
+        assertFalse(
+            TucanaRoleClassifier.isPreviewSupported(
+                id = "0",
+                logicalCameraType = 0,
+                xiaomiCameraRole = 0,
+                isLogicalMultiCamera = false,
+                physicalIds = emptyList(),
+                capabilities = listOf("BACKWARD_COMPATIBLE"),
+                hasPreviewSizes = false,
+                isTucanaDevice = true,
+            )
+        )
+    }
+
+    @Test
     fun `selects safe 4_3 preview size up to 1600x1200`() {
         val sizes = listOf(
             CameraSize(4000, 3000),
@@ -126,6 +198,17 @@ class TucanaRoleClassifierTest {
         )
         val picked = TucanaRoleClassifier.selectSafeJpegSize(sizes)
         assertEquals(CameraSize(6016, 4512), picked)
+    }
+
+    @Test
+    fun `selects safe 4_3 yuv capture size for ov08a10`() {
+        val sizes = listOf(
+            CameraSize(3264, 2448),
+            CameraSize(3264, 1836),
+            CameraSize(1600, 1200),
+        )
+        val picked = TucanaRoleClassifier.selectSafeYuvSize(sizes)
+        assertEquals(CameraSize(3264, 2448), picked)
     }
 
     @Test

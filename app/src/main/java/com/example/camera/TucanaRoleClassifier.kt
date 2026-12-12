@@ -139,8 +139,31 @@ object TucanaRoleClassifier {
         }
     }
 
+    fun isPreviewSupported(
+        id: String,
+        logicalCameraType: Int?,
+        xiaomiCameraRole: Int?,
+        isLogicalMultiCamera: Boolean,
+        physicalIds: List<String>,
+        capabilities: List<String>,
+        hasPreviewSizes: Boolean,
+        isTucanaDevice: Boolean = Build.DEVICE.equals("tucana", ignoreCase = true),
+    ): Boolean {
+        if (!hasPreviewSizes) return false
+        if (capabilities.isNotEmpty() && !capabilities.contains("BACKWARD_COMPATIBLE")) return false
+        if (isLogicalMultiCamera || physicalIds.size > 1) return false
+        if (logicalCameraType != null && logicalCameraType != 0) return false
+        if (xiaomiCameraRole != null && xiaomiCameraRole >= 60) return false
+        // Fallback if HAL strips vendor characteristics for unprivileged packages on tucana
+        if (isTucanaDevice && logicalCameraType == null && xiaomiCameraRole == null) {
+            val numericId = id.toIntOrNull()
+            if (numericId != null && numericId >= 6) return false
+        }
+        return true
+    }
+
     /**
-     * Picks a safe SurfaceTexture preview size aligned with tucana's working Aperture profile
+     * Picks a safe preview size aligned with tucana's working Aperture/LMC profile
      * (prefers 4:3 aspect ratio with width <= 1920 and height <= 1440, targeting 1600x1200 or 1440x1080).
      */
     fun selectSafePreviewSize(sizes: List<CameraSize>): CameraSize? {
@@ -167,6 +190,20 @@ object TucanaRoleClassifier {
         val fourByThree = sizes.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
         return (fourByThree.ifEmpty { sizes })
             .maxByOrNull { it.width.toLong() * it.height.toLong() }
+    }
+
+    /**
+     * Picks a safe YUV_420_888 capture size for sensors like ov08a10 (ID 5) where
+     * hardware JPEG streams stall CamX or require offline noise reprocess.
+     */
+    fun selectSafeYuvSize(sizes: List<CameraSize>): CameraSize? {
+        if (sizes.isEmpty()) return null
+        val fourByThree = sizes.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
+        val pool = fourByThree.ifEmpty { sizes }
+        return pool
+            .filter { it.width <= 4096 }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: pool.maxByOrNull { it.width.toLong() * it.height.toLong() }
     }
 
     fun selectSafeAfMode(
@@ -237,14 +274,15 @@ object TucanaRoleClassifier {
         appendLine("Device       : ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE} / ${Build.BOARD})")
         appendLine("Android      : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         appendLine("Build ID     : ${Build.DISPLAY}")
-        appendLine("Total IDs    : ${cameras.size}")
+        appendLine("Total IDs    : ${cameras.size} (${cameras.count { it.supportsPreview }} avec aperçu)")
         appendLine()
         appendLine("--- RESUME DES TESTS PAR ID ---")
         cameras.forEach { cam ->
             appendLine(
                 "[ID ${cam.id.padEnd(2)}] ${cam.displayName.padEnd(22)} | ${cam.testStatus.label.padEnd(11)} | " +
-                    "Pub=${cam.inPublicList} | ${cam.facing.label} | ${cam.primaryFocalLabel} ${cam.primaryApertureLabel} | " +
-                    "HW=${cam.hardwareLevel} | Preview=${cam.selectedPreviewSize?.label ?: "—"} | JPEG=${cam.selectedCaptureSize?.label ?: "—"}"
+                    "Apercu=${cam.supportsPreview} | Role=${cam.xiaomiCameraRole ?: "-"} | LType=${cam.logicalCameraType ?: "-"} | " +
+                    "${cam.primaryFocalLabel} ${cam.primaryApertureLabel} | " +
+                    "HW=${cam.hardwareLevel} | Preview=${cam.selectedPreviewSize?.label ?: "—"} | JPEG=${cam.selectedCaptureSize?.label ?: "—"} | YUV=${cam.selectedYuvCaptureSize?.label ?: "—"}"
             )
             cam.lastError?.let { err ->
                 appendLine("       -> Erreur: $err")
@@ -256,10 +294,12 @@ object TucanaRoleClassifier {
             appendLine("Camera ID ${cam.id} (${cam.displayName} — ${cam.tucanaHint})")
             appendLine("  ActiveArray : ${cam.activeArrayWidth}x${cam.activeArrayHeight} (${cam.activeArrayMegaPixels})")
             appendLine("  MinFocusDist: ${cam.minFocusDistance} dioptres | OIS=${cam.hasOis} | ZslCtrl=${cam.supportsZslControl} | RAW=${cam.supportsRaw}")
+            appendLine("  Previewable : ${cam.supportsPreview} | logicalCameraType=${cam.logicalCameraType} | xiaomiRole=${cam.xiaomiCameraRole}")
             appendLine("  LogicalMulti: ${cam.isLogicalMultiCamera} | PhysicalIDs=${cam.physicalCameraIds}")
             appendLine("  ZoomRange   : ${cam.zoomRatioRange.first}x .. ${cam.zoomRatioRange.second}x (MaxDigital=${cam.maxDigitalZoom}x)")
             appendLine("  Capabilities: ${cam.capabilities.joinToString(", ")}")
             appendLine("  JPEG Sizes  : ${cam.availableJpegSizes.take(8).joinToString(", ") { it.label }}")
+            appendLine("  YUV Sizes   : ${cam.availableYuvSizes.take(8).joinToString(", ") { it.label }}")
             appendLine("  VendorKeys  : ${cam.vendorKeyCount} (Sample: ${cam.vendorKeySample.take(6).joinToString(", ")})")
             appendLine()
         }

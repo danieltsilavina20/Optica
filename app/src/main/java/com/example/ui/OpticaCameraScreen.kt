@@ -73,9 +73,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.camera.OpticaUiState
 import com.example.camera.OpticaViewModel
+import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraTestStatus
 import com.example.camera.model.SessionVisualState
+import com.example.camera.model.Tele5xProfile
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
 import com.example.ui.components.currentDisplayRotation
@@ -158,9 +160,10 @@ fun OpticaCameraScreen(
         } else {
             OpticaViewfinderWorkspace(
                 uiState = uiState,
-                onSurfaceAvailable = viewModel::attachSurfaceTexture,
-                onSurfaceDestroyed = viewModel::detachSurfaceTexture,
+                onSurfaceAvailable = viewModel::attachSurface,
+                onSurfaceDestroyed = viewModel::detachSurface,
                 onSelectCamera = viewModel::selectCamera,
+                onSelectTele5xProfile = viewModel::selectTele5xProfile,
                 onRetryCamera = viewModel::retryCurrentCamera,
                 onCapture = {
                     val rot = currentDisplayRotation(context)
@@ -227,9 +230,10 @@ fun OpticaCameraScreen(
 @Composable
 private fun OpticaViewfinderWorkspace(
     uiState: OpticaUiState,
-    onSurfaceAvailable: (android.graphics.SurfaceTexture) -> Unit,
-    onSurfaceDestroyed: () -> Unit,
+    onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
+    onSurfaceDestroyed: (Long) -> Unit,
     onSelectCamera: (String) -> Unit,
+    onSelectTele5xProfile: (Tele5xProfile) -> Unit,
     onRetryCamera: () -> Unit,
     onCapture: () -> Unit,
     onTapToFocus: (Float, Float, Float, Float) -> Unit,
@@ -268,6 +272,8 @@ private fun OpticaViewfinderWorkspace(
             contentAlignment = Alignment.Center,
         ) {
             CameraPreviewSurface(
+                surfaceKey = uiState.surfaceInstanceKey,
+                useSurfaceView = uiState.usesSurfaceView,
                 previewSize = selected?.selectedPreviewSize,
                 facing = selected?.facing ?: com.example.camera.model.CameraFacingKind.BACK,
                 showGrid = uiState.showGrid,
@@ -360,6 +366,28 @@ private fun OpticaViewfinderWorkspace(
                 else -> Unit
             }
 
+            if (uiState.isPipelineStalled && uiState.sessionState is SessionVisualState.Streaming) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    Text(
+                        text = if (selected?.id == "5") {
+                            "0 trame reçue en 2.5s — changez le profil ci-dessous"
+                        } else {
+                            "Pipeline figé : 0 trame reçue en 2.5s"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
             androidx.compose.animation.AnimatedVisibility(
                 visible = uiState.statusBannerMessage != null,
                 enter = fadeIn(),
@@ -383,9 +411,17 @@ private fun OpticaViewfinderWorkspace(
             }
         }
 
+        if (uiState.selectedCameraId == "5") {
+            Tele5xProfileSelectorBar(
+                activeProfile = uiState.tele5xProfile,
+                onSelectProfile = onSelectTele5xProfile,
+            )
+        }
+
         BottomControlDeck(
-            cameras = uiState.cameras,
+            cameras = uiState.previewableCameras,
             selectedCameraId = uiState.selectedCameraId,
+            canCaptureStill = uiState.canCaptureStill,
             sessionState = uiState.sessionState,
             onSelectCamera = onSelectCamera,
             onCapture = {
@@ -395,6 +431,46 @@ private fun OpticaViewfinderWorkspace(
             onOpenGallery = onOpenGallery,
             onOpenInspector = onOpenInspector,
         )
+    }
+}
+
+@Composable
+private fun Tele5xProfileSelectorBar(
+    activeProfile: Tele5xProfile,
+    onSelectProfile: (Tele5xProfile) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(Tele5xProfile.entries, key = { it.name }) { profile ->
+                val selected = profile == activeProfile
+                Surface(
+                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { onSelectProfile(profile) }
+                        .testTag("tele5x_profile_chip_${profile.name}"),
+                ) {
+                    Text(
+                        text = profile.shortLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -447,9 +523,10 @@ private fun TopTelemetryBar(
                         } else {
                             "—fps"
                         }
+                        val frames = uiState.telemetry.completedFrames
                         val iso = uiState.telemetry.iso?.let { "ISO $it" } ?: "ISO —"
                         Text(
-                            text = "$preview • $fps • $iso • ${uiState.telemetry.shutterLabel} • ${uiState.telemetry.afState}",
+                            text = "$preview • $fps (${frames}f) • $iso • ${uiState.telemetry.shutterLabel} • ${uiState.telemetry.afState}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
@@ -505,6 +582,7 @@ private fun TopTelemetryBar(
 private fun BottomControlDeck(
     cameras: List<CameraNodeInfo>,
     selectedCameraId: String?,
+    canCaptureStill: Boolean,
     sessionState: SessionVisualState,
     onSelectCamera: (String) -> Unit,
     onCapture: () -> Unit,
@@ -568,10 +646,9 @@ private fun BottomControlDeck(
                     }
                 }
 
-                val isStreaming = sessionState is SessionVisualState.Streaming
                 val isCapturing = sessionState is SessionVisualState.Capturing
                 ShutterButton(
-                    enabled = isStreaming,
+                    enabled = canCaptureStill,
                     capturing = isCapturing,
                     onClick = onCapture,
                 )

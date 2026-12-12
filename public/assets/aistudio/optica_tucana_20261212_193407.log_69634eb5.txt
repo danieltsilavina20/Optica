@@ -1,0 +1,48 @@
+====================================================
+OPTICA LIVE LOG - XIAOMI MI NOTE 10 (TUCANA)
+====================================================
+Session   : 20261212_193407
+Package   : org.codeaurora.snapcam
+Device    : Xiaomi Mi Note 10 (tucana / sm6150)
+Android   : 17 (SDK 37)
+Build     : CP2A.260605.016
+19:34:08.154 [INFO] [ID:0] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.171 [INFO] [ID:1] Détecté (public): Frontale 32MP [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:34:08.188 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.207 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.223 [INFO] [ID:4] Détecté (public): Macro 2MP [LEVEL_3, Preview=1600×1200, JPEG=1600×1200]
+19:34:08.240 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [LEVEL_3, Preview=1600×1200, JPEG=3264×2448]
+19:34:08.259 [INFO] [ID:6] Détecté (public): Logique SAT #6 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.275 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.291 [INFO] [ID:8] Détecté (public): Logique SAT #8 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.308 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.325 [INFO] [ID:10] Détecté (public): Logique SAT #10 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.342 [INFO] [ID:11] Détecté (public): Logique SAT #11 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.361 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.404 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:34:08.454 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:08.458 [SUCCESS] [ID:-] 15 IDs caméra inventoriés avec succès.
+19:34:08.622 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0…
+19:34:08.871 [SUCCESS] [ID:0] Streaming actif: Preview=1600×1200, JPEG=4032×3024, ZSL=OFF
+19:34:11.426 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5…
+19:34:12.315 [SUCCESS] [ID:5] Streaming actif: Preview=1600×1200, JPEG=3264×2448, ZSL=OFF
+19:34:25.043 [INFO] [ID:0] Détecté (public): Principal 108/27MP [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.057 [INFO] [ID:1] Détecté (public): Frontale 32MP [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:34:25.072 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.088 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.100 [INFO] [ID:4] Détecté (public): Macro 2MP [LEVEL_3, Preview=1600×1200, JPEG=1600×1200]
+19:34:25.113 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [LEVEL_3, Preview=1600×1200, JPEG=3264×2448]
+19:34:25.125 [INFO] [ID:6] Détecté (public): Logique SAT #6 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.136 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.148 [INFO] [ID:8] Détecté (public): Logique SAT #8 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.158 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.168 [INFO] [ID:10] Détecté (public): Logique SAT #10 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.177 [INFO] [ID:11] Détecté (public): Logique SAT #11 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.187 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.195 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [LEVEL_3, Preview=1600×1200, JPEG=3280×2464]
+19:34:25.204 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [LEVEL_3, Preview=1600×1200, JPEG=4032×3024]
+19:34:25.205 [SUCCESS] [ID:-] 15 IDs caméra inventoriés avec succès.
+19:34:25.259 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5…
+19:34:53.348 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5…
+19:34:53.982 [SUCCESS] [ID:5] Streaming actif: Preview=1600×1200, JPEG=3264×2448, ZSL=OFF
+19:34:56.551 [INFO] [ID:5] AF déclenché (81%, 40%)

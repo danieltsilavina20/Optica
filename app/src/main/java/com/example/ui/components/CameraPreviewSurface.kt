@@ -6,6 +6,8 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -24,9 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,24 +42,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.camera.FocusReticleState
+import com.example.camera.PreviewSurfaceHandle
+import com.example.camera.PreviewSurfaceInput
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraSize
 import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicLong
+
+private val surfaceTokenGenerator = AtomicLong(0L)
 
 @Composable
 fun CameraPreviewSurface(
+    surfaceKey: String,
+    useSurfaceView: Boolean,
     previewSize: CameraSize?,
     facing: CameraFacingKind,
     showGrid: Boolean,
     focusReticle: FocusReticleState?,
     captureFlashTick: Long,
-    onSurfaceAvailable: (SurfaceTexture) -> Unit,
-    onSurfaceDestroyed: () -> Unit,
+    onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
+    onSurfaceDestroyed: (Long) -> Unit,
     onTapToFocus: (normX: Float, normY: Float, viewX: Float, viewY: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val displayRotation = remember(previewSize) { currentDisplayRotation(context) }
+    val latestOnAvailable by rememberUpdatedState(onSurfaceAvailable)
+    val latestOnDestroyed by rememberUpdatedState(onSurfaceDestroyed)
+    val latestPreviewSize by rememberUpdatedState(previewSize)
 
     var flashVisible by remember { mutableStateOf(false) }
     LaunchedEffect(captureFlashTick) {
@@ -79,9 +93,10 @@ fun CameraPreviewSurface(
         }
     }
 
-    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    var textureViewRef by remember(surfaceKey) { mutableStateOf<TextureView?>(null) }
 
-    LaunchedEffect(previewSize, displayRotation, textureViewRef) {
+    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef) {
+        if (useSurfaceView) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -113,45 +128,115 @@ fun CameraPreviewSurface(
                     }
                 },
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        textureViewRef = this
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(
-                                surface: SurfaceTexture,
-                                width: Int,
-                                height: Int,
-                            ) {
-                                configureTextureTransform(this@apply, width, height, previewSize, displayRotation)
-                                onSurfaceAvailable(surface)
-                            }
+            key(surfaceKey) {
+                val viewToken = remember(surfaceKey) { surfaceTokenGenerator.incrementAndGet() }
+                if (useSurfaceView) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply {
+                                latestPreviewSize?.let { size ->
+                                    if (size.width > 0 && size.height > 0) {
+                                        holder.setFixedSize(size.width, size.height)
+                                    }
+                                }
+                                holder.addCallback(object : SurfaceHolder.Callback {
+                                    override fun surfaceCreated(holder: SurfaceHolder) {
+                                        latestPreviewSize?.let { size ->
+                                            if (size.width > 0 && size.height > 0) {
+                                                holder.setFixedSize(size.width, size.height)
+                                            }
+                                        }
+                                    }
 
-                            override fun onSurfaceTextureSizeChanged(
-                                surface: SurfaceTexture,
-                                width: Int,
-                                height: Int,
-                            ) {
-                                configureTextureTransform(this@apply, width, height, previewSize, displayRotation)
-                            }
+                                    override fun surfaceChanged(
+                                        holder: SurfaceHolder,
+                                        format: Int,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        val s = holder.surface
+                                        if (s != null && s.isValid) {
+                                            latestOnAvailable(
+                                                PreviewSurfaceHandle(
+                                                    token = viewToken,
+                                                    key = surfaceKey,
+                                                    input = PreviewSurfaceInput(
+                                                        surface = s,
+                                                        surfaceTexture = null,
+                                                        isSurfaceView = true,
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    }
 
-                            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                onSurfaceDestroyed()
-                                return true
+                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                        latestOnDestroyed(viewToken)
+                                    }
+                                })
                             }
+                        },
+                        update = { sv ->
+                            previewSize?.let { size ->
+                                if (size.width > 0 && size.height > 0) {
+                                    sv.holder.setFixedSize(size.width, size.height)
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                textureViewRef = this
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        configureTextureTransform(this@apply, width, height, latestPreviewSize, displayRotation)
+                                        latestOnAvailable(
+                                            PreviewSurfaceHandle(
+                                                token = viewToken,
+                                                key = surfaceKey,
+                                                input = PreviewSurfaceInput(
+                                                    surface = null,
+                                                    surfaceTexture = surface,
+                                                    isSurfaceView = false,
+                                                ),
+                                            ),
+                                        )
+                                    }
 
-                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                        }
-                    }
-                },
-                update = { tv ->
-                    textureViewRef = tv
-                    if (tv.width > 0 && tv.height > 0 && previewSize != null) {
-                        configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
-                    }
-                },
-            )
+                                    override fun onSurfaceTextureSizeChanged(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        configureTextureTransform(this@apply, width, height, latestPreviewSize, displayRotation)
+                                    }
+
+                                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                        latestOnDestroyed(viewToken)
+                                        return true
+                                    }
+
+                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                }
+                            }
+                        },
+                        update = { tv ->
+                            textureViewRef = tv
+                            if (tv.width > 0 && tv.height > 0 && previewSize != null) {
+                                configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
+                            }
+                        },
+                    )
+                }
+            }
 
             if (showGrid) {
                 ViewfinderGridOverlay(modifier = Modifier.fillMaxSize())

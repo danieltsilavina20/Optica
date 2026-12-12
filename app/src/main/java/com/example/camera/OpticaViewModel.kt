@@ -1,7 +1,6 @@
 package com.example.camera
 
 import android.app.Application
-import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
@@ -13,6 +12,7 @@ import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.LogLevel
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
+import com.example.camera.model.Tele5xProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,6 +22,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class PreviewSurfaceHandle(
+    val token: Long,
+    val key: String,
+    val input: PreviewSurfaceInput,
+)
 
 data class FocusReticleState(
     val xPx: Float,
@@ -34,8 +43,10 @@ data class OpticaUiState(
     val isDiscovering: Boolean = false,
     val cameras: List<CameraNodeInfo> = emptyList(),
     val selectedCameraId: String? = null,
+    val tele5xProfile: Tele5xProfile = Tele5xProfile.LMC_YUV_SURFACEVIEW,
     val sessionState: SessionVisualState = SessionVisualState.Idle,
     val telemetry: LiveTelemetry = LiveTelemetry(),
+    val isPipelineStalled: Boolean = false,
     val logs: List<SessionLogEntry> = emptyList(),
     val showGrid: Boolean = true,
     val showInspectorSheet: Boolean = false,
@@ -48,6 +59,25 @@ data class OpticaUiState(
 ) {
     val selectedCamera: CameraNodeInfo?
         get() = cameras.firstOrNull { it.id == selectedCameraId }
+
+    val previewableCameras: List<CameraNodeInfo>
+        get() = cameras.filter { it.supportsPreview }
+
+    val usesSurfaceView: Boolean
+        get() = selectedCameraId == "5" && tele5xProfile.usesSurfaceView
+
+    val surfaceInstanceKey: String
+        get() = computeSurfaceKey(selectedCameraId, tele5xProfile)
+
+    val canCaptureStill: Boolean
+        get() = sessionState is SessionVisualState.Streaming &&
+            !(selectedCameraId == "5" && tele5xProfile.previewOnly)
+
+    companion object {
+        fun computeSurfaceKey(cameraId: String?, tele5xProfile: Tele5xProfile): String {
+            return if (cameraId == "5") "id5_${tele5xProfile.name}" else "std_texture"
+        }
+    }
 }
 
 class OpticaViewModel(
@@ -72,9 +102,10 @@ class OpticaViewModel(
         }
     }
 
-    private var currentSurfaceTexture: SurfaceTexture? = null
+    private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var isForegroundResumed: Boolean = true
     private var openJob: Job? = null
+    private var watchdogJob: Job? = null
     private var reticleClearJob: Job? = null
     private var bannerClearJob: Job? = null
 
@@ -96,8 +127,8 @@ class OpticaViewModel(
             val currentSelected = _uiState.value.selectedCameraId
             val targetId = when {
                 currentSelected != null && discovered.any { it.id == currentSelected } -> currentSelected
-                discovered.any { it.id == "0" } -> "0"
-                else -> discovered.firstOrNull()?.id
+                discovered.any { it.id == "0" && it.supportsPreview } -> "0"
+                else -> discovered.firstOrNull { it.supportsPreview }?.id ?: discovered.firstOrNull()?.id
             }
 
             _uiState.update { state ->
@@ -112,36 +143,66 @@ class OpticaViewModel(
             val updatedPath = fileLogger.appendEntries(discoveryLogs)
             _uiState.update { it.copy(activeLogPath = updatedPath) }
 
-            if (targetId != null && isForegroundResumed && currentSurfaceTexture != null) {
+            val handle = currentSurfaceHandle
+            val expectedKey = _uiState.value.surfaceInstanceKey
+            if (targetId != null && isForegroundResumed && handle != null && handle.key == expectedKey) {
                 openCameraId(targetId)
             }
         }
     }
 
-    fun attachSurfaceTexture(surfaceTexture: SurfaceTexture) {
-        currentSurfaceTexture = surfaceTexture
-        val selected = _uiState.value.selectedCameraId
-        if (_uiState.value.hasCameraPermission && isForegroundResumed && selected != null) {
-            openCameraId(selected)
+    fun attachSurface(handle: PreviewSurfaceHandle) {
+        val previous = currentSurfaceHandle
+        val isDuplicateReady = previous != null &&
+            previous.token == handle.token &&
+            previous.key == handle.key
+        currentSurfaceHandle = handle
+
+        val state = _uiState.value
+        val selected = state.selectedCameraId
+        if (state.hasCameraPermission &&
+            isForegroundResumed &&
+            selected != null &&
+            handle.key == state.surfaceInstanceKey
+        ) {
+            val activeSessionRunning = state.sessionState is SessionVisualState.Streaming ||
+                state.sessionState is SessionVisualState.Opening
+            if (!isDuplicateReady || !activeSessionRunning) {
+                openCameraId(selected)
+            }
         }
     }
 
-    fun detachSurfaceTexture() {
-        currentSurfaceTexture = null
+    fun detachSurface(token: Long) {
+        val existing = currentSurfaceHandle ?: return
+        if (existing.token != token) return
+        currentSurfaceHandle = null
         openJob?.cancel()
+        watchdogJob?.cancel()
         viewModelScope.launch {
-            controller.closeCamera {
-                _uiState.update { it.copy(sessionState = SessionVisualState.Idle) }
+            controller.closeCamera(onLog = { entry -> appendLog(entry) }) {
+                _uiState.update {
+                    it.copy(
+                        sessionState = SessionVisualState.Idle,
+                        isPipelineStalled = false,
+                    )
+                }
             }
         }
     }
 
     fun onAppResumed() {
         isForegroundResumed = true
-        val selected = _uiState.value.selectedCameraId
-        if (_uiState.value.hasCameraPermission && currentSurfaceTexture != null && selected != null) {
-            val state = _uiState.value.sessionState
-            if (state is SessionVisualState.Idle || state is SessionVisualState.Error) {
+        val state = _uiState.value
+        val selected = state.selectedCameraId
+        val handle = currentSurfaceHandle
+        if (state.hasCameraPermission &&
+            handle != null &&
+            handle.key == state.surfaceInstanceKey &&
+            selected != null
+        ) {
+            val session = state.sessionState
+            if (session is SessionVisualState.Idle || session is SessionVisualState.Error) {
                 openCameraId(selected)
             }
         }
@@ -150,9 +211,15 @@ class OpticaViewModel(
     fun onAppPaused() {
         isForegroundResumed = false
         openJob?.cancel()
+        watchdogJob?.cancel()
         viewModelScope.launch {
-            controller.closeCamera {
-                _uiState.update { it.copy(sessionState = SessionVisualState.Idle) }
+            controller.closeCamera(onLog = { entry -> appendLog(entry) }) {
+                _uiState.update {
+                    it.copy(
+                        sessionState = SessionVisualState.Idle,
+                        isPipelineStalled = false,
+                    )
+                }
             }
         }
     }
@@ -166,36 +233,85 @@ class OpticaViewModel(
         ) {
             return
         }
+        val oldKey = currentState.surfaceInstanceKey
+        val newKey = OpticaUiState.computeSurfaceKey(cameraId, currentState.tele5xProfile)
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
+                isPipelineStalled = false,
             )
         }
-        if (isForegroundResumed && currentSurfaceTexture != null) {
-            openCameraId(cameraId)
+        if (newKey == oldKey) {
+            val handle = currentSurfaceHandle
+            if (isForegroundResumed && handle != null && handle.key == newKey) {
+                openCameraId(cameraId)
+            }
+        } else {
+            openJob?.cancel()
+            watchdogJob?.cancel()
+            viewModelScope.launch {
+                controller.closeCamera(onLog = { entry -> appendLog(entry) }) {
+                    _uiState.update { it.copy(sessionState = SessionVisualState.Idle) }
+                }
+            }
+        }
+    }
+
+    fun selectTele5xProfile(profile: Tele5xProfile) {
+        val currentState = _uiState.value
+        if (profile == currentState.tele5xProfile) return
+        openJob?.cancel()
+        watchdogJob?.cancel()
+        _uiState.update {
+            it.copy(
+                tele5xProfile = profile,
+                telemetry = LiveTelemetry(),
+                focusReticle = null,
+                isPipelineStalled = false,
+            )
+        }
+        appendLog(
+            SessionLogEntry(
+                timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date()),
+                cameraId = "5",
+                level = LogLevel.INFO,
+                message = "Profil ID 5 sélectionné : ${profile.shortLabel} (${profile.description})",
+            ),
+        )
+        viewModelScope.launch {
+            controller.closeCamera(onLog = { entry -> appendLog(entry) }) {
+                _uiState.update { it.copy(sessionState = SessionVisualState.Idle) }
+            }
         }
     }
 
     fun retryCurrentCamera() {
         val selected = _uiState.value.selectedCameraId ?: return
+        _uiState.update { it.copy(isPipelineStalled = false) }
         openCameraId(selected)
     }
 
     private fun openCameraId(cameraId: String) {
-        val surface = currentSurfaceTexture ?: return
-        val node = _uiState.value.cameras.firstOrNull { it.id == cameraId } ?: return
+        val handle = currentSurfaceHandle ?: return
+        val stateSnapshot = _uiState.value
+        if (handle.key != stateSnapshot.surfaceInstanceKey) return
+        val node = stateSnapshot.cameras.firstOrNull { it.id == cameraId } ?: return
+        val profileForNode = if (cameraId == "5") stateSnapshot.tele5xProfile else null
 
         openJob?.cancel()
+        watchdogJob?.cancel()
         openJob = viewModelScope.launch {
             updateNodeStatus(cameraId, CameraTestStatus.OPENING, error = null)
+            _uiState.update { it.copy(isPipelineStalled = false) }
             val result = withContext(Dispatchers.IO) {
                 controller.openCamera(
                     node = node,
-                    surfaceTexture = surface,
+                    surfaceInput = handle.input,
+                    tele5xProfile = profileForNode,
                     onTelemetry = { telemetry ->
-                        _uiState.update { it.copy(telemetry = telemetry) }
+                        _uiState.update { it.copy(telemetry = telemetry, isPipelineStalled = false) }
                     },
                     onSessionState = { visualState ->
                         _uiState.update { it.copy(sessionState = visualState) }
@@ -204,7 +320,7 @@ class OpticaViewModel(
                 )
             }
 
-            result.onSuccess {
+            result.onSuccess { (openGen, _) ->
                 val existingStatus = _uiState.value.cameras.firstOrNull { it.id == cameraId }?.testStatus
                 val nextStatus = if (existingStatus == CameraTestStatus.CAPTURE_OK) {
                     CameraTestStatus.CAPTURE_OK
@@ -212,6 +328,7 @@ class OpticaViewModel(
                     CameraTestStatus.STREAMING_OK
                 }
                 updateNodeStatus(cameraId, nextStatus, error = null)
+                startFrameStallWatchdog(cameraId, openGen)
             }.onFailure { err ->
                 updateNodeStatus(
                     cameraId,
@@ -222,9 +339,60 @@ class OpticaViewModel(
         }
     }
 
+    private fun startFrameStallWatchdog(cameraId: String, openGen: Long) {
+        watchdogJob?.cancel()
+        watchdogJob = viewModelScope.launch {
+            delay(2500L)
+            val counters = controller.currentFrameCounters(openGen) ?: return@launch
+            val (started, completed) = counters
+            if (completed == 0L) {
+                appendLog(
+                    SessionLogEntry(
+                        timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date()),
+                        cameraId = cameraId,
+                        level = LogLevel.ERROR,
+                        message = "PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=$started). CamX bloqué avant le 1er buffer.",
+                    ),
+                )
+                updateNodeStatus(
+                    cameraId,
+                    CameraTestStatus.FAILED,
+                    error = "Pipeline figé (0 trame reçue en 2.5s, SOF=$started)",
+                )
+                _uiState.update { it.copy(isPipelineStalled = true) }
+                showTemporaryBanner(
+                    if (cameraId == "5") {
+                        "ID 5 figé (0 trame en 2.5s) — essayez un autre profil"
+                    } else {
+                        "ID $cameraId figé (0 trame reçue en 2.5s)"
+                    },
+                )
+            } else {
+                delay(2500L)
+                val nextCounters = controller.currentFrameCounters(openGen) ?: return@launch
+                if (nextCounters.second == completed) {
+                    appendLog(
+                        SessionLogEntry(
+                            timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date()),
+                            cameraId = cameraId,
+                            level = LogLevel.WARN,
+                            message = "Flux gelé après $completed trames (aucune nouvelle trame depuis 2.5s)",
+                        ),
+                    )
+                    _uiState.update { it.copy(isPipelineStalled = true) }
+                }
+            }
+        }
+    }
+
     fun capturePhoto(displayRotation: Int = Surface.ROTATION_0) {
         val selected = _uiState.value.selectedCamera ?: return
-        if (_uiState.value.sessionState !is SessionVisualState.Streaming) return
+        if (!_uiState.value.canCaptureStill) {
+            if (selected.id == "5" && _uiState.value.tele5xProfile.previewOnly) {
+                showTemporaryBanner("Capture désactivée en mode Preview seul")
+            }
+            return
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(sessionState = SessionVisualState.Capturing(selected.id)) }
@@ -378,6 +546,7 @@ class OpticaViewModel(
 
     override fun onCleared() {
         openJob?.cancel()
+        watchdogJob?.cancel()
         controller.release()
         super.onCleared()
     }

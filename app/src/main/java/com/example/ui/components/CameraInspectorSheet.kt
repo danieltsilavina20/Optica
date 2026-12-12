@@ -96,7 +96,7 @@ fun CameraInspectorSheet(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${allCameras.size} IDs détectés • ${allCameras.count { it.testStatus == CameraTestStatus.STREAMING_OK || it.testStatus == CameraTestStatus.CAPTURE_OK }} validés",
+                    text = "${allCameras.count { it.supportsPreview }} avec aperçu / ${allCameras.size} IDs HAL • ${allCameras.count { it.testStatus == CameraTestStatus.STREAMING_OK || it.testStatus == CameraTestStatus.CAPTURE_OK }} validés",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -256,8 +256,8 @@ private fun ActiveCameraDetailsTab(
                     "État AE" to telemetry.aeState,
                     "ISO" to (telemetry.iso?.toString() ?: "—"),
                     "Vitesse" to telemetry.shutterLabel,
-                    "FPS aperçu" to if (telemetry.fpsEstimate > 0f) String.format("%.1f", telemetry.fpsEstimate) else "—",
-                    "ZSL" to if (camera.supportsZslControl) "OFF (forcé)" else "Non exposé",
+                    "FPS / Trames" to "${if (telemetry.fpsEstimate > 0f) String.format("%.1f", telemetry.fpsEstimate) else "—"} (${telemetry.completedFrames})",
+                    "ZSL" to if (telemetry.zslDisabled) "OFF (forcé)" else "Défaut HAL",
                 ),
             )
         }
@@ -272,7 +272,7 @@ private fun ActiveCameraDetailsTab(
                     "Optique" to "${camera.primaryFocalLabel} • ${camera.primaryApertureLabel}",
                     "OIS / RAW" to "${if (camera.hasOis) "OIS Oui" else "OIS Non"} / ${if (camera.supportsRaw) "RAW Oui" else "RAW Non"}",
                     "Focus min" to if (camera.minFocusDistance > 0f) String.format("%.1f dpt", camera.minFocusDistance) else "Focale fixe",
-                    "Liste publique" to if (camera.inPublicList) "Oui (cameraIdList)" else "Sonde directe",
+                    "Aperçu / Rôle" to "${if (camera.supportsPreview) "Oui" else "Non"} (role=${camera.xiaomiCameraRole ?: "-"}, ltype=${camera.logicalCameraType ?: "-"})",
                     "Zoom max" to "${String.format("%.1f", camera.zoomRatioRange.first)}–${String.format("%.1f", camera.zoomRatioRange.second)}x",
                 ),
             )
@@ -303,7 +303,7 @@ private fun ActiveCameraDetailsTab(
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Preview actif : ${camera.selectedPreviewSize?.label ?: "—"}   |   JPEG actif : ${camera.selectedCaptureSize?.label ?: "—"}",
+                        text = "Preview : ${camera.selectedPreviewSize?.label ?: "—"} | JPEG : ${camera.selectedCaptureSize?.label ?: "—"} | YUV : ${camera.selectedYuvCaptureSize?.label ?: "—"}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -346,7 +346,7 @@ private fun AllCamerasMatrixTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
-                    .clickable { onSelect(cam.id) }
+                    .clickable(enabled = cam.supportsPreview) { onSelect(cam.id) }
                     .testTag("matrix_camera_row_${cam.id}"),
             ) {
                 Row(
@@ -361,24 +361,43 @@ private fun AllCamerasMatrixTab(
                             Text(
                                 text = "#${cam.id}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (cam.supportsPreview) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 text = cam.displayName,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = if (cam.supportsPreview) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "${cam.primaryFocalLabel} • ${cam.primaryApertureLabel} • JPEG ${cam.selectedCaptureSize?.label ?: "—"}",
+                            text = if (cam.supportsPreview) {
+                                "${cam.primaryFocalLabel} • ${cam.primaryApertureLabel} • JPEG ${cam.selectedCaptureSize?.label ?: "—"}"
+                            } else {
+                                "Logique MIUI (role=${cam.xiaomiCameraRole ?: "-"}, ltype=${cam.logicalCameraType ?: "-"}) — aperçu non supporté"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(status = cam.testStatus)
+                    if (cam.supportsPreview) {
+                        StatusPill(status = cam.testStatus)
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = "Logique MIUI",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
