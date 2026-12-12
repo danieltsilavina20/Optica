@@ -317,6 +317,13 @@ private fun ActiveCameraDetailsTab(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (camera.availableRawSensorSizes.isNotEmpty()) {
+                        Text(
+                            text = "Résolutions RAW_SENSOR (${camera.availableRawSensorSizes.size}) : ${camera.availableRawSensorSizes.take(6).joinToString(", ") { it.label }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = "Vendor Keys (${camera.vendorKeyCount}) : ${camera.vendorKeySample.take(5).joinToString(", ").ifEmpty { "Aucune" }}",
                         style = MaterialTheme.typography.labelSmall,

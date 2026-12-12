@@ -17,12 +17,14 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class SessionFileLogger(
     private val context: Context,
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val writeMutex = Mutex()
+    private val pendingQueue = ConcurrentLinkedQueue<SessionLogEntry>()
     private val sessionStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     private val logFileName = "optica_tucana_$sessionStamp.log"
 
@@ -48,6 +50,10 @@ class SessionFileLogger(
 
     fun hasSafBinding(): Boolean = !prefs.getString(KEY_SAF_TREE_URI, null).isNullOrBlank()
 
+    fun enqueue(entries: List<SessionLogEntry>) {
+        pendingQueue.addAll(entries)
+    }
+
     suspend fun bindSafTreeUri(treeUri: Uri): String = withContext(Dispatchers.IO) {
         writeMutex.withLock {
             runCatching {
@@ -56,28 +62,39 @@ class SessionFileLogger(
             }
             prefs.edit().putString(KEY_SAF_TREE_URI, treeUri.toString()).apply()
             safLogFileUri = null
+            drainQueueLocked()
             flushLocked()
             activeLocationLabel
         }
     }
 
-    suspend fun appendEntries(entries: List<SessionLogEntry>): String = withContext(Dispatchers.IO) {
-        writeMutex.withLock {
-            entries.forEach { entry ->
-                bufferedLines += "${entry.timestamp} [${entry.level.name}] [ID:${entry.cameraId}] ${entry.message}"
-            }
-            flushLocked()
-            activeLocationLabel
+    suspend fun appendEntries(entries: List<SessionLogEntry>): String {
+        if (entries.isNotEmpty()) {
+            pendingQueue.addAll(entries)
         }
+        return flushPending()
     }
 
-    suspend fun getActiveLocation(): String = withContext(Dispatchers.IO) {
+    suspend fun flushPending(): String = withContext(Dispatchers.IO) {
         writeMutex.withLock {
-            if (mediaStoreLogUri == null && directSdcardFile == null && safLogFileUri == null) {
+            val drained = drainQueueLocked()
+            if (drained || (mediaStoreLogUri == null && directSdcardFile == null && safLogFileUri == null)) {
                 flushLocked()
             }
             activeLocationLabel
         }
+    }
+
+    suspend fun getActiveLocation(): String = flushPending()
+
+    private fun drainQueueLocked(): Boolean {
+        var any = false
+        while (true) {
+            val entry = pendingQueue.poll() ?: break
+            bufferedLines += "${entry.timestamp} [${entry.level.name}] [ID:${entry.cameraId}] ${entry.message}"
+            any = true
+        }
+        return any
     }
 
     private fun flushLocked() {

@@ -164,6 +164,13 @@ fun OpticaCameraScreen(
                 onSurfaceDestroyed = viewModel::detachSurface,
                 onSelectCamera = viewModel::selectCamera,
                 onSelectTele5xProfile = viewModel::selectTele5xProfile,
+                onToggleAutoProbeTele5x = {
+                    if (uiState.isAutoProbingTele5x) {
+                        viewModel.stopTele5xAutoProbe()
+                    } else {
+                        viewModel.startTele5xAutoProbe()
+                    }
+                },
                 onRetryCamera = viewModel::retryCurrentCamera,
                 onCapture = {
                     val rot = currentDisplayRotation(context)
@@ -234,6 +241,7 @@ private fun OpticaViewfinderWorkspace(
     onSurfaceDestroyed: (Long) -> Unit,
     onSelectCamera: (String) -> Unit,
     onSelectTele5xProfile: (Tele5xProfile) -> Unit,
+    onToggleAutoProbeTele5x: () -> Unit,
     onRetryCamera: () -> Unit,
     onCapture: () -> Unit,
     onTapToFocus: (Float, Float, Float, Float) -> Unit,
@@ -274,7 +282,7 @@ private fun OpticaViewfinderWorkspace(
             CameraPreviewSurface(
                 surfaceKey = uiState.surfaceInstanceKey,
                 useSurfaceView = uiState.usesSurfaceView,
-                previewSize = selected?.selectedPreviewSize,
+                previewSize = uiState.effectivePreviewSize ?: selected?.selectedPreviewSize,
                 facing = selected?.facing ?: com.example.camera.model.CameraFacingKind.BACK,
                 showGrid = uiState.showGrid,
                 focusReticle = uiState.focusReticle,
@@ -302,7 +310,12 @@ private fun OpticaViewfinderWorkspace(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = "Initialisation ID ${session.cameraId}…",
+                                text = when {
+                                    uiState.isClosingHal -> "Fermeture HAL en cours…"
+                                    uiState.isAutoProbingTele5x && session.cameraId == "5" ->
+                                        "Auto-test ID 5 : ${uiState.tele5xProfile.shortLabel} (${uiState.tele5xTestedProfiles.size + 1}/${Tele5xProfile.entries.size})…"
+                                    else -> "Initialisation ID ${session.cameraId}…"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -366,7 +379,48 @@ private fun OpticaViewfinderWorkspace(
                 else -> Unit
             }
 
-            if (uiState.isPipelineStalled && uiState.sessionState is SessionVisualState.Streaming) {
+            if (uiState.isClosingHal && uiState.sessionState !is SessionVisualState.Opening) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Fermeture HAL en cours…",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            } else if (uiState.isAutoProbingTele5x && uiState.selectedCameraId == "5") {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    Text(
+                        text = "Auto-test ID 5 : ${uiState.tele5xProfile.shortLabel} (${uiState.tele5xTestedProfiles.size + 1}/${Tele5xProfile.entries.size})…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            } else if (uiState.isPipelineStalled && uiState.sessionState is SessionVisualState.Streaming) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(14.dp),
@@ -377,7 +431,7 @@ private fun OpticaViewfinderWorkspace(
                 ) {
                     Text(
                         text = if (selected?.id == "5") {
-                            "0 trame reçue en 2.5s — changez le profil ci-dessous"
+                            "0 trame reçue en 2.5s — testez un autre profil ou Auto-test"
                         } else {
                             "Pipeline figé : 0 trame reçue en 2.5s"
                         },
@@ -414,6 +468,10 @@ private fun OpticaViewfinderWorkspace(
         if (uiState.selectedCameraId == "5") {
             Tele5xProfileSelectorBar(
                 activeProfile = uiState.tele5xProfile,
+                isAutoProbing = uiState.isAutoProbingTele5x,
+                testedProfiles = uiState.tele5xTestedProfiles,
+                workingProfile = uiState.tele5xWorkingProfile,
+                onToggleAutoProbe = onToggleAutoProbeTele5x,
                 onSelectProfile = onSelectTele5xProfile,
             )
         }
@@ -437,6 +495,10 @@ private fun OpticaViewfinderWorkspace(
 @Composable
 private fun Tele5xProfileSelectorBar(
     activeProfile: Tele5xProfile,
+    isAutoProbing: Boolean,
+    testedProfiles: Set<Tele5xProfile>,
+    workingProfile: Tele5xProfile?,
+    onToggleAutoProbe: () -> Unit,
     onSelectProfile: (Tele5xProfile) -> Unit,
 ) {
     Surface(
@@ -447,14 +509,53 @@ private fun Tele5xProfileSelectorBar(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(Tele5xProfile.entries, key = { it.name }) { profile ->
-                val selected = profile == activeProfile
+            item(key = "auto_probe_chip") {
                 Surface(
-                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    color = if (isAutoProbing) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
                     shape = CircleShape,
                     border = BorderStroke(
                         1.dp,
-                        if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
+                        if (isAutoProbing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleAutoProbe)
+                        .testTag("tele5x_auto_probe_chip"),
+                ) {
+                    Text(
+                        text = if (isAutoProbing) "Stop auto" else "Auto-test (${Tele5xProfile.entries.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isAutoProbing) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            items(Tele5xProfile.entries, key = { it.name }) { profile ->
+                val selected = profile == activeProfile
+                val isWorking = profile == workingProfile
+                val isTestedFail = testedProfiles.contains(profile) && !isWorking
+                val prefix = when {
+                    isWorking -> "✓ "
+                    isTestedFail -> "× "
+                    else -> ""
+                }
+                Surface(
+                    color = when {
+                        isWorking && selected -> MaterialTheme.colorScheme.tertiaryContainer
+                        selected -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            isWorking -> MaterialTheme.colorScheme.tertiary
+                            selected -> MaterialTheme.colorScheme.secondary
+                            isTestedFail -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -463,9 +564,14 @@ private fun Tele5xProfileSelectorBar(
                         .testTag("tele5x_profile_chip_${profile.name}"),
                 ) {
                     Text(
-                        text = profile.shortLabel,
+                        text = "$prefix${profile.shortLabel}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isWorking -> MaterialTheme.colorScheme.onTertiaryContainer
+                            selected -> MaterialTheme.colorScheme.onSecondaryContainer
+                            isTestedFail -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
@@ -517,7 +623,7 @@ private fun TopTelemetryBar(
                         )
                     }
                     if (selectedCamera != null) {
-                        val preview = selectedCamera.selectedPreviewSize?.label ?: "—"
+                        val preview = (uiState.effectivePreviewSize ?: selectedCamera.selectedPreviewSize)?.label ?: "—"
                         val fps = if (uiState.telemetry.fpsEstimate > 0f) {
                             String.format("%.0ffps", uiState.telemetry.fpsEstimate)
                         } else {

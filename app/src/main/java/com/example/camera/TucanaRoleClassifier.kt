@@ -206,6 +206,36 @@ object TucanaRoleClassifier {
             ?: pool.maxByOrNull { it.width.toLong() * it.height.toLong() }
     }
 
+    fun resolvePreviewSize(
+        node: CameraNodeInfo,
+        tele5xProfile: com.example.camera.model.Tele5xProfile?,
+    ): CameraSize? {
+        val targetWidth = tele5xProfile?.preferredPreviewWidth
+        if (targetWidth != null && node.availablePreviewSizes.isNotEmpty()) {
+            val exactFourByThree = node.availablePreviewSizes.firstOrNull {
+                it.width == targetWidth && abs(it.aspectRatio - (4f / 3f)) <= 0.08f
+            }
+            if (exactFourByThree != null) return exactFourByThree
+            val exactWidth = node.availablePreviewSizes.firstOrNull { it.width == targetWidth }
+            if (exactWidth != null) return exactWidth
+        }
+        return node.selectedPreviewSize
+    }
+
+    fun resolveSizeByMaxWidth(
+        sizes: List<CameraSize>,
+        maxWidth: Int,
+        fallback: CameraSize?,
+    ): CameraSize? {
+        if (sizes.isEmpty()) return fallback
+        val fourByThree = sizes.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
+        val pool = fourByThree.ifEmpty { sizes }
+        return pool
+            .filter { it.width <= maxWidth }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: fallback
+    }
+
     fun selectSafeAfMode(
         availableAfModes: List<Int>,
         minFocusDistance: Float,
@@ -300,6 +330,9 @@ object TucanaRoleClassifier {
             appendLine("  Capabilities: ${cam.capabilities.joinToString(", ")}")
             appendLine("  JPEG Sizes  : ${cam.availableJpegSizes.take(8).joinToString(", ") { it.label }}")
             appendLine("  YUV Sizes   : ${cam.availableYuvSizes.take(8).joinToString(", ") { it.label }}")
+            if (cam.availableRawSensorSizes.isNotEmpty()) {
+                appendLine("  RAW Sizes   : ${cam.availableRawSensorSizes.take(6).joinToString(", ") { it.label }}")
+            }
             appendLine("  VendorKeys  : ${cam.vendorKeyCount} (Sample: ${cam.vendorKeySample.take(6).joinToString(", ")})")
             appendLine()
         }

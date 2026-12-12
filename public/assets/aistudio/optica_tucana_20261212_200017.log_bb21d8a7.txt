@@ -1,0 +1,35 @@
+====================================================
+OPTICA LIVE LOG - XIAOMI MI NOTE 10 (TUCANA)
+====================================================
+Session   : 20261212_200017
+Package   : org.codeaurora.snapcam
+Device    : Xiaomi Mi Note 10 (tucana / sm6150)
+Android   : 17 (SDK 37)
+Build     : CP2A.260605.016
+20:00:17.469 [INFO] [ID:0] Détecté (public): Principal 108/27MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:17.545 [INFO] [ID:1] Détecté (public): Frontale 32MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464]
+20:00:17.638 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:17.695 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:17.743 [INFO] [ID:4] Détecté (public): Macro 2MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=1600×1200, YUV=1600×1200]
+20:00:17.821 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3264×2448, YUV=3264×2448]
+20:00:17.870 [INFO] [ID:6] Détecté (public): Logique SAT #6 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:17.915 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:17.964 [INFO] [ID:8] Détecté (public): Logique SAT #8 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.004 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.039 [INFO] [ID:10] Détecté (public): Logique SAT #10 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.103 [INFO] [ID:11] Détecté (public): Logique SAT #11 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.164 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.204 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464]
+20:00:18.227 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024]
+20:00:18.228 [SUCCESS] [ID:-] 15 IDs inventoriés (6 compatibles aperçu en direct).
+20:00:18.390 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Standard]…
+20:00:18.634 [INFO] [ID:0] Session configurée (203ms, total=241ms): TextureView | Preview=1600×1200 | Capture=JPEG 4032×3024 | OIS=ON | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+20:00:18.770 [INFO] [ID:0] Première trame SOF démarrée (onCaptureStarted #1 en 141ms, frame=0)
+20:00:18.823 [SUCCESS] [ID:0] 1ère trame complète reçue en 194ms (ISO=100, Exp=4.4ms)
+20:00:19.263 [SUCCESS] [ID:0] Flux validé: 15 trames complètes reçues en 633ms (0.0 fps)
+20:00:52.904 [INFO] [ID:0] Fermeture ID 0 en 253ms (stopRep=0ms, devClose=126ms, onClosed=127ms)
+20:00:52.929 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC (SV+YUV)]…
+20:00:53.475 [INFO] [ID:5] Session configurée (506ms, total=544ms): SurfaceView | Preview=1600×1200 | Capture=YUV 3264×2448 | OIS=OFF | FPS=[30..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:00:53.805 [INFO] [ID:5] Première trame SOF démarrée (onCaptureStarted #1 en 333ms, frame=0)
+20:00:55.979 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:01:01.919 [INFO] [ID:5] Profil ID 5 sélectionné : Preview seul (SV) (SurfaceView uniquement sans ImageReader + OIS OFF + 30fps)

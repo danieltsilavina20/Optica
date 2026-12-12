@@ -165,6 +165,8 @@ fun CameraPreviewSurface(
                                                         surface = s,
                                                         surfaceTexture = null,
                                                         isSurfaceView = true,
+                                                        viewWidth = width,
+                                                        viewHeight = height,
                                                     ),
                                                 ),
                                             )
@@ -206,6 +208,8 @@ fun CameraPreviewSurface(
                                                     surface = null,
                                                     surfaceTexture = surface,
                                                     isSurfaceView = false,
+                                                    viewWidth = width,
+                                                    viewHeight = height,
                                                 ),
                                             ),
                                         )

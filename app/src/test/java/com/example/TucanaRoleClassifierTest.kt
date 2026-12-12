@@ -222,4 +222,84 @@ class TucanaRoleClassifierTest {
         )
         assertEquals(CaptureRequest.CONTROL_AF_MODE_OFF, mode)
     }
+
+    @Test
+    fun `resolves Tele5xProfile preferred 4_3 preview size and capture size bounds`() {
+        val previewSizes = listOf(
+            CameraSize(1600, 1200),
+            CameraSize(1440, 1080),
+            CameraSize(1280, 960),
+        )
+        val yuvSizes = listOf(
+            CameraSize(3264, 2448),
+            CameraSize(2432, 1824),
+            CameraSize(1600, 1200),
+        )
+        val node = com.example.camera.model.CameraNodeInfo(
+            id = "5",
+            inPublicList = false,
+            shortBadge = "5x",
+            displayName = "Téléobjectif 5x OIS",
+            tucanaHint = "ov08a10",
+            facing = CameraFacingKind.BACK,
+            hardwareLevel = "LIMITED",
+            focalLengthsMm = listOf(8.74f),
+            apertures = listOf(2.0f),
+            sensorOrientation = 90,
+            activeArrayWidth = 3264,
+            activeArrayHeight = 2448,
+            minFocusDistance = 2.5f,
+            hasOis = true,
+            supportsZslControl = true,
+            supportsRaw = false,
+            isLogicalMultiCamera = false,
+            physicalCameraIds = emptyList(),
+            maxDigitalZoom = 10f,
+            zoomRatioRange = 1f to 10f,
+            selectedPreviewSize = CameraSize(1600, 1200),
+            selectedCaptureSize = CameraSize(3264, 2448),
+            selectedYuvCaptureSize = CameraSize(3264, 2448),
+            availablePreviewSizes = previewSizes,
+            availableJpegSizes = yuvSizes,
+            availableYuvSizes = yuvSizes,
+            availableRawSensorSizes = listOf(CameraSize(3264, 2448)),
+            capabilities = listOf("BACKWARD_COMPATIBLE"),
+            availableAfModes = listOf(0, 1, 4),
+            availableAeModes = listOf(1),
+            vendorKeyCount = 0,
+            vendorKeySample = emptyList(),
+        )
+
+        assertEquals(
+            CameraSize(1440, 1080),
+            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.PURE_SV_1440),
+        )
+        assertEquals(
+            CameraSize(1600, 1200),
+            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.LEGACY_SESSION_JPEG),
+        )
+        assertEquals(
+            CameraSize(2432, 1824),
+            TucanaRoleClassifier.resolveSizeByMaxWidth(yuvSizes, 2432, null),
+        )
+        assertEquals(
+            CameraSize(3264, 2448),
+            TucanaRoleClassifier.resolveSizeByMaxWidth(yuvSizes, 3264, null),
+        )
+    }
+
+    @Test
+    fun `exposes distinct isolated diagnostic vectors for ID 5`() {
+        val profiles = com.example.camera.model.Tele5xProfile.entries
+        assertEquals(7, profiles.size)
+        assertTrue(profiles.any { it.rawTemplateUntouched })
+        assertTrue(profiles.any { it.forceAfOff })
+        assertTrue(profiles.any { it.useLegacyCreateSession })
+        assertTrue(profiles.any { !it.usesSurfaceView })
+        assertTrue(
+            profiles.any {
+                it.captureStreamMode == com.example.camera.model.TeleCaptureStreamMode.RAW_SENSOR_PLUS_YUV
+            },
+        )
+    }
 }

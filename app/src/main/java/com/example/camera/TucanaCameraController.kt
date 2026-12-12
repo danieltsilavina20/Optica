@@ -38,7 +38,9 @@ import com.example.camera.model.LogLevel
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
 import com.example.camera.model.Tele5xProfile
+import com.example.camera.model.TeleCaptureStreamMode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -52,6 +54,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -59,6 +62,8 @@ data class PreviewSurfaceInput(
     val surface: Surface?,
     val surfaceTexture: SurfaceTexture?,
     val isSurfaceView: Boolean,
+    val viewWidth: Int = 0,
+    val viewHeight: Int = 0,
 )
 
 class TucanaCameraController(
@@ -79,6 +84,7 @@ class TucanaCameraController(
     private var activeDevice: CameraDevice? = null
     private var activeSession: CameraCaptureSession? = null
     private var activeImageReader: ImageReader? = null
+    private var activeRawImageReader: ImageReader? = null
     private var activePreviewSurface: Surface? = null
     private var ownsPreviewSurface: Boolean = false
     private var activeNode: CameraNodeInfo? = null
@@ -121,7 +127,7 @@ class TucanaCameraController(
                 logs += logEntry(
                     id,
                     LogLevel.INFO,
-                    "Détecté ($sourceTag): ${node.displayName} [$previewTag, ${node.hardwareLevel}, Preview=${node.selectedPreviewSize?.label ?: "—"}, JPEG=${node.selectedCaptureSize?.label ?: "—"}, YUV=${node.selectedYuvCaptureSize?.label ?: "—"}]",
+                    "Détecté ($sourceTag): ${node.displayName} [$previewTag, ${node.hardwareLevel}, Preview=${node.selectedPreviewSize?.label ?: "—"}, JPEG=${node.selectedCaptureSize?.label ?: "—"}, YUV=${node.selectedYuvCaptureSize?.label ?: "—"}, RAW=${node.availableRawSensorSizes.firstOrNull()?.label ?: "—"}]",
                 )
             } catch (_: IllegalArgumentException) {
                 // ID non présent sur ce matériel/ROM
@@ -216,6 +222,11 @@ class TucanaCameraController(
             ?.map { CameraSize(it.width, it.height) }
             ?.sortedByDescending { it.width * it.height }
             .orEmpty()
+        val rawSensorSizes = streamMap
+            ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+            ?.map { CameraSize(it.width, it.height) }
+            ?.sortedByDescending { it.width * it.height }
+            .orEmpty()
 
         val selectedPreview = TucanaRoleClassifier.selectSafePreviewSize(previewSizes)
         val selectedCapture = TucanaRoleClassifier.selectSafeJpegSize(jpegSizes)
@@ -279,6 +290,7 @@ class TucanaCameraController(
             availablePreviewSizes = previewSizes,
             availableJpegSizes = jpegSizes,
             availableYuvSizes = yuvSizes,
+            availableRawSensorSizes = rawSensorSizes,
             capabilities = capabilities,
             availableAfModes = afModes,
             availableAeModes = aeModes,
@@ -323,14 +335,35 @@ class TucanaCameraController(
             delay(150L)
         }
 
-        val previewSize = node.selectedPreviewSize
-        val useYuv = tele5xProfile?.useYuvCapture == true
-        val previewOnly = tele5xProfile?.previewOnly == true
-        val chosenCaptureSize = if (useYuv) {
-            node.selectedYuvCaptureSize ?: node.selectedCaptureSize ?: previewSize
-        } else {
-            node.selectedCaptureSize ?: previewSize
+        val previewSize = TucanaRoleClassifier.resolvePreviewSize(node, tele5xProfile)
+        val captureMode = tele5xProfile?.captureStreamMode
+        val previewOnly = captureMode == TeleCaptureStreamMode.NONE
+        val chosenCaptureFormat = when (captureMode) {
+            TeleCaptureStreamMode.NONE -> null
+            TeleCaptureStreamMode.YUV_PREVIEW_SIZE,
+            TeleCaptureStreamMode.YUV_2432,
+            TeleCaptureStreamMode.YUV_3264,
+            TeleCaptureStreamMode.RAW_SENSOR_PLUS_YUV, -> ImageFormat.YUV_420_888
+            TeleCaptureStreamMode.JPEG_2432,
+            TeleCaptureStreamMode.JPEG_3264,
+            null, -> ImageFormat.JPEG
         }
+        val chosenCaptureSize: CameraSize? = when (captureMode) {
+            TeleCaptureStreamMode.NONE -> null
+            TeleCaptureStreamMode.YUV_PREVIEW_SIZE -> previewSize
+            TeleCaptureStreamMode.RAW_SENSOR_PLUS_YUV ->
+                previewSize ?: TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 1600, node.selectedYuvCaptureSize)
+            TeleCaptureStreamMode.YUV_2432 ->
+                TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 2432, node.selectedYuvCaptureSize ?: previewSize)
+            TeleCaptureStreamMode.YUV_3264 ->
+                TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 3264, node.selectedYuvCaptureSize ?: previewSize)
+            TeleCaptureStreamMode.JPEG_2432 ->
+                TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableJpegSizes, 2432, node.selectedCaptureSize ?: previewSize)
+            TeleCaptureStreamMode.JPEG_3264 ->
+                TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableJpegSizes, 3264, node.selectedCaptureSize ?: previewSize)
+            null -> node.selectedCaptureSize ?: previewSize
+        }
+
         if (previewSize == null || (!previewOnly && chosenCaptureSize == null)) {
             val msg = "Aucune résolution Preview/Capture compatible exposée par l'ID ${node.id}"
             onLog(logEntry(node.id, LogLevel.ERROR, msg))
@@ -344,6 +377,22 @@ class TucanaCameraController(
             val requestKeySet = runCatching {
                 chars.availableCaptureRequestKeys.map { it.name }.toSet()
             }.getOrDefault(emptySet())
+            val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.toList().orEmpty()
+            val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
+            val sessionKeyNames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching { chars.availableSessionKeys.map { it.name } }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val partialResultCount = chars.get(CameraCharacteristics.REQUEST_PARTIAL_RESULT_COUNT) ?: 1
+
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.INFO,
+                    "HAL Caps: HW=${node.hardwareLevel} | partialRes=$partialResultCount | AF=${node.availableAfModes} | AE=${node.availableAeModes} | OIS=$oisModes | FPS=${fpsRanges.joinToString(",") { "[${it.lower}..${it.upper}]" }} | SessionKeys=${sessionKeyNames.joinToString(",").ifEmpty { "NONE" }} | RAW=${node.availableRawSensorSizes.take(3).joinToString(",") { it.label }.ifEmpty { "NONE" }}",
+                ),
+            )
 
             val closedSignal = CompletableDeferred<Unit>()
             val openedDevice = openDeviceAwait(
@@ -396,18 +445,46 @@ class TucanaCameraController(
             }
             activePreviewSurface = previewSurface
 
-            val imageReader = if (!previewOnly && chosenCaptureSize != null) {
-                val format = if (useYuv) ImageFormat.YUV_420_888 else ImageFormat.JPEG
+            val imageReader = if (!previewOnly && chosenCaptureSize != null && chosenCaptureFormat != null) {
                 ImageReader.newInstance(
                     chosenCaptureSize.width,
                     chosenCaptureSize.height,
-                    format,
+                    chosenCaptureFormat,
                     2,
                 )
             } else {
                 null
             }
             activeImageReader = imageReader
+
+            var rawReader: ImageReader? = null
+            var rawSizeChosen: CameraSize? = null
+            if (captureMode == TeleCaptureStreamMode.RAW_SENSOR_PLUS_YUV) {
+                rawSizeChosen = TucanaRoleClassifier.resolveSizeByMaxWidth(
+                    node.availableRawSensorSizes,
+                    3264,
+                    node.availableRawSensorSizes.firstOrNull(),
+                )
+                if (rawSizeChosen != null) {
+                    rawReader = runCatching {
+                        ImageReader.newInstance(
+                            rawSizeChosen.width,
+                            rawSizeChosen.height,
+                            ImageFormat.RAW_SENSOR,
+                            2,
+                        ).apply {
+                            setOnImageAvailableListener({ r ->
+                                runCatching { r.acquireLatestImage()?.close() }
+                            }, cameraHandler)
+                        }
+                    }.onFailure { err ->
+                        onLog(logEntry(node.id, LogLevel.WARN, "ImageReader RAW_SENSOR ${rawSizeChosen.label} refusé localement: ${err.message}"))
+                    }.getOrNull()
+                } else {
+                    onLog(logEntry(node.id, LogLevel.WARN, "RAW_SENSOR demandé mais aucune taille RAW_SENSOR exposée par ID ${node.id}"))
+                }
+            }
+            activeRawImageReader = rawReader
 
             val useSessionParams = tele5xProfile?.useSessionParameters ?: true
             val sessionParamRequest = if (useSessionParams) {
@@ -424,12 +501,34 @@ class TucanaCameraController(
                 null
             }
 
-            val sessionOutputs = listOfNotNull(previewSurface, imageReader?.surface)
+            val sessionOutputs = listOfNotNull(previewSurface, imageReader?.surface, rawReader?.surface)
+            val useLegacySession = tele5xProfile?.useLegacyCreateSession == true
+            val outputsDesc = buildString {
+                val pKind = if (surfaceInput.isSurfaceView) "SV" else "TV"
+                append("1:$pKind(${previewSize.label} valid=${previewSurface.isValid} view=${surfaceInput.viewWidth}x${surfaceInput.viewHeight})")
+                if (imageReader != null && chosenCaptureSize != null) {
+                    val cKind = if (chosenCaptureFormat == ImageFormat.YUV_420_888) "YUV" else "JPEG"
+                    append(", 2:$cKind(${chosenCaptureSize.label})")
+                }
+                if (rawReader != null && rawSizeChosen != null) {
+                    append(", 3:RAW_SENSOR(${rawSizeChosen.label})")
+                }
+            }
+            val sessionApiDesc = if (useLegacySession || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                "LEGACY createCaptureSession"
+            } else {
+                "SessionConfiguration(REGULAR, sessionParams=${if (sessionParamRequest != null) "SET" else "NULL"})"
+            }
+            onLog(logEntry(node.id, LogLevel.INFO, "Config Session -> $sessionApiDesc | Outputs=[$outputsDesc]"))
+
             val sessionStartMs = SystemClock.elapsedRealtime()
             val session = createSessionAwait(
+                cameraId = node.id,
                 device = openedDevice,
                 outputs = sessionOutputs,
                 sessionParameters = sessionParamRequest,
+                useLegacyCreateSession = useLegacySession,
+                onLog = onLog,
             )
             if (generation.get() != currentGen) {
                 closeInternalLocked(onLog)
@@ -438,7 +537,7 @@ class TucanaCameraController(
             activeSession = session
             val sessionElapsedMs = SystemClock.elapsedRealtime() - sessionStartMs
 
-            val previewRequest = buildSafeRequest(
+            val previewRequestBuilder = buildSafeRequest(
                 device = openedDevice,
                 template = CameraDevice.TEMPLATE_PREVIEW,
                 node = node,
@@ -447,16 +546,26 @@ class TucanaCameraController(
                 targets = listOf(previewSurface),
                 tele5xProfile = tele5xProfile,
             )
+            val builtPreviewRequest = previewRequestBuilder.build()
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.INFO,
+                    "Repeating Request [${if (tele5xProfile?.rawTemplateUntouched == true) "TEMPLATE_BRUT" else "SAFE"}]: ${summarizeCaptureRequest(builtPreviewRequest)}",
+                ),
+            )
 
             val requestSubmittedMs = SystemClock.elapsedRealtime()
-            val firstStartedLogged = AtomicBoolean(false)
-            val firstCompletedLogged = AtomicBoolean(false)
+            val startedLogCount = AtomicInteger(0)
+            val progressedLogCount = AtomicInteger(0)
+            val completedLogCount = AtomicInteger(0)
+            val failedLogCount = AtomicInteger(0)
+            val bufferLostLogCount = AtomicInteger(0)
             val stable15Logged = AtomicBoolean(false)
             var lastTelemetryMs = 0L
             var fpsWindowFrameCount = 0
             var fpsWindowStartMs = requestSubmittedMs
             var lastFps = 0f
-            var lastWarnLogMs = 0L
 
             val repeatingCallback = object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureStarted(
@@ -467,13 +576,37 @@ class TucanaCameraController(
                 ) {
                     if (generation.get() != currentGen) return
                     startedFramesCount.incrementAndGet()
-                    if (firstStartedLogged.compareAndSet(false, true)) {
+                    val idx = startedLogCount.incrementAndGet()
+                    if (idx <= 5) {
                         val dt = SystemClock.elapsedRealtime() - requestSubmittedMs
                         onLog(
                             logEntry(
                                 node.id,
                                 LogLevel.INFO,
-                                "Première trame SOF démarrée (onCaptureStarted #1 en ${dt}ms, frame=$frameNumber)",
+                                "SOF #$idx (onCaptureStarted +${dt}ms, frame=$frameNumber, sensorTs=$timestamp)",
+                            ),
+                        )
+                    }
+                }
+
+                override fun onCaptureProgressed(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    partialResult: CaptureResult,
+                ) {
+                    if (generation.get() != currentGen) return
+                    val idx = progressedLogCount.incrementAndGet()
+                    if (idx <= 5) {
+                        val dt = SystemClock.elapsedRealtime() - requestSubmittedMs
+                        val af = partialResult.get(CaptureResult.CONTROL_AF_STATE)
+                        val ae = partialResult.get(CaptureResult.CONTROL_AE_STATE)
+                        val awb = partialResult.get(CaptureResult.CONTROL_AWB_STATE)
+                        val keysCount = runCatching { partialResult.keys.size }.getOrDefault(-1)
+                        onLog(
+                            logEntry(
+                                node.id,
+                                LogLevel.INFO,
+                                "Partial #$idx (onCaptureProgressed +${dt}ms, frame=${partialResult.frameNumber}, keys=$keysCount, AF=$af, AE=$ae, AWB=$awb)",
                             ),
                         )
                     }
@@ -494,7 +627,8 @@ class TucanaCameraController(
                         fpsWindowFrameCount = 0
                         fpsWindowStartMs = now
                     }
-                    if (firstCompletedLogged.compareAndSet(false, true)) {
+                    val compIdx = completedLogCount.incrementAndGet()
+                    if (compIdx <= 3) {
                         val dt = now - requestSubmittedMs
                         val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: -1
                         val expMs = (result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) / 1_000_000.0
@@ -502,25 +636,38 @@ class TucanaCameraController(
                             logEntry(
                                 node.id,
                                 LogLevel.SUCCESS,
-                                "1ère trame complète reçue en ${dt}ms (ISO=$iso, Exp=${String.format(Locale.US, "%.1fms", expMs)})",
+                                "Trame complète #$compIdx reçue en ${dt}ms (frame=${result.frameNumber}, ISO=$iso, Exp=${String.format(Locale.US, "%.1fms", expMs)})",
                             ),
                         )
                     } else if (total == 15L && stable15Logged.compareAndSet(false, true)) {
                         val dt = now - requestSubmittedMs
+                        val effectiveFps = if (lastFps > 0f) {
+                            lastFps
+                        } else if (dt > 0L) {
+                            (total * 1000f) / dt.toFloat()
+                        } else {
+                            0f
+                        }
                         onLog(
                             logEntry(
                                 node.id,
                                 LogLevel.SUCCESS,
-                                "Flux validé: 15 trames complètes reçues en ${dt}ms (${String.format(Locale.US, "%.1f", lastFps)} fps)",
+                                "Flux validé: 15 trames complètes reçues en ${dt}ms (${String.format(Locale.US, "%.1f", effectiveFps)} fps)",
                             ),
                         )
                     }
                     if (now - lastTelemetryMs >= 160L || total == 1L) {
                         lastTelemetryMs = now
+                        val displayFps = if (lastFps > 0f) {
+                            lastFps
+                        } else {
+                            val dt = now - requestSubmittedMs
+                            if (dt > 100L) (total * 1000f) / dt.toFloat() else 0f
+                        }
                         onTelemetry(
                             extractTelemetry(
                                 result = result,
-                                fps = lastFps,
+                                fps = displayFps,
                                 completedFrames = total,
                                 zslDisabled = tele5xProfile?.forceZslOff ?: node.supportsZslControl,
                             ),
@@ -535,10 +682,21 @@ class TucanaCameraController(
                     frameNumber: Long,
                 ) {
                     if (generation.get() != currentGen) return
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastWarnLogMs >= 2000L) {
-                        lastWarnLogMs = now
-                        onLog(logEntry(node.id, LogLevel.WARN, "Buffer perdu par le HAL (onCaptureBufferLost frame=$frameNumber)"))
+                    val idx = bufferLostLogCount.incrementAndGet()
+                    if (idx <= 5 || idx % 30 == 0) {
+                        val targetLabel = when (target) {
+                            activePreviewSurface -> "Preview"
+                            activeImageReader?.surface -> "CaptureReader"
+                            activeRawImageReader?.surface -> "RawReader"
+                            else -> "Surface@${System.identityHashCode(target)}"
+                        }
+                        onLog(
+                            logEntry(
+                                node.id,
+                                LogLevel.WARN,
+                                "Buffer perdu #$idx ($targetLabel, onCaptureBufferLost frame=$frameNumber)",
+                            ),
+                        )
                     }
                 }
 
@@ -548,19 +706,44 @@ class TucanaCameraController(
                     failure: CaptureFailure,
                 ) {
                     if (generation.get() != currentGen) return
-                    if (failure.reason != CaptureFailure.REASON_FLUSHED) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastWarnLogMs >= 2000L) {
-                            lastWarnLogMs = now
-                            onLog(logEntry(node.id, LogLevel.WARN, "Trame échouée (reason=${failure.reason}, seq=${failure.sequenceId})"))
+                    val idx = failedLogCount.incrementAndGet()
+                    if (idx <= 5 || idx % 20 == 0) {
+                        val reasonLabel = when (failure.reason) {
+                            CaptureFailure.REASON_ERROR -> "ERROR"
+                            CaptureFailure.REASON_FLUSHED -> "FLUSHED"
+                            else -> "REASON_${failure.reason}"
                         }
+                        onLog(
+                            logEntry(
+                                node.id,
+                                LogLevel.WARN,
+                                "Trame échouée #$idx (reason=$reasonLabel, frame=${failure.frameNumber}, seq=${failure.sequenceId}, captured=${failure.wasImageCaptured()})",
+                            ),
+                        )
                     }
+                }
+
+                override fun onCaptureSequenceCompleted(
+                    session: CameraCaptureSession,
+                    sequenceId: Int,
+                    frameNumber: Long,
+                ) {
+                    if (generation.get() != currentGen) return
+                    onLog(logEntry(node.id, LogLevel.INFO, "Séquence terminée (seq=$sequenceId, lastFrame=$frameNumber)"))
+                }
+
+                override fun onCaptureSequenceAborted(
+                    session: CameraCaptureSession,
+                    sequenceId: Int,
+                ) {
+                    if (generation.get() != currentGen) return
+                    onLog(logEntry(node.id, LogLevel.WARN, "Séquence interrompue par le HAL (seq=$sequenceId)"))
                 }
             }
             activeRepeatingCallback = repeatingCallback
 
             session.setRepeatingRequest(
-                previewRequest.build(),
+                builtPreviewRequest,
                 repeatingCallback,
                 cameraHandler,
             )
@@ -568,22 +751,25 @@ class TucanaCameraController(
             val surfaceLabel = if (surfaceInput.isSurfaceView) "SurfaceView" else "TextureView"
             val captureLabel = when {
                 previewOnly -> "Aucun (Preview seul)"
-                useYuv -> "YUV ${chosenCaptureSize?.label}"
+                rawReader != null -> "RAW(${rawSizeChosen?.label}) + YUV(${chosenCaptureSize?.label})"
+                chosenCaptureFormat == ImageFormat.YUV_420_888 -> "YUV ${chosenCaptureSize?.label}"
                 else -> "JPEG ${chosenCaptureSize?.label}"
             }
             val zslLabel = when {
+                tele5xProfile?.rawTemplateUntouched == true -> "Brut(Template)"
                 !node.supportsZslControl -> "N/A"
                 tele5xProfile == null -> "OFF"
                 tele5xProfile.forceZslOff -> "OFF(forcé)"
                 else -> "Défaut HAL"
             }
             val oisLabel = when {
+                tele5xProfile?.rawTemplateUntouched == true -> "Brut(Template)"
                 !node.hasOis -> "N/A"
                 tele5xProfile?.forceOisOn == false -> "OFF"
                 tele5xProfile?.forceOisOn == true || tele5xProfile == null -> "ON"
                 else -> "Défaut"
             }
-            val fpsLabel = previewRequest.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)?.let { "${it.lower}..${it.upper}" } ?: "Auto"
+            val fpsLabel = builtPreviewRequest.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)?.let { "${it.lower}..${it.upper}" } ?: "Auto"
 
             val totalSetupMs = SystemClock.elapsedRealtime() - openStartMs
             onLog(
@@ -854,11 +1040,14 @@ class TucanaCameraController(
 
     suspend fun closeCamera(
         onLog: ((SessionLogEntry) -> Unit)? = null,
-        onStateReset: (() -> Unit)? = null,
-    ) = cameraMutex.withLock {
-        generation.incrementAndGet()
-        closeInternalLocked(onLog)
-        onStateReset?.invoke()
+        onStateReset: ((Long) -> Unit)? = null,
+    ) {
+        val closedGen = cameraMutex.withLock {
+            val gen = generation.incrementAndGet()
+            closeInternalLocked(onLog)
+            gen
+        }
+        onStateReset?.invoke(closedGen)
     }
 
     fun release() {
@@ -866,12 +1055,14 @@ class TucanaCameraController(
         runCatching { activeSession?.close() }
         runCatching { activeDevice?.close() }
         runCatching { activeImageReader?.close() }
+        runCatching { activeRawImageReader?.close() }
         if (ownsPreviewSurface) {
             runCatching { activePreviewSurface?.release() }
         }
         activeSession = null
         activeDevice = null
         activeImageReader = null
+        activeRawImageReader = null
         activePreviewSurface = null
         ownsPreviewSurface = false
         activeRepeatingCallback = null
@@ -879,13 +1070,14 @@ class TucanaCameraController(
     }
 
     private suspend fun closeInternalLocked(onLog: ((SessionLogEntry) -> Unit)? = null): Boolean =
-        withContext(NonCancellable) {
+        withContext(NonCancellable + Dispatchers.IO) {
             pendingCaptureDeferred?.cancel()
             pendingCaptureDeferred = null
 
             val prevId = activeNode?.id ?: "-"
             val session = activeSession
             val reader = activeImageReader
+            val rawReader = activeRawImageReader
             val surface = activePreviewSurface
             val shouldReleaseSurface = ownsPreviewSurface
             val device = activeDevice
@@ -893,6 +1085,7 @@ class TucanaCameraController(
 
             activeSession = null
             activeImageReader = null
+            activeRawImageReader = null
             activePreviewSurface = null
             ownsPreviewSurface = false
             activeDevice = null
@@ -905,16 +1098,30 @@ class TucanaCameraController(
             activeCaptureSize = null
 
             val hadDevice = device != null
-            if (!hadDevice && session == null && reader == null && !shouldReleaseSurface) {
+            if (!hadDevice && session == null && reader == null && rawReader == null && !shouldReleaseSurface) {
                 return@withContext false
+            }
+
+            if (hadDevice) {
+                onLog?.invoke(
+                    logEntry(
+                        prevId,
+                        LogLevel.INFO,
+                        "Fermeture ID $prevId en cours (stopRepeating/abortCaptures/device.close)…",
+                    ),
+                )
             }
 
             val closeStart = SystemClock.elapsedRealtime()
             var stopRepMs = 0L
+            var abortCapMs = 0L
             if (session != null) {
                 val t0 = SystemClock.elapsedRealtime()
                 runCatching { session.stopRepeating() }
                 stopRepMs = SystemClock.elapsedRealtime() - t0
+                val tAbort = SystemClock.elapsedRealtime()
+                runCatching { session.abortCaptures() }
+                abortCapMs = SystemClock.elapsedRealtime() - tAbort
             }
 
             var devCloseCallMs = 0L
@@ -933,6 +1140,7 @@ class TucanaCameraController(
 
             runCatching { session?.close() }
             runCatching { reader?.close() }
+            runCatching { rawReader?.close() }
             if (shouldReleaseSurface) {
                 runCatching { surface?.release() }
             }
@@ -944,7 +1152,7 @@ class TucanaCameraController(
                     logEntry(
                         prevId,
                         level,
-                        "Fermeture ID $prevId en ${totalMs}ms (stopRep=${stopRepMs}ms, devClose=${devCloseCallMs}ms, onClosed=${onClosedWaitMs}ms${if (onClosedTimedOut) ", TIMEOUT" else ""})",
+                        "Fermeture ID $prevId terminée en ${totalMs}ms (stopRep=${stopRepMs}ms, abortCap=${abortCapMs}ms, devClose=${devCloseCallMs}ms, onClosed=${onClosedWaitMs}ms${if (onClosedTimedOut) ", TIMEOUT" else ""})",
                     ),
                 )
             }
@@ -998,26 +1206,54 @@ class TucanaCameraController(
 
     @Suppress("DEPRECATION")
     private suspend fun createSessionAwait(
+        cameraId: String,
         device: CameraDevice,
         outputs: List<Surface>,
         sessionParameters: CaptureRequest? = null,
+        useLegacyCreateSession: Boolean = false,
+        onLog: (SessionLogEntry) -> Unit,
     ): CameraCaptureSession {
         val deferred = CompletableDeferred<CameraCaptureSession>()
+        val tCreateStart = SystemClock.elapsedRealtime()
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) {
+                val dt = SystemClock.elapsedRealtime() - tCreateStart
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onConfigured (+${dt}ms)"))
                 if (!deferred.complete(session)) {
                     session.close()
                 }
             }
 
             override fun onConfigureFailed(session: CameraCaptureSession) {
+                val dt = SystemClock.elapsedRealtime() - tCreateStart
+                onLog(logEntry(cameraId, LogLevel.ERROR, "Session.onConfigureFailed (+${dt}ms)"))
                 deferred.completeExceptionally(
                     IllegalStateException("Configuration de session refusée par le HAL (onConfigureFailed)"),
                 )
             }
+
+            override fun onActive(session: CameraCaptureSession) {
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onActive"))
+            }
+
+            override fun onReady(session: CameraCaptureSession) {
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onReady"))
+            }
+
+            override fun onCaptureQueueEmpty(session: CameraCaptureSession) {
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onCaptureQueueEmpty"))
+            }
+
+            override fun onSurfacePrepared(session: CameraCaptureSession, surface: Surface) {
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onSurfacePrepared"))
+            }
+
+            override fun onClosed(session: CameraCaptureSession) {
+                onLog(logEntry(cameraId, LogLevel.INFO, "Session.onClosed"))
+            }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (!useLegacyCreateSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val configs = outputs.map { OutputConfiguration(it) }
             val sessionConfig = SessionConfiguration(
                 SessionConfiguration.SESSION_REGULAR,
@@ -1049,6 +1285,10 @@ class TucanaCameraController(
         val builder = device.createCaptureRequest(template)
         targets.forEach { builder.addTarget(it) }
 
+        if (tele5xProfile?.rawTemplateUntouched == true) {
+            return builder
+        }
+
         val shouldForceZslOff = tele5xProfile?.forceZslOff ?: true
         if (shouldForceZslOff &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -1058,7 +1298,13 @@ class TucanaCameraController(
             builder.set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
         }
 
-        val afMode = TucanaRoleClassifier.selectSafeAfMode(node.availableAfModes, node.minFocusDistance)
+        val afMode = if (tele5xProfile?.forceAfOff == true &&
+            node.availableAfModes.contains(CaptureRequest.CONTROL_AF_MODE_OFF)
+        ) {
+            CaptureRequest.CONTROL_AF_MODE_OFF
+        } else {
+            TucanaRoleClassifier.selectSafeAfMode(node.availableAfModes, node.minFocusDistance)
+        }
         if (afMode != null && requestKeySet.contains(CaptureRequest.CONTROL_AF_MODE.name)) {
             builder.set(CaptureRequest.CONTROL_AF_MODE, afMode)
         }
@@ -1100,6 +1346,21 @@ class TucanaCameraController(
         }
 
         return builder
+    }
+
+    private fun summarizeCaptureRequest(req: CaptureRequest): String {
+        val ctrl = req.get(CaptureRequest.CONTROL_MODE)
+        val af = req.get(CaptureRequest.CONTROL_AF_MODE)
+        val ae = req.get(CaptureRequest.CONTROL_AE_MODE)
+        val awb = req.get(CaptureRequest.CONTROL_AWB_MODE)
+        val fps = req.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)?.let { "${it.lower}..${it.upper}" } ?: "null"
+        val zsl = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) req.get(CaptureRequest.CONTROL_ENABLE_ZSL) else null
+        val ois = req.get(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE)
+        val vidStab = req.get(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE)
+        val scene = req.get(CaptureRequest.CONTROL_SCENE_MODE)
+        val face = req.get(CaptureRequest.STATISTICS_FACE_DETECT_MODE)
+        val crop = req.get(CaptureRequest.SCALER_CROP_REGION)
+        return "CTRL=$ctrl AF=$af AE=$ae AWB=$awb FPS=$fps ZSL=$zsl OIS=$ois VID_STAB=$vidStab SCENE=$scene FACE=$face CROP=${crop?.toShortString() ?: "null"}"
     }
 
     private fun selectSafeFpsRange(
