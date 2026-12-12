@@ -62,6 +62,9 @@ fun CameraInspectorSheet(
     allCameras: List<CameraNodeInfo>,
     telemetry: LiveTelemetry,
     logs: List<SessionLogEntry>,
+    activeLogPath: String,
+    isSafLogFolderBound: Boolean,
+    onBindLogFolder: () -> Unit,
     onSelectCamera: (String) -> Unit,
     onShareReport: () -> Unit,
     onSaveReportFile: () -> Unit,
@@ -136,7 +139,12 @@ fun CameraInspectorSheet(
                             onDismiss()
                         },
                     )
-                    2 -> LogsHistoryTab(logs = logs)
+                    2 -> LogsHistoryTab(
+                        logs = logs,
+                        activeLogPath = activeLogPath,
+                        isSafLogFolderBound = isSafLogFolderBound,
+                        onBindLogFolder = onBindLogFolder,
+                    )
                 }
             }
 
@@ -378,41 +386,81 @@ private fun AllCamerasMatrixTab(
 }
 
 @Composable
-private fun LogsHistoryTab(logs: List<SessionLogEntry>) {
-    if (logs.isEmpty()) {
-        Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("Aucune entrée de journal.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
+private fun LogsHistoryTab(
+    logs: List<SessionLogEntry>,
+    activeLogPath: String,
+    isSafLogFolderBound: Boolean,
+    onBindLogFolder: () -> Unit,
+) {
     val reversed = remember(logs) { logs.asReversed() }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(reversed) { entry ->
-            val levelColor = when (entry.level) {
-                LogLevel.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
-                LogLevel.SUCCESS -> MaterialTheme.colorScheme.tertiary
-                LogLevel.WARN -> MaterialTheme.colorScheme.primary
-                LogLevel.ERROR -> MaterialTheme.colorScheme.error
-            }
+        item {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Text(
-                        text = "${entry.timestamp} • ID ${entry.cameraId} • ${entry.level.name}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = levelColor,
+                        text = "Journal temps réel enregistré",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = entry.message,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = activeLogPath,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (!isSafLogFolderBound && !activeLogPath.startsWith("/sdcard/OPTICA/LOG")) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onBindLogFolder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("bind_log_folder_button"),
+                        ) {
+                            Text(stringResource(R.string.bind_log_folder_label))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (logs.isEmpty()) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("Aucune entrée de journal.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            items(reversed) { entry ->
+                val levelColor = when (entry.level) {
+                    LogLevel.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                    LogLevel.SUCCESS -> MaterialTheme.colorScheme.tertiary
+                    LogLevel.WARN -> MaterialTheme.colorScheme.primary
+                    LogLevel.ERROR -> MaterialTheme.colorScheme.error
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "${entry.timestamp} • ID ${entry.cameraId} • ${entry.level.name}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = levelColor,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = entry.message,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }

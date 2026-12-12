@@ -119,6 +119,14 @@ fun OpticaCameraScreen(
         }
     }
 
+    val logFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.bindLogFolder(treeUri)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val granted = ContextCompat.checkSelfPermission(
             context,
@@ -190,6 +198,11 @@ fun OpticaCameraScreen(
                 allCameras = uiState.cameras,
                 telemetry = uiState.telemetry,
                 logs = uiState.logs,
+                activeLogPath = uiState.activeLogPath,
+                isSafLogFolderBound = uiState.isSafLogFolderBound,
+                onBindLogFolder = {
+                    logFolderLauncher.launch(viewModel.getSuggestedLogFolderUri())
+                },
                 onSelectCamera = viewModel::selectCamera,
                 onShareReport = {
                     viewModel.prepareShareReport { uri ->

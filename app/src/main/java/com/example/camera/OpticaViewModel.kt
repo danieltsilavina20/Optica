@@ -43,6 +43,8 @@ data class OpticaUiState(
     val statusBannerMessage: String? = null,
     val captureFlashTick: Long = 0L,
     val focusReticle: FocusReticleState? = null,
+    val activeLogPath: String = "Initialisation…",
+    val isSafLogFolderBound: Boolean = false,
 ) {
     val selectedCamera: CameraNodeInfo?
         get() = cameras.firstOrNull { it.id == selectedCameraId }
@@ -53,9 +55,22 @@ class OpticaViewModel(
 ) : AndroidViewModel(application) {
 
     private val controller = TucanaCameraController(application.applicationContext)
+    private val fileLogger = SessionFileLogger(application.applicationContext)
 
     private val _uiState = MutableStateFlow(OpticaUiState())
     val uiState: StateFlow<OpticaUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val location = fileLogger.getActiveLocation()
+            _uiState.update {
+                it.copy(
+                    activeLogPath = location,
+                    isSafLogFolderBound = fileLogger.hasSafBinding(),
+                )
+            }
+        }
+    }
 
     private var currentSurfaceTexture: SurfaceTexture? = null
     private var isForegroundResumed: Boolean = true
@@ -94,6 +109,8 @@ class OpticaViewModel(
                     logs = mergedLogs,
                 )
             }
+            val updatedPath = fileLogger.appendEntries(discoveryLogs)
+            _uiState.update { it.copy(activeLogPath = updatedPath) }
 
             if (targetId != null && isForegroundResumed && currentSurfaceTexture != null) {
                 openCameraId(targetId)
@@ -318,9 +335,28 @@ class OpticaViewModel(
         }
     }
 
+    fun getSuggestedLogFolderUri(): Uri? = fileLogger.getInitialSafSuggestedUri()
+
+    fun bindLogFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            val updatedPath = fileLogger.bindSafTreeUri(treeUri)
+            _uiState.update {
+                it.copy(
+                    activeLogPath = updatedPath,
+                    isSafLogFolderBound = fileLogger.hasSafBinding(),
+                )
+            }
+            showTemporaryBanner("Dossier log lié : $updatedPath")
+        }
+    }
+
     private fun appendLog(entry: SessionLogEntry) {
         _uiState.update { state ->
             state.copy(logs = (state.logs + entry).takeLast(300))
+        }
+        viewModelScope.launch {
+            val updatedPath = fileLogger.appendEntries(listOf(entry))
+            _uiState.update { it.copy(activeLogPath = updatedPath) }
         }
     }
 

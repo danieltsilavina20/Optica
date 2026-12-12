@@ -12,5 +12,6 @@
     <string name="refresh_cameras_cd">Rescanner les caméras</string>
     <string name="export_report_label">Partager rapport</string>
     <string name="save_report_label">Sauvegarder .txt</string>
+    <string name="bind_log_folder_label">Lier sdcard/OPTICA/LOG</string>
     <string name="retry_camera_label">Réessayer cet ID</string>
 </resources>
