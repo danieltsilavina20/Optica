@@ -129,6 +129,11 @@ fun OpticaCameraScreen(
         }
     }
 
+    val displayRot = currentDisplayRotation(context)
+    LaunchedEffect(displayRot) {
+        viewModel.updateDisplayRotation(displayRot)
+    }
+
     LaunchedEffect(Unit) {
         val granted = ContextCompat.checkSelfPermission(
             context,
@@ -290,6 +295,7 @@ private fun OpticaViewfinderWorkspace(
                 onSurfaceAvailable = onSurfaceAvailable,
                 onSurfaceDestroyed = onSurfaceDestroyed,
                 onTapToFocus = onTapToFocus,
+                yuvFallbackBitmap = uiState.yuvFallbackBitmap,
             )
 
             when (val session = uiState.sessionState) {
@@ -311,7 +317,11 @@ private fun OpticaViewfinderWorkspace(
                             )
                             Text(
                                 text = when {
-                                    uiState.isClosingHal -> "Fermeture HAL en cours…"
+                                    uiState.isClosingHal -> if (session.cameraId == "5") {
+                                        "Libération pipeline HAL CamX (ID 5)…"
+                                    } else {
+                                        "Libération HAL CamX en cours…"
+                                    }
                                     uiState.isAutoProbingTele5x && session.cameraId == "5" ->
                                         "Auto-test ID 5 : ${uiState.tele5xProfile.shortLabel} (${uiState.tele5xTestedProfiles.size + 1}/${Tele5xProfile.entries.size})…"
                                     else -> "Initialisation ID ${session.cameraId}…"
@@ -399,7 +409,11 @@ private fun OpticaViewfinderWorkspace(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Fermeture HAL en cours…",
+                            text = if (uiState.selectedCameraId == "5") {
+                                "Libération pipeline HAL CamX (ID 5)…"
+                            } else {
+                                "Libération HAL CamX en cours…"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -431,7 +445,7 @@ private fun OpticaViewfinderWorkspace(
                 ) {
                     Text(
                         text = if (selected?.id == "5") {
-                            "0 trame reçue en 2.5s — testez un autre profil ou Auto-test"
+                            "0 trame reçue en ${if (uiState.isAutoProbingTele5x) "1.6s" else "2.5s"} — essai du profil suivant…"
                         } else {
                             "Pipeline figé : 0 trame reçue en 2.5s"
                         },

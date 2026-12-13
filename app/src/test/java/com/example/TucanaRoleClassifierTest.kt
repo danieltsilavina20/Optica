@@ -226,6 +226,7 @@ class TucanaRoleClassifierTest {
     @Test
     fun `resolves Tele5xProfile preferred 4_3 preview size and capture size bounds`() {
         val previewSizes = listOf(
+            CameraSize(2432, 1824),
             CameraSize(1600, 1200),
             CameraSize(1440, 1080),
             CameraSize(1280, 960),
@@ -263,6 +264,7 @@ class TucanaRoleClassifierTest {
             availableJpegSizes = yuvSizes,
             availableYuvSizes = yuvSizes,
             availableRawSensorSizes = listOf(CameraSize(3264, 2448)),
+            availableRaw10Sizes = listOf(CameraSize(3264, 2448)),
             capabilities = listOf("BACKWARD_COMPATIBLE"),
             availableAfModes = listOf(0, 1, 4),
             availableAeModes = listOf(1),
@@ -272,11 +274,11 @@ class TucanaRoleClassifierTest {
 
         assertEquals(
             CameraSize(1440, 1080),
-            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.PURE_SV_1440),
+            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.OPMODE_61444_LMC),
         )
         assertEquals(
-            CameraSize(1600, 1200),
-            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.LEGACY_SESSION_JPEG),
+            CameraSize(2432, 1824),
+            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.RECORD_TEMPLATE_2432),
         )
         assertEquals(
             CameraSize(2432, 1824),
@@ -291,14 +293,16 @@ class TucanaRoleClassifierTest {
     @Test
     fun `exposes distinct isolated diagnostic vectors for ID 5`() {
         val profiles = com.example.camera.model.Tele5xProfile.entries
-        assertEquals(7, profiles.size)
-        assertTrue(profiles.any { it.rawTemplateUntouched })
-        assertTrue(profiles.any { it.forceAfOff })
-        assertTrue(profiles.any { it.useLegacyCreateSession })
+        assertEquals(12, profiles.size)
+        val opModes = profiles.map { it.operatingMode }.toSet()
+        assertTrue(opModes.containsAll(listOf(61444, 32772, 61448, 32776, 32769, 32784, 36864, 32778)))
+        assertTrue(profiles.any { it.yuvOnlyPreview })
+        assertTrue(profiles.all { it.forceFullCropRegion })
+        assertTrue(profiles.any { it.requestTemplate == 3 })
         assertTrue(profiles.any { !it.usesSurfaceView })
         assertTrue(
             profiles.any {
-                it.captureStreamMode == com.example.camera.model.TeleCaptureStreamMode.RAW_SENSOR_PLUS_YUV
+                it.captureStreamMode == com.example.camera.model.TeleCaptureStreamMode.RAW10_PLUS_YUV
             },
         )
     }

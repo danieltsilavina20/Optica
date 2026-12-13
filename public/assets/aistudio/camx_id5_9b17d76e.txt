@@ -1,0 +1,460 @@
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000e , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000001b , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000002d , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000d , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000004 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000019 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000033 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IPE0 : Type 65538 Fence 106 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3386 E CamX    : [ERROR][PPROC  ] camxipenode.cpp:9204 NotifyRequestProcessingError() Fence failure for output port 8 req 340 enableDump 0
+12-13 13:58:57.617  3330  3386 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a141cf10(0000006a), request: 340...result willbe an error
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 102 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 105 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1411cf0(00000066), request: 340...result willbe an error
+12-13 13:58:57.617  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140b8f0(00000069), request: 340...result willbe an error
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 99 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 100 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143fb50(00000063), request: 340...result willbe an error
+12-13 13:58:57.617  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140d1f0(00000064), request: 340...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000021 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 97 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 80220001 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000000 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000b , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000002 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000c , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000d , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.617  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 98 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3386 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1416b10(00000061), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000024 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000029 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3386 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1439750(00000062), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000025 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000003c , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 80140006 , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000003b , fence: 00000000(00000000), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 95 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1442d50(0000005f), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 96 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 104 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142a6b0(00000060), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 59 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 134 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a13f7b50(00000068), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 135 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1475070(0000003b), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 72 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1470fc0(00000086), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 136 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1472100(00000087), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_LRME0 : Type 65541 Fence 137 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: 414aa2d0(00000048), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 93 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 94 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: 514c3730(00000088), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IPE0 : Type 65538 Fence 127 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 3 SeqId: 342 <-> ReqId: 343
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142c710(00000089), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143bcd0(0000005d), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143aa10(0000005e), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][PPROC  ] camxipenode.cpp:9204 NotifyRequestProcessingError() Fence failure for output port 8 req 343 enableDump 0
+12-13 13:58:57.618  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a141d030(0000007f), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 90 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 92 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 125 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 126 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140e7d0(0000005a), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143b370(0000005c), request: 340...result willbe an error
+12-13 13:58:57.618  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1411e10(0000007d), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140ba10(0000007e), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper1 : Type 255 Fence 87 signaled with failure 1 in node fence handler FOR 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 122 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 123 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 0 SeqId: 339 <-> ReqId: 340
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 61 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.618  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 17 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143fc70(0000007a), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140d310(0000007b), request: 343...result willbe an error
+12-13 13:58:57.618  3330  3379 E CamX    : [ERROR][HAL    ] camxsession.cpp:2341 ProcessResultMetadata() Metadata error for sequenceId: 339
+12-13 13:58:57.618  3330  3379 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:339, err_code:00000003, err_stream:0x0
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 145 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 146 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 12 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IFE0 : Type 65536 Fence 147 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 80220001 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000000 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a13f7a90(0000003d), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 120 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.619  3330  3379 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:339, err_code:00000004, err_stream:0xb4000073d142e008
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000b , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1474fb0(00000011), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000002 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000c , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000000d , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000024 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1470f00(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: d1472040(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: 414aa210(0000000c), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: 514c3670(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 3 SeqId: 340 <-> ReqId: 341
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000029 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000025 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000003c , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1416c30(00000078), request: 343...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 80140006 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3382 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:340, err_code:00000002, err_stream:0x0
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 3000003b , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: 30000051 , fence: 00000000(00000000), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 121 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_LRME0 : Type 65541 Fence 148 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IPE0 : Type 65538 Fence 144 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_LRME0 : Type 65541 Fence 133 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.619  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_IPE0 : Type 65538 Fence 129 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1439870(00000079), request: 343...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142c650(00000094), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][PPROC  ] camxipenode.cpp:9204 NotifyRequestProcessingError() Fence failure for output port 8 req 341 enableDump 0
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a141cf70(00000090), request: 341...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142c6b0(00000085), request: 342...result willbe an error
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][PPROC  ] camxipenode.cpp:9204 NotifyRequestProcessingError() Fence failure for output port 8 req 342 enableDump 0
+12-13 13:58:57.619  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a141cfd0(00000081), request: 342...result willbe an error
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 114 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.620  3330  3382 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:341, err_code:00000002, err_stream:0x0
+12-13 13:58:57.620  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1442e70(00000072), request: 343...result willbe an error
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 118 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 40 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 41 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 109 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper9 : Type 255 Fence 110 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.620  3330  3387 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142a7d0(00000076), request: 343...result willbe an error
+12-13 13:58:57.620  3330  3387 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1411d50(00000028), request: 341...result willbe an error
+12-13 13:58:57.620  3330  3387 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140b950(00000029), request: 341...result willbe an error
+12-13 13:58:57.620  3330  3387 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1411db0(0000006d), request: 342...result willbe an error
+12-13 13:58:57.620  3330  3387 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140b9b0(0000006e), request: 342...result willbe an error
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 112 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 113 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 35 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 36 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 64 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143bdf0(00000070), request: 343...result willbe an error
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143ab30(00000071), request: 343...result willbe an error
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper7 : Type 255 Fence 108 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.620  3330  3382 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:342, err_code:00000002, err_stream:0x0
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143fbb0(00000023), request: 341...result willbe an error
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140d250(00000024), request: 341...result willbe an error
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143fc10(00000040), request: 342...result willbe an error
+12-13 13:58:57.620  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140d2b0(0000006c), request: 342...result willbe an error
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 33 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 34 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.620  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 60 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1416b70(00000021), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper6 : Type 255 Fence 63 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a14397b0(00000022), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 73 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 74 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1416bd0(0000003c), request: 342...result willbe an error
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1439810(0000003f), request: 342...result willbe an error
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140e8f0(00000049), request: 343...result willbe an error
+12-13 13:58:57.621  3330  3379 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143b490(0000004a), request: 343...result willbe an error
+12-13 13:58:57.621  3330  3382 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:343, err_code:00000004, err_stream:0xb4000073d142e008
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 30 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 32 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 56 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper5 : Type 255 Fence 57 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1442db0(0000001e), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142a710(00000020), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper1 : Type 255 Fence 49 signaled with failure 1 in node fence handler FOR 343
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a1442e10(00000038), request: 342...result willbe an error
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a142a770(00000039), request: 342...result willbe an error
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 21 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 22 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 54 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper4 : Type 255 Fence 55 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 0 SeqId: 342 <-> ReqId: 343
+12-13 13:58:57.621  3330  3385 E CamX    : [ERROR][HAL    ] camxsession.cpp:2341 ProcessResultMetadata() Metadata error for sequenceId: 342
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143bd30(00000015), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143aa70(00000016), request: 341...result willbe an error
+12-13 13:58:57.621  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143bd90(00000036), request: 342...result willbe an error
+12-13 13:58:57.622  3330  3381 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143aad0(00000037), request: 342...result willbe an error
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 15 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 18 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140e830(0000000f), request: 341...result willbe an error
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143b3d0(00000012), request: 341...result willbe an error
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 46 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper2 : Type 255 Fence 53 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a140e890(0000002e), request: 342...result willbe an error
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper1 : Type 255 Fence 7 signaled with failure 1 in node fence handler FOR 341
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][DRQ    ] camxdeferredrequestqueue.cpp:971 UpdateDependency() Failure to update: property: ffffffff , fence: a143b430(00000035), request: 342...result willbe an error
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 0 SeqId: 340 <-> ReqId: 341
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][HAL    ] camxsession.cpp:2341 ProcessResultMetadata() Metadata error for sequenceId: 340
+12-13 13:58:57.622  3330  3344 E CamX    : [ERROR][CORE   ] camxnode.cpp:3773 CSLFenceCallback() Node::ZSLPreviewRaw_ChiNodeWrapper1 : Type 255 Fence 27 signaled with failure 1 in node fence handler FOR 342
+12-13 13:58:57.622  3330  3385 E CamX    : [ERROR][CORE   ] camxsession.cpp:3451 InjectResult() Reporting a buffer error to the framework for streamIndex 0 SeqId: 341 <-> ReqId: 342
+12-13 13:58:57.622  3330  3379 E CamX    : [ERROR][HAL    ] camxsession.cpp:2341 ProcessResultMetadata() Metadata error for sequenceId: 341
+12-13 13:58:57.623  3330  3414 E CamX    : [ERROR][Assert ] camxnode.cpp:6670 ReleaseOutputPortImageBufferReference(): TRUE == pFenceHandlerData->pOutputBufferInfo[batchIndex].pImageBuffer->HasBackingBuffer()
+12-13 13:58:57.623  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3.cpp:1340 notify() notify:type:00000001, f:339, err_code:00000004, err_stream:0xb4000073d142e008
+12-13 13:58:57.624  1409  6675 I CameraService: Stop camera streaming for org.codeaurora.snapcam (PID 5897, UID 10384)
+12-13 13:58:57.624  1409  5214 I CameraLatencyHistogram: ProcessCaptureRequest latency histogram (344) samples:
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1358 DumpFrameworkRequests() +----------------------------------------------+
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 343, Num Output Buffers: 0, Partial Request: 2, Notify Error Sent: TRUE, Notify Shutter: FALSE
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 342, Num Output Buffers: 0, Partial Request: 2, Notify Error Sent: TRUE, Notify Shutter: FALSE
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 341, Num Output Buffers: 0, Partial Request: 2, Notify Error Sent: TRUE, Notify Shutter: FALSE
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 340, Num Output Buffers: 0, Partial Request: 2, Notify Error Sent: TRUE, Notify Shutter: FALSE
+12-13 13:58:57.626  3330  3414 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 339, Num Output Buffers: 0, Partial Request: 2, Notify Error Sent: TRUE, Notify Shutter: TRUE
+12-13 13:58:57.628  3330  3414 E CamX    : [ERROR][CSL    ] camxcslhw.cpp:297 CSLCloseHW() Dump any orphaned and acquired devices after close CSLHandle=9241091
+12-13 13:58:57.630  1194  1194 I SurfaceFlinger: Previous: {defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]} idleScreenConfig=nullptr}
+12-13 13:58:57.630  1194  1194 I SurfaceFlinger: Current:  DisplayManagerPolicy{defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[0.00 Hz, inf Hz], render=[0.00 Hz, inf Hz]} idleScreenConfig=nullptr}
+12-13 13:58:57.637  3330  3414 E CHIWATERMARK: WaterMarkNodeDestroy():223 WaterMarkNodeDestroy
+12-13 13:58:57.637  3330  3414 E CHIWATERMARK: ~ChiWaterMarkNode():1012 WaterMarkNode ~ChiWaterMarkNode
+12-13 13:58:57.637  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1043 GetMetabuffer(): NULL != m_pMetaBuffer
+12-13 13:58:57.657  3330  3414 E CamX    : [ERROR][STATS  ] camxcawbstatsprocessor.cpp:987 ~CAWBStatsProcessor() cameraId = 0, gain r/g/b = (1.812187 1.000000 1.727966), cct = 5314.000000, curDecisionTC(0.565710,0.555517)
+12-13 13:58:57.719  3330  3414 E CamX    : [ERROR][CSL    ] camxcslhw.cpp:297 CSLCloseHW() Dump any orphaned and acquired devices after close CSLHandle=2425344
+12-13 13:58:57.728  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:57.763  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:147 ReleaseTorchForCamera() Facing = 0.
+12-13 13:58:57.763  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 0, logicalCameraId: 0, facing: 0
+12-13 13:58:57.763  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/0 torch status is now AVAILABLE_OFF
+12-13 13:58:57.763  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=0, newStatus=1
+12-13 13:58:57.763  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 1, logicalCameraId: 0, facing: 1
+12-13 13:58:57.763  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 2, logicalCameraId: 0, facing: 0
+12-13 13:58:57.763  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/2 torch status is now AVAILABLE_OFF
+12-13 13:58:57.763  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=2, newStatus=1
+12-13 13:58:57.763  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 3, logicalCameraId: 0, facing: 0
+12-13 13:58:57.764  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/3 torch status is now AVAILABLE_OFF
+12-13 13:58:57.764  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=3, newStatus=1
+12-13 13:58:57.764  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 4, logicalCameraId: 0, facing: 0
+12-13 13:58:57.764  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/4 torch status is now AVAILABLE_OFF
+12-13 13:58:57.764  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=4, newStatus=1
+12-13 13:58:57.764  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 5, logicalCameraId: 0, facing: 0
+12-13 13:58:57.764  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/5 torch status is now AVAILABLE_OFF
+12-13 13:58:57.764  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=5, newStatus=1
+12-13 13:58:57.764  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 6, logicalCameraId: 0, facing: 0
+12-13 13:58:57.764  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/6 torch status is now AVAILABLE_OFF
+12-13 13:58:57.764  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=6, newStatus=1
+12-13 13:58:57.764  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 7, logicalCameraId: 0, facing: 0
+12-13 13:58:57.764  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/7 torch status is now AVAILABLE_OFF
+12-13 13:58:57.764  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=7, newStatus=1
+12-13 13:58:57.764  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 8, logicalCameraId: 0, facing: 0
+12-13 13:58:57.765  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/8 torch status is now AVAILABLE_OFF
+12-13 13:58:57.765  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=8, newStatus=1
+12-13 13:58:57.765  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 9, logicalCameraId: 0, facing: 0
+12-13 13:58:57.765  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/9 torch status is now AVAILABLE_OFF
+12-13 13:58:57.765  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=9, newStatus=1
+12-13 13:58:57.765  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 10, logicalCameraId: 0, facing: 0
+12-13 13:58:57.765  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/10 torch status is now AVAILABLE_OFF
+12-13 13:58:57.765  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=10, newStatus=1
+12-13 13:58:57.765  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 11, logicalCameraId: 0, facing: 0
+12-13 13:58:57.765  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/11 torch status is now AVAILABLE_OFF
+12-13 13:58:57.765  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=11, newStatus=1
+12-13 13:58:57.765  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 12, logicalCameraId: 0, facing: 0
+12-13 13:58:57.765  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/12 torch status is now AVAILABLE_OFF
+12-13 13:58:57.765  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=12, newStatus=1
+12-13 13:58:57.765  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 13, logicalCameraId: 0, facing: 1
+12-13 13:58:57.766  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:153 ReleaseTorchForCamera() sensor: 14, logicalCameraId: 0, facing: 0
+12-13 13:58:57.766  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/14 torch status is now AVAILABLE_OFF
+12-13 13:58:57.766  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=14, newStatus=1
+12-13 13:58:57.768  1409  5214 I CameraService: disconnect: Disconnected client for camera 0 for PID 5897
+12-13 13:58:57.768  2365  2365 D DynamicIslandDebug: Flashlight PopupChipModel = Hidden (has=true, avail=true, enabled=false)
+12-13 13:58:57.768  2365  2365 D DynamicIslandDebug: Flashlight feature enabled = true, chip = QuickActionChipModel$Hidden
+12-13 13:58:57.773  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.775  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.778  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.779  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.781  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.782  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.920  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.922  1409  5214 I CameraService: CameraService::onTransact: code=0xa (10)
+12-13 13:58:57.924  1409  5214 I CameraService: CameraService::onTransact: code=0x4 (4)
+12-13 13:58:57.924  1409  5214 I CameraService: CameraService::connect call (PID 5897 "org.codeaurora.snapcam", camera ID 5) and Camera API version 2
+12-13 13:58:57.928  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=5, newStatus=0
+12-13 13:58:57.929  3330  3414 E CamX    : [ERROR][HAL    ] camxhal3module.cpp:121 ReserveTorchForCamera() Facing = 0.
+12-13 13:58:57.929  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:57.929  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/0 torch status is now NOT_AVAILABLE
+12-13 13:58:57.929  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=0, newStatus=0
+12-13 13:58:57.930  1760  1760 V WindowManager: AppCompatCamera: Camera 5 is open for package org.codeaurora.snapcam
+12-13 13:58:57.930  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/2 torch status is now NOT_AVAILABLE
+12-13 13:58:57.930  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=2, newStatus=0
+12-13 13:58:57.931  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/3 torch status is now NOT_AVAILABLE
+12-13 13:58:57.931  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=3, newStatus=0
+12-13 13:58:57.931  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/4 torch status is now NOT_AVAILABLE
+12-13 13:58:57.931  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=4, newStatus=0
+12-13 13:58:57.932  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/5 torch status is now NOT_AVAILABLE
+12-13 13:58:57.932  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=5, newStatus=0
+12-13 13:58:57.932  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/6 torch status is now NOT_AVAILABLE
+12-13 13:58:57.932  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=6, newStatus=0
+12-13 13:58:57.932  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/7 torch status is now NOT_AVAILABLE
+12-13 13:58:57.932  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=7, newStatus=0
+12-13 13:58:57.933  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/8 torch status is now NOT_AVAILABLE
+12-13 13:58:57.933  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=8, newStatus=0
+12-13 13:58:57.933  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/9 torch status is now NOT_AVAILABLE
+12-13 13:58:57.933  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=9, newStatus=0
+12-13 13:58:57.933  3330  3330 W HwBinder:3330_1: type=1400 audit(0.0:179364): avc:  denied  { read } for  name="u:object_r:default_prop:s0" dev="tmpfs" ino=12394 scontext=u:r:hal_camera_default:s0 tcontext=u:object_r:default_prop:s0 tclass=file permissive=0
+12-13 13:58:57.933  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/10 torch status is now NOT_AVAILABLE
+12-13 13:58:57.933  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=10, newStatus=0
+12-13 13:58:57.934  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/11 torch status is now NOT_AVAILABLE
+12-13 13:58:57.934  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=11, newStatus=0
+12-13 13:58:57.934  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/12 torch status is now NOT_AVAILABLE
+12-13 13:58:57.934  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=12, newStatus=0
+12-13 13:58:57.934  2365  2365 D DynamicIslandDebug: Flashlight PopupChipModel = Hidden (has=true, avail=false, enabled=false)
+12-13 13:58:57.934  1409  5214 I CameraProviderManager: Camera device device@3.5/legacy/14 torch status is now NOT_AVAILABLE
+12-13 13:58:57.934  1409  5214 I CameraService: onTorchStatusChangedLocked: Torch status changed for cameraId=14, newStatus=0
+12-13 13:58:57.934  2365  2365 D DynamicIslandDebug: Flashlight feature enabled = true, chip = QuickActionChipModel$Hidden
+12-13 13:58:57.933  3330  3330 W HwBinder:3330_1: type=1400 audit(0.0:179365): avc:  denied  { read } for  name="u:object_r:default_prop:s0" dev="tmpfs" ino=12394 scontext=u:r:hal_camera_default:s0 tcontext=u:object_r:default_prop:s0 tclass=file permissive=0
+12-13 13:58:57.956  1409  5214 W cameraserver: createConfiguredSurface: Camera 5: Overriding format 0x1 to IMPLEMENTATION_DEFINED
+12-13 13:58:57.961  1409  5214 E Camera3-Device: configureStreamsLocked: Unable to get com.xiaomi.sessionparams.clientName tag
+12-13 13:58:57.968  3330  3414 E CamX    : [ERROR][PPROC  ] camxifenode.cpp:989 Create() Unhandled node property Id 1
+12-13 13:58:57.968  3330  3414 E CamX    : [ERROR][Assert ] camxnode.cpp:4836 ProcessInputBufferRequirement(): m_inputPortsData.pInputPorts[input].portId == m_bufferNegotiationData.inputBufferOptions[input].portId
+12-13 13:58:57.968  3330  3414 E CamX    : [ERROR][Assert ] camxnode.cpp:4836 ProcessInputBufferRequirement(): m_inputPortsData.pInputPorts[input].portId == m_bufferNegotiationData.inputBufferOptions[input].portId
+12-13 13:58:57.974  3330  3414 E CamX    : [ERROR][SENSOR ] camxsensornode.cpp:3032 ProcessingNodeFinalizeInitialization() camera 2, has ois data tucana_tele4x_ois, has dependency 0 on 
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][CORE   ] camxnode.cpp:3715 RemoveOutputDeviceIndices() Node::VideoWithRawCapture_IFE0 No device indice found for removal
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][CORE   ] camxnode.cpp:3715 RemoveOutputDeviceIndices() Node::VideoWithRawCapture_IFE0 No device indice found for removal
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:12))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:0))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][Assert ] camxnode.h:1453 IsNonSinkHALBufferOutput(): Failed Check: (FALSE == IsSinkPort(portIndex:1))
+12-13 13:58:57.978  3330  3414 E CamX    : [ERROR][SENSOR ] camxpdafdata.cpp:101 PDAFInit() videomode = 0 tuning mode 0
+12-13 13:58:57.979  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:57.990  3330  3414 E CamX    : [ERROR][STATS_AEC] caeccoredatamanager.cpp:1036: InitStatsConfig hist color channel not mapped: 8, forcing to Y 6
+12-13 13:58:57.990  3330  3414 E CamX    : [ERROR][NONE:    ] camxstatsroiprocessor.cpp:430: SetCropWindow AECROI: invalid crop window (0.000000, 0.000000, 0.000000, 0.000000)
+12-13 13:58:57.990  3330  3414 E CamX    : [ERROR][STATS_AEC] caeccore.cpp:444: queryMetaData Query under init mode is not allowed.
+12-13 13:58:57.994  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.001  3330  3387 E CamX    : [ERROR][Assert ] camxcmdbuffer.cpp:198 CommitCommands(): CamxCanary == *static_cast<UINT*>(Utils::VoidPtrInc(GetCurrentWriteAddr(), m_pendingDwords * sizeof(UINT32)))
+12-13 13:58:58.002  3330  3414 E CamX    : [ERROR][STATS_AF] camxcafioutil.cpp:145 Initialize() GetNcsSensorState 862
+12-13 13:58:58.002  3330  3414 E CamX    : [ERROR][STATS_AF] camxcafioutil.cpp:4334 SetupNCSLinkForSensor() SR = 52.000000. RR = 30000
+12-13 13:58:58.007  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.007  3330  3414 E CamX    : [ERROR][STATS_AF ] af_util.cpp:133: af_util_calculate_HyperFocalDistance Circle of Confusion<=0: coc: 0.000000
+12-13 13:58:58.009  3330  3414 E CamX    : [ERROR][Assert ] camxifepdpc11.cpp:368 RunCalculation(): NULL != pDMIAddr
+12-13 13:58:58.009  3330  3414 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.035  3330  3387 D CamX    : [DEBUG][SENSOR ] camxactuator.cpp:499 Initialize() pStaticSettings:moon offset:1,-0.003000,0.180100,1.399900,-135.139999
+12-13 13:58:58.035  3330  3387 E CamX    : [ERROR][Assert ] camxcmdbuffer.cpp:198 CommitCommands(): CamxCanary == *static_cast<UINT*>(Utils::VoidPtrInc(GetCurrentWriteAddr(), m_pendingDwords * sizeof(UINT32)))
+12-13 13:58:58.231  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:58.332  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:58.394  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.395  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.395  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.395  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.395  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.395  3330  3414 E CamX    : [ERROR][Assert ] camxmetadatapool.cpp:1099 GetMetadataByTag(): (!m_pPool->UseMetaBuffers() && (NULL != m_pMetadata)) || (m_pPool->UseMetaBuffers() && (NULL != m_pMetaBuffer)) || (TRUE == IsSlotValid())
+12-13 13:58:58.420  1409  6718 I CameraService: Start camera streaming for org.codeaurora.snapcam (PID 5897, UID 10384)
+12-13 13:58:58.427  1194  1194 I SurfaceFlinger: Previous: {defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[0.00 Hz, inf Hz], render=[0.00 Hz, inf Hz]} idleScreenConfig=nullptr}
+12-13 13:58:58.427  1194  1194 I SurfaceFlinger: Current:  DisplayManagerPolicy{defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]} idleScreenConfig=nullptr}
+12-13 13:58:58.430  3330  3414 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.431  3330  3414 E CamX    : [ERROR][CORE   ] camxpipeline.cpp:598 StreamOn() [VideoWithRawCapture_0] StreamingOn for pipeline: 0xb4000072815d2800
+12-13 13:58:58.463  3330  3384 E CamX    : [ERROR][STATS_AEC] caeccoredatamanager.cpp:1036: InitStatsConfig hist color channel not mapped: 8, forcing to Y 6
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.464  3330  3385 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.465  3330  3381 E CamX    : [ERROR][Assert ] camxsensornode.cpp:5433 ApplySensorUpdate(): 0 != pdafUpdateCmdSize
+12-13 13:58:58.465  3330  3386 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.469  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.475  3330  3387 E CamX    : [ERROR][Assert ] camxtitan17xstatsparser.cpp:2567 Parse(): NULL != pInput->pUnparsedBuffer
+12-13 13:58:58.491  3330  3379 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.493  3330  3379 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.533  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:58.626  3330  3385 E CamX    : [ERROR][STATS_AWB] camxcdav1.cpp:241: Run Run: error SA target point:( 0.000000, 0.000000 )
+12-13 13:58:58.633  3330  3387 W CamX    : [ERROR][Always ] camxifenode.cpp:11226 TranslateOutputFormatToStripingLib(): Missing format translation to striping lib format: 0!
+12-13 13:58:58.931  1760  1810 V WindowManager: CameraOpen: cameraApp=ProcessRecord{d2a4be7 5897:org.codeaurora.snapcam/u0a384} cameraInfo.mPid=5897 cameraTask=Task{91bdeee #1786 type=standard A=10384:org.codeaurora.snapcam} cameraAppInfo.mTaskId=1786
+12-13 13:58:59.238  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:59.339  1760  6714 W CameraService_proxy: Unknown extension type: -1
+12-13 13:58:59.774  1760  1810 V WindowManager: AppCompatCamera: Policy is notified that Camera 0 is closed for package: org.codeaurora.snapcam.
+12-13 13:59:00.638  5897  6658 W OpticaLogger: [5] 0 trame reçue en 2200ms au Palier 0 [LMC88_Exact_Preview+RAW10+YUV] (ID 5): Session [LMC88_Exact_Preview+RAW10+YUV] configurée mais onCaptureCompleted() n'a livré aucune image. -> Pipeline capteur ov08a10 figé au palier 0 — fermeture complète du CameraDevice avant palier suivant.
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1358 DumpFrameworkRequests() +----------------------------------------------+
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 5, Num Output Buffers: 3, Partial Request: 2, Notify Error Sent: FALSE, Notify Shutter: FALSE
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 4, Num Output Buffers: 3, Partial Request: 2, Notify Error Sent: FALSE, Notify Shutter: FALSE
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 3, Num Output Buffers: 3, Partial Request: 1, Notify Error Sent: FALSE, Notify Shutter: FALSE
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 2, Num Output Buffers: 3, Partial Request: 1, Notify Error Sent: FALSE, Notify Shutter: FALSE
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 1, Num Output Buffers: 3, Partial Request: 1, Notify Error Sent: FALSE, Notify Shutter: TRUE
+12-13 13:59:00.668  3330  4264 E CamX    : [ERROR][HAL    ] camxhaldevice.cpp:1380 DumpFrameworkRequests() +   Error for Framework Request: 0, Num Output Buffers: 3, Partial Request: 1, Notify Error Sent: FALSE, Notify Shutter: TRUE
+12-13 13:59:02.474  5897  6672 E OpticaLogger: [5] Blocage Binder lors de la fermeture HAL (ID 5): session.close() / dev.close() n'a pas répondu sous 1800ms -> cameraserver/CamX est figé sur l'objectif ID 5; déverrouillage forcé du mutex applicatif pour éviter le gel de l'interface.
+12-13 13:59:02.480  5897  6672 W OpticaLogger: [5] Arrêt paliers Camera2 (HAL bloqué sur ID 5): La fermeture du descripteur précédent a expiré. -> cameraserver retient encore le capteur ID 5; inutile de prolonger l'attente.
+12-13 13:59:02.489  5897  6672 E OpticaLogger: [5] 0 trame reçue sur tous les paliers ID 5: Échec des paliers sur Téléobjectif 3.7x (5x) (ov08a10) -> Le HAL CamX accepte la configuration mais ne délivre aucune trame sur ov08a10 (ID 5).
+12-13 13:59:10.794 28118 28118 D RecentsView: onGestureAnimationStart - groupedTaskInfo: Desk ID= -1, Desk Display ID=-1, Tasks=[id=1786 winMode=fullscreen visReq=true vis=true excluded=false baseIntent=org.codeaurora.snapcam/com.example.MainActivity], Type=FULLSCREEN, Minimized Task IDs=null
+12-13 13:59:10.795 28118 28118 D RecentsView: showCurrentTask(onGestureAnimationStart) - groupedTaskInfo: Desk ID= -1, Desk Display ID=-1, Tasks=[id=1786 winMode=fullscreen visReq=true vis=true excluded=false baseIntent=org.codeaurora.snapcam/com.example.MainActivity], Type=FULLSCREEN, Minimized Task IDs=null
+12-13 13:59:10.823  1760 10326 I InputDispatcher: Channel [Gesture Monitor] swipe-up is stealing input gesture for device 5 from [dc12189 org.codeaurora.snapcam/com.example.MainActivity, [Gesture Monitor] edge-swipe]
+12-13 13:59:10.823 28118 28118 D RecentsView: onGestureAnimationStart - groupedTaskInfo: Desk ID= -1, Desk Display ID=-1, Tasks=[id=1786 winMode=fullscreen visReq=true vis=true excluded=false baseIntent=org.codeaurora.snapcam/com.example.MainActivity], Type=FULLSCREEN, Minimized Task IDs=null
+12-13 13:59:10.823 28118 28118 D RecentsView: showCurrentTask(onGestureAnimationStart) - groupedTaskInfo: Desk ID= -1, Desk Display ID=-1, Tasks=[id=1786 winMode=fullscreen visReq=true vis=true excluded=false baseIntent=org.codeaurora.snapcam/com.example.MainActivity], Type=FULLSCREEN, Minimized Task IDs=null
+12-13 13:59:10.830  1760  1807 V WindowManager:         {WCT{RemoteToken{662e9d9 Task{91bdeee #1786 type=standard A=10384:org.codeaurora.snapcam}}} m=TO_BACK f=FLAG_CHANGED_INTERACTIVE leash=Surface(name=Task=1786#37122)/@0xe40f187 sb=Rect(0, 0 - 1080, 2340) eb=Rect(0, 0 - 1080, 2340) epz=Point(1080, 2340) d=0 taskParent=-1 winMode=1 userId=0},
+12-13 13:59:10.833  1194  1194 I SurfaceFlinger: Previous: {defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]} idleScreenConfig=nullptr}
+12-13 13:59:10.833  1194  1194 I SurfaceFlinger: Current:  DisplayManagerPolicy{defaultModeId=0, allowGroupSwitching=false, primaryRanges={physical=[60.00 Hz, inf Hz], render=[60.00 Hz, 60.00 Hz]}, appRequestRanges={physical=[0.00 Hz, inf Hz], render=[0.00 Hz, inf Hz]} idleScreenConfig=nullptr}
+12-13 13:59:10.837  2365  2447 V ShellRecents: No matching remote found to takeover (#3581)
+12-13 13:59:11.066  5897  6634 I eaurora.snapcam: NativeAlloc concurrent mark compact GC freed 2487KB AllocSpace bytes, 14(372KB) LOS objects, 97% free, 5964KB/256MB, paused 904us,8.191ms total 104.374ms
+12-13 13:59:12.938  2365  2447 V WindowManagerShell: Transition requested (#3582): android.os.BinderProxy@66068ec TransitionRequestInfo { type = TO_FRONT, triggerTask = TaskInfo{userId=0 taskId=1773 effectiveUid=10357 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.tool.tree/.SplashActivity } baseActivity=ComponentInfo{com.tool.tree/com.tool.tree.MainActivity} topActivity=ComponentInfo{com.tool.tree/com.tool.tree.TerminalActivity} origActivity=null realActivity=ComponentInfo{com.tool.tree/com.tool.tree.SplashActivity} realActivityIsAppLockEnabled=false numActivities=2 lastActiveTime=111460004 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.os.BinderProxy@ee9e663} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 72 - 0, 0) topActivityInfo=ActivityInfo{98cc4b5 com.tool.tree.TerminalActivity} launchCookies=[android.os.BinderProxy@321631d] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=null leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 72 - 1080, 2274) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0} topActivityMainWindowFrame=null isAppBubble=false isTopAppLocked=false}, pipChange = null, remoteTransitionInfo = RemoteTransitionInfo { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@ddd174a, debugName = QuickstepLaunch, filter = null }, displayChanges = null, requestedLocation = null, userChange = null, windowingLayerChange = null, fullscreenRequestChange = null, flags = 0, debugId = 3582 }
+12-13 13:59:12.942 28118 28118 D TaskAnimationManager: onActivityRestartAttempt - displayId: 0, task: TaskInfo{userId=0 taskId=1773 effectiveUid=10357 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.tool.tree/.SplashActivity } baseActivity=ComponentInfo{com.tool.tree/com.tool.tree.MainActivity} topActivity=ComponentInfo{com.tool.tree/com.tool.tree.TerminalActivity} origActivity=null realActivity=ComponentInfo{com.tool.tree/com.tool.tree.SplashActivity} realActivityIsAppLockEnabled=false numActivities=2 lastActiveTime=111460004 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.os.BinderProxy@aef7f39} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 72 - 0, 0) topActivityInfo=ActivityInfo{fd2b97e com.tool.tree.TerminalActivity} launchCookies=[com.android.launcher3.util.ObjectWrapper@6b18edf] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=null leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 72 - 1080, 2274) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0} topActivityMainWindowFrame=null isAppBubble=false isTopAppLocked=false}
+12-13 13:59:12.970  2365  2447 V ShellRecents:   opening new leaf taskId=1773 wasClosing=false childOfOpeningPausedDesk=false
+12-13 13:59:12.972  1760  1807 V WindowManager: Sent Transition (#3582) createdAt=12-13 13:59:12.933 via request=TransitionRequestInfo { type = TO_FRONT, triggerTask = TaskInfo{userId=0 taskId=1773 effectiveUid=10357 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.tool.tree/.SplashActivity } baseActivity=ComponentInfo{com.tool.tree/com.tool.tree.MainActivity} topActivity=ComponentInfo{com.tool.tree/com.tool.tree.TerminalActivity} origActivity=null realActivity=ComponentInfo{com.tool.tree/com.tool.tree.SplashActivity} realActivityIsAppLockEnabled=false numActivities=2 lastActiveTime=111460004 supportsMultiWindow=true supportsMultiWindowWithoutConstraints=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{bdbefed Task{450561f #1773 type=standard A=10357:com.tool.tree}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 72 - 0, 0) topActivityInfo=ActivityInfo{3e09d7b com.tool.tree.TerminalActivity} launchCookies=[android.os.BinderProxy@48ecf8c] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isInteractive=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=null leafTaskBoundsFromOptions= false capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=503 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false isLeafTask= true eligibleForLetterboxEducation= false isLetterboxEducationEnabled= false isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 72 - 1080, 2274) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null topNonResizableActivityAspectRatio=-1.0} topActivityMainWindowFrame=null isAppBubble=false isTopAppLocked=false}, pipChange = null, remoteTransitionInfo = RemoteTransitionInfo { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@9224d62, debugName = QuickstepLaunch, filter = null }, displayChanges = null, requestedLocation = null, userChange = null, windowingLayerChange = null, fullscreenRequestChange = null, flags = 0, debugId = 3582 }
+12-13 13:59:12.972  1760  1807 V WindowManager:         {WCT{RemoteToken{662e9d9 Task{91bdeee #1786 type=standard A=10384:org.codeaurora.snapcam}}} m=TO_BACK f=FLAG_CHANGED_INTERACTIVE leash=Surface(name=Task=1786#37122)/@0xe40f187 sb=Rect(0, 0 - 1080, 2340) eb=Rect(0, 0 - 1080, 2340) epz=Point(1080, 2340) d=0 taskParent=-1 winMode=1 userId=0}
+12-13 13:59:13.503  6746  6746 I AconfigPackage: com.android.system.virtualmachine.flags is mapped to com.android.virt
+[74636.439725] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74636.440270] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74636.516325] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1075 CAM_START_DEV Success, sensor_id:0x20c7,sensor_slave_addr:0x20
+[74640.714030] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1111 CAM_STOP_DEV Success, sensor_id:0x20c7,sensor_slave_addr:0x20
+[74640.729585] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74640.731606] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74640.732063] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74640.732289] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74640.740310] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1025 CAM_RELEASE_DEV Success, sensor_id:0x20c7,sensor_slave_addr:0x20
+[74641.042925] CAM_INFO: CAM-CPAS: cam_cpas_hw_start: 1021 AXI client=[5][cci][1] comp[1024], comp_ab[1024], uncomp[1024]
+[74641.043464] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 975 CAM_ACQUIRE_DEV Success, sensor_id:0x25,sensor_slave_addr:0x7a
+[74641.060026] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74641.061218] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74641.066609] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74641.067152] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74641.166224] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1075 CAM_START_DEV Success, sensor_id:0x25,sensor_slave_addr:0x7a
+[74653.121184] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1111 CAM_STOP_DEV Success, sensor_id:0x25,sensor_slave_addr:0x7a
+[74653.217771] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74653.219857] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74653.220046] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74653.220256] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74653.229550] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1025 CAM_RELEASE_DEV Success, sensor_id:0x25,sensor_slave_addr:0x7a
+[74653.462287] CAM_INFO: CAM-CPAS: cam_cpas_hw_start: 1021 AXI client=[5][cci][1] comp[1024], comp_ab[1024], uncomp[1024]
+[74653.462700] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 975 CAM_ACQUIRE_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c
+[74653.479403] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74653.480155] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74653.859884] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74653.860540] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74653.924109] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1075 CAM_START_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c
+[74694.001477] CAM_ERR: CAM-OIS: cam_ois_driver_cmd: 1094 invalid opcode
+[74694.006274] CAM_ERR: CAM-OIS: cam_ois_driver_cmd: 1094 invalid opcode
+[74694.017564] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1111 CAM_STOP_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c
+[74694.148938] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74694.150958] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74694.153420] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[74694.153653] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[74694.158713] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1025 CAM_RELEASE_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c
+[75121.681403] CAM_INFO: CAM-CPAS: cam_cpas_hw_start: 1021 AXI client=[4][cci][0] comp[1024], comp_ab[1024], uncomp[1024]
+[75121.686235] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 975 CAM_ACQUIRE_DEV Success, sensor_id:0x1ad0,sensor_slave_addr:0x7a
+[75121.750279] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75121.750993] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75121.765526] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75121.766073] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75121.812428] ueventd: firmware: loading 'tucana_ois.mem' for '/devices/platform/soc/ac4a000.qcom,cci/ac4a000.qcom,cci:qcom,ois@0/firmware/tucana_ois.mem'
+[75121.814272] CAM_INFO: CAM-OIS: cam_ois_fw_download: 447 no fw named tucana_ois.mem, skip
+[75121.850811] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1075 CAM_START_DEV Success, sensor_id:0x1ad0,sensor_slave_addr:0x7a
+[75121.877586] CAM_INFO: CAM-CPAS: cam_cpas_hw_start: 1021 AXI client=[5][cci][1] comp[1024], comp_ab[1024], uncomp[1024]
+[75133.296351] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1111 CAM_STOP_DEV Success, sensor_id:0x1ad0,sensor_slave_addr:0x7a
+[75133.307954] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75133.309300] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75133.315076] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75133.315343] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75133.319746] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1025 CAM_RELEASE_DEV Success, sensor_id:0x1ad0,sensor_slave_addr:0x7a
+[75133.651321] CAM_INFO: CAM-CPAS: cam_cpas_hw_start: 1021 AXI client=[5][cci][1] comp[1024], comp_ab[1024], uncomp[1024]
+[75133.653287] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 975 CAM_ACQUIRE_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c
+[75133.675832] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75133.677038] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75134.037669] CAM_INFO: CAM-SENSOR: cam_sensor_util_request_gpio_table: 801 No GPIO data
+[75134.038340] CAM_INFO: CAM-SENSOR: msm_cam_sensor_handle_reg_gpio: 1486 Input Parameters are not proper
+[75134.106236] CAM_INFO: CAM-SENSOR: cam_sensor_driver_cmd: 1075 CAM_START_DEV Success, sensor_id:0x841,sensor_slave_addr:0x6c

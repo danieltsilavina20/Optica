@@ -1,0 +1,208 @@
+====================================================
+OPTICA LIVE LOG - XIAOMI MI NOTE 10 (TUCANA)
+====================================================
+Session   : 20261212_202454
+Package   : org.codeaurora.snapcam
+Device    : Xiaomi Mi Note 10 (tucana / sm6150)
+Android   : 17 (SDK 37)
+Build     : CP2A.260605.016
+20:24:55.063 [INFO] [ID:0] Détecté (public): Principal 108/27MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.141 [INFO] [ID:1] Détecté (public): Frontale 32MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464, RAW=3280×2464]
+20:24:55.202 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=4032×3024]
+20:24:55.348 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=5184×3880]
+20:24:55.407 [INFO] [ID:4] Détecté (public): Macro 2MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=1600×1200, YUV=1600×1200, RAW=1600×1200]
+20:24:55.448 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3264×2448, YUV=3264×2448, RAW=3264×2448]
+20:24:55.481 [INFO] [ID:6] Détecté (public): Logique SAT #6 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.506 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=4032×3024]
+20:24:55.528 [INFO] [ID:8] Détecté (public): Logique SAT #8 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.550 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.572 [INFO] [ID:10] Détecté (public): Logique SAT #10 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.594 [INFO] [ID:11] Détecté (public): Logique SAT #11 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.616 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.637 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464, RAW=3280×2464]
+20:24:55.659 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+20:24:55.660 [SUCCESS] [ID:-] 15 IDs inventoriés (6 compatibles aperçu en direct).
+20:24:55.921 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Standard]…
+20:24:55.945 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=6016×4512
+20:24:55.973 [INFO] [ID:0] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(4032×3024)]
+20:24:56.132 [INFO] [ID:0] Session.onConfigured (+157ms)
+20:24:56.136 [INFO] [ID:0] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][6016,4512]
+20:24:56.135 [INFO] [ID:0] Session.onReady
+20:24:56.145 [INFO] [ID:0] Session.onActive
+20:24:56.145 [INFO] [ID:0] Session configurée (161ms, total=219ms): TextureView | Preview=1600×1200 | Capture=JPEG 4032×3024 | OIS=ON | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+20:24:56.275 [INFO] [ID:0] SOF #1 (onCaptureStarted +139ms, frame=0, sensorTs=48252408283808)
+20:24:56.321 [INFO] [ID:0] Partial #1 (onCaptureProgressed +168ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:24:56.328 [SUCCESS] [ID:0] Trame complète #1 reçue en 191ms (frame=0, ISO=100, Exp=4.4ms)
+20:24:56.332 [INFO] [ID:0] SOF #2 (onCaptureStarted +195ms, frame=1, sensorTs=48252441596828)
+20:24:56.387 [INFO] [ID:0] Partial #2 (onCaptureProgressed +221ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:24:56.391 [SUCCESS] [ID:0] Trame complète #2 reçue en 254ms (frame=1, ISO=100, Exp=4.4ms)
+20:24:56.394 [INFO] [ID:0] SOF #3 (onCaptureStarted +258ms, frame=2, sensorTs=48252508222870)
+20:24:56.428 [INFO] [ID:0] Partial #3 (onCaptureProgressed +278ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:24:56.430 [SUCCESS] [ID:0] Trame complète #3 reçue en 293ms (frame=2, ISO=100, Exp=4.4ms)
+20:24:56.432 [INFO] [ID:0] SOF #4 (onCaptureStarted +296ms, frame=3, sensorTs=48252538004167)
+20:24:56.443 [INFO] [ID:0] Partial #4 (onCaptureProgressed +298ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+20:24:56.471 [INFO] [ID:0] SOF #5 (onCaptureStarted +334ms, frame=4, sensorTs=48252569230105)
+20:24:56.498 [INFO] [ID:0] Partial #5 (onCaptureProgressed +339ms, frame=4, keys=15, AF=2, AE=1, AWB=1)
+20:24:56.839 [SUCCESS] [ID:0] Flux validé: 15 trames complètes reçues en 703ms (21.3 fps)
+20:25:00.763 [INFO] [ID:0] Fermeture ID 0 en cours (stopRepeating/abortCaptures/device.close)…
+20:25:00.959 [INFO] [ID:0] Fermeture ID 0 terminée en 194ms (stopRep=3ms, abortCap=53ms, devClose=132ms, onClosed=6ms)
+20:25:00.960 [INFO] [ID:0] Session.onClosed
+20:25:00.966 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Pur 1440p]…
+20:25:01.004 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:25:01.027 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080)]
+20:25:01.546 [INFO] [ID:5] Session.onConfigured (+517ms)
+20:25:01.551 [INFO] [ID:5] Session.onReady
+20:25:01.553 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:25:01.557 [INFO] [ID:5] Session configurée (523ms, total=590ms): SurfaceView | Preview=1440×1080 | Capture=Aucun (Preview seul) | OIS=Défaut | FPS=[8..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:25:01.558 [INFO] [ID:5] Session.onActive
+20:25:01.624 [INFO] [ID:5] Partial #1 (onCaptureProgressed +41ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:25:01.634 [INFO] [ID:5] Partial #2 (onCaptureProgressed +72ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:25:01.642 [INFO] [ID:5] Partial #3 (onCaptureProgressed +81ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:25:01.753 [INFO] [ID:5] SOF #1 (onCaptureStarted +198ms, frame=0, sensorTs=48257844372583)
+20:25:01.783 [INFO] [ID:5] Partial #4 (onCaptureProgressed +216ms, frame=3, keys=15, AF=1, AE=2, AWB=1)
+20:25:01.853 [INFO] [ID:5] SOF #2 (onCaptureStarted +299ms, frame=1, sensorTs=48257894540654)
+20:25:04.063 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:25:04.067 [WARN] [ID:5] ID 5 figé sur Pur 1440p — lancement automatique des autres profils CamX…
+20:25:04.070 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Template Pur (SurfaceView 1440×1080 + TEMPLATE_PREVIEW brut sans aucune surcharge)
+20:25:04.073 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:25:41.872 [WARN] [ID:5] Fermeture ID 5 terminée en 37797ms (stopRep=0ms, abortCap=37750ms, devClose=43ms, onClosed=4ms)
+20:25:41.872 [INFO] [ID:5] Session.onClosed
+20:25:41.876 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Template Pur]…
+20:25:41.917 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:25:41.939 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=NULL) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080)]
+20:25:42.390 [INFO] [ID:5] Session.onConfigured (+450ms)
+20:25:42.394 [INFO] [ID:5] Session.onReady
+20:25:42.396 [INFO] [ID:5] Repeating Request [TEMPLATE_BRUT]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:25:42.400 [INFO] [ID:5] Session configurée (455ms, total=522ms): SurfaceView | Preview=1440×1080 | Capture=Aucun (Preview seul) | OIS=Brut(Template) | FPS=[8..30] | ZSL=Brut(Template) | Attente 1ère trame…
+20:25:42.400 [INFO] [ID:5] Session.onActive
+20:25:42.569 [INFO] [ID:5] Partial #1 (onCaptureProgressed +149ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:25:42.592 [INFO] [ID:5] Partial #2 (onCaptureProgressed +174ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:25:42.614 [INFO] [ID:5] Partial #3 (onCaptureProgressed +196ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:25:42.707 [INFO] [ID:5] SOF #1 (onCaptureStarted +308ms, frame=0, sensorTs=48298799051351)
+20:25:42.745 [INFO] [ID:5] Partial #4 (onCaptureProgressed +327ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+20:25:42.807 [INFO] [ID:5] SOF #2 (onCaptureStarted +409ms, frame=1, sensorTs=48298849219422)
+20:25:44.405 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2000ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:25:44.412 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : LMC RAW+YUV (Style GCam/LMC : SurfaceView 1440×1080 + RAW_SENSOR 3264×2448 + YUV 1440×1080)
+20:25:44.417 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:26:22.831 [WARN] [ID:5] Fermeture ID 5 terminée en 38413ms (stopRep=1ms, abortCap=38359ms, devClose=49ms, onClosed=4ms)
+20:26:22.831 [INFO] [ID:5] Session.onClosed
+20:26:22.836 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC RAW+YUV]…
+20:26:22.879 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:26:22.899 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080), 3:RAW_SENSOR(3264×2448)]
+20:26:23.370 [INFO] [ID:5] Session.onConfigured (+468ms)
+20:26:23.374 [INFO] [ID:5] Session.onReady
+20:26:23.376 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:26:23.381 [INFO] [ID:5] Session configurée (473ms, total=542ms): SurfaceView | Preview=1440×1080 | Capture=RAW(3264×2448) + YUV(1440×1080) | OIS=ON | FPS=[8..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:26:23.381 [INFO] [ID:5] Session.onActive
+20:26:23.441 [INFO] [ID:5] Partial #1 (onCaptureProgressed +34ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:26:23.462 [INFO] [ID:5] Partial #2 (onCaptureProgressed +65ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:26:23.483 [INFO] [ID:5] Partial #3 (onCaptureProgressed +86ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:26:23.575 [INFO] [ID:5] SOF #1 (onCaptureStarted +196ms, frame=0, sensorTs=48339667682714)
+20:26:23.616 [INFO] [ID:5] Partial #4 (onCaptureProgressed +217ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+20:26:23.676 [INFO] [ID:5] SOF #2 (onCaptureStarted +297ms, frame=1, sensorTs=48339717850784)
+20:26:25.387 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2000ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:26:25.391 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Mode1 YUV (SurfaceView 1440×1080 + YUV 2432×1824 (SensorMode 1) + 30fps + sessionParams)
+20:26:25.394 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:27:03.689 [INFO] [ID:5] Session.onClosed
+20:27:03.690 [WARN] [ID:5] Fermeture ID 5 terminée en 38292ms (stopRep=1ms, abortCap=38245ms, devClose=45ms, onClosed=1ms)
+20:27:03.703 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Mode1 YUV]…
+20:27:03.728 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:27:03.755 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1920×1440)]
+20:27:04.263 [INFO] [ID:5] Session.onConfigured (+508ms)
+20:27:04.266 [INFO] [ID:5] Session.onReady
+20:27:04.266 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=30..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:27:04.269 [INFO] [ID:5] Session configurée (510ms, total=566ms): SurfaceView | Preview=1440×1080 | Capture=YUV 1920×1440 | OIS=OFF | FPS=[30..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:27:04.285 [INFO] [ID:5] Session.onActive
+20:27:04.328 [INFO] [ID:5] Partial #1 (onCaptureProgressed +43ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:27:04.342 [INFO] [ID:5] Partial #2 (onCaptureProgressed +64ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:27:04.353 [INFO] [ID:5] Partial #3 (onCaptureProgressed +77ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:27:04.449 [INFO] [ID:5] SOF #1 (onCaptureStarted +182ms, frame=0, sensorTs=48380565808922)
+20:27:04.473 [INFO] [ID:5] Partial #4 (onCaptureProgressed +196ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+20:27:04.517 [INFO] [ID:5] SOF #2 (onCaptureStarted +250ms, frame=1, sensorTs=48380594149129)
+20:27:06.288 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2000ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:27:06.291 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : AF=OFF OIS=OFF (SurfaceView 1440×1080 + YUV 1440×1080 + AF OFF + OIS OFF + 30fps)
+20:27:06.293 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:27:45.365 [INFO] [ID:5] Session.onClosed
+20:27:45.365 [WARN] [ID:5] Fermeture ID 5 terminée en 39070ms (stopRep=0ms, abortCap=39012ms, devClose=56ms, onClosed=2ms)
+20:27:45.370 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [AF=OFF OIS=OFF]…
+20:27:45.411 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:27:45.448 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+20:27:45.954 [INFO] [ID:5] Session.onConfigured (+505ms)
+20:27:45.955 [INFO] [ID:5] Session.onReady
+20:27:45.957 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=0 AE=1 AWB=1 FPS=30..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:27:45.961 [INFO] [ID:5] Session configurée (506ms, total=589ms): SurfaceView | Preview=1440×1080 | Capture=YUV 1440×1080 | OIS=OFF | FPS=[30..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:27:45.962 [INFO] [ID:5] Session.onActive
+20:27:46.012 [INFO] [ID:5] Partial #1 (onCaptureProgressed +42ms, frame=0, keys=15, AF=0, AE=1, AWB=0)
+20:27:46.028 [INFO] [ID:5] Partial #2 (onCaptureProgressed +61ms, frame=1, keys=15, AF=0, AE=1, AWB=0)
+20:27:46.036 [INFO] [ID:5] Partial #3 (onCaptureProgressed +71ms, frame=2, keys=15, AF=0, AE=1, AWB=0)
+20:27:46.141 [INFO] [ID:5] SOF #1 (onCaptureStarted +184ms, frame=0, sensorTs=48422258346642)
+20:27:46.164 [INFO] [ID:5] Partial #4 (onCaptureProgressed +199ms, frame=3, keys=15, AF=0, AE=1, AWB=1)
+20:27:46.207 [INFO] [ID:5] SOF #2 (onCaptureStarted +250ms, frame=1, sensorTs=48422286686850)
+20:27:48.466 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:27:56.943 [INFO] [ID:5] Profil ID 5 sélectionné : Legacy JPEG (API legacy createCaptureSession + SV 1600×1200 + JPEG 2432×1824 + OIS ON)
+20:27:56.946 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:27:57.676 [INFO] [ID:5] Profil ID 5 sélectionné : AF=OFF OIS=OFF (SurfaceView 1440×1080 + YUV 1440×1080 + AF OFF + OIS OFF + 30fps)
+20:28:26.304 [INFO] [ID:5] Session.onClosed
+20:28:26.304 [WARN] [ID:5] Fermeture ID 5 terminée en 29354ms (stopRep=0ms, abortCap=29288ms, devClose=63ms, onClosed=3ms)
+20:28:26.309 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [AF=OFF OIS=OFF]…
+20:28:26.354 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:28:26.375 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+20:28:26.846 [INFO] [ID:5] Session.onConfigured (+468ms)
+20:28:26.849 [INFO] [ID:5] Session.onReady
+20:28:26.851 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=0 AE=1 AWB=1 FPS=30..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:28:26.854 [INFO] [ID:5] Session.onActive
+20:28:26.854 [INFO] [ID:5] Session configurée (472ms, total=542ms): SurfaceView | Preview=1440×1080 | Capture=YUV 1440×1080 | OIS=OFF | FPS=[30..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:28:26.913 [INFO] [ID:5] Partial #1 (onCaptureProgressed +39ms, frame=0, keys=15, AF=0, AE=1, AWB=0)
+20:28:26.938 [INFO] [ID:5] Partial #2 (onCaptureProgressed +63ms, frame=1, keys=15, AF=0, AE=1, AWB=0)
+20:28:26.960 [INFO] [ID:5] Partial #3 (onCaptureProgressed +88ms, frame=2, keys=15, AF=0, AE=1, AWB=0)
+20:28:27.030 [INFO] [ID:5] SOF #1 (onCaptureStarted +178ms, frame=0, sensorTs=48463148083581)
+20:28:27.071 [INFO] [ID:5] Partial #4 (onCaptureProgressed +200ms, frame=3, keys=15, AF=0, AE=1, AWB=1)
+20:28:27.097 [INFO] [ID:5] SOF #2 (onCaptureStarted +244ms, frame=1, sensorTs=48463176423788)
+20:28:29.359 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:28:35.763 [INFO] [ID:5] Profil ID 5 sélectionné : Legacy JPEG (API legacy createCaptureSession + SV 1600×1200 + JPEG 2432×1824 + OIS ON)
+20:28:35.766 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:29:07.185 [INFO] [ID:5] Session.onClosed
+20:29:07.185 [WARN] [ID:5] Fermeture ID 5 terminée en 31417ms (stopRep=0ms, abortCap=31362ms, devClose=53ms, onClosed=2ms)
+20:29:07.188 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Legacy JPEG]…
+20:29:07.212 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:29:07.231 [INFO] [ID:5] Config Session -> LEGACY createCaptureSession | Outputs=[1:SV(1600×1200 valid=true view=1600x1200), 2:JPEG(1920×1440)]
+20:29:07.775 [INFO] [ID:5] Session.onConfigured (+541ms)
+20:29:07.777 [INFO] [ID:5] Session.onReady
+20:29:07.779 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:29:07.784 [INFO] [ID:5] Session configurée (543ms, total=595ms): SurfaceView | Preview=1600×1200 | Capture=JPEG 1920×1440 | OIS=ON | FPS=[8..30] | ZSL=OFF(forcé) | Attente 1ère trame…
+20:29:07.785 [INFO] [ID:5] Session.onActive
+20:29:08.223 [INFO] [ID:5] SOF #1 (onCaptureStarted +442ms, frame=0, sensorTs=48504322691329)
+20:29:08.303 [INFO] [ID:5] SOF #2 (onCaptureStarted +522ms, frame=1, sensorTs=48504364519556)
+20:29:10.325 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:29:14.052 [INFO] [ID:5] Profil ID 5 sélectionné : TV+YUV 1600 (TextureView 1600×1200 + YUV 3264×2448 + OIS OFF + 30fps + sessionParams)
+20:29:14.056 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:29:48.406 [INFO] [ID:5] Session.onClosed
+20:29:48.406 [WARN] [ID:5] Fermeture ID 5 terminée en 34347ms (stopRep=1ms, abortCap=34285ms, devClose=59ms, onClosed=2ms)
+20:29:48.416 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [TV+YUV 1600]…
+20:29:48.433 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:29:48.448 [INFO] [ID:5] Config Session -> SessionConfiguration(REGULAR, sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1056x1408), 2:YUV(3264×2448)]
+20:29:48.928 [INFO] [ID:5] Session.onConfigured (+477ms)
+20:29:48.929 [INFO] [ID:5] Session.onReady
+20:29:48.931 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=30..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:29:48.934 [INFO] [ID:5] Session configurée (479ms, total=517ms): TextureView | Preview=1600×1200 | Capture=YUV 3264×2448 | OIS=OFF | FPS=[30..30] | ZSL=Défaut HAL | Attente 1ère trame…
+20:29:48.934 [INFO] [ID:5] Session.onActive
+20:29:48.998 [INFO] [ID:5] Partial #1 (onCaptureProgressed +55ms, frame=0, keys=15, AF=1, AE=1, AWB=0)
+20:29:49.018 [INFO] [ID:5] Partial #2 (onCaptureProgressed +79ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+20:29:49.027 [INFO] [ID:5] Partial #3 (onCaptureProgressed +87ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+20:29:49.111 [INFO] [ID:5] SOF #1 (onCaptureStarted +179ms, frame=0, sensorTs=48545229466966)
+20:29:49.141 [INFO] [ID:5] Partial #4 (onCaptureProgressed +198ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+20:29:49.179 [INFO] [ID:5] SOF #2 (onCaptureStarted +246ms, frame=1, sensorTs=48545257807173)
+20:29:51.448 [ERROR] [ID:5] PIPELINE FIGÉ : 0 trame complète reçue en 2500ms (SOF=2). CamX bloqué avant le 1er buffer.
+20:29:54.333 [INFO] [ID:5] Profil ID 5 sélectionné : Legacy JPEG (API legacy createCaptureSession + SV 1600×1200 + JPEG 2432×1824 + OIS ON)
+20:29:54.337 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+20:30:29.240 [INFO] [ID:5] Session.onClosed
+20:30:29.240 [WARN] [ID:5] Fermeture ID 5 terminée en 34900ms (stopRep=0ms, abortCap=34837ms, devClose=61ms, onClosed=1ms)
+20:30:29.257 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Legacy JPEG]…
+20:30:29.277 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW=3264×2448
+20:30:29.299 [INFO] [ID:5] Config Session -> LEGACY createCaptureSession | Outputs=[1:SV(1600×1200 valid=true view=1600x1200), 2:JPEG(1920×1440)]
+20:30:29.701 [INFO] [ID:5] Session.onConfigured (+400ms)
+20:30:29.702 [INFO] [ID:5] Session.onReady
+20:30:29.703 [INFO] [ID:5] Repeating Request [SAFE]: CTRL=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 CROP=[0,0][1600,1200]
+20:30:29.705 [INFO] [ID:5] Session configurée (402ms, total=447ms): SurfaceView | Preview=1600×1200 | Capture=JPEG 1920×1440 | OIS=ON | FPS=[8..30] | ZSL=OFF(forcé) | Attente 1ère trame…
+20:30:29.706 [INFO] [ID:5] Session.onActive
+20:30:29.948 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…

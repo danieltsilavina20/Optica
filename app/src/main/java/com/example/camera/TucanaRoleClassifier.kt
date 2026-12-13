@@ -333,6 +333,9 @@ object TucanaRoleClassifier {
             if (cam.availableRawSensorSizes.isNotEmpty()) {
                 appendLine("  RAW Sizes   : ${cam.availableRawSensorSizes.take(6).joinToString(", ") { it.label }}")
             }
+            if (cam.availableRaw10Sizes.isNotEmpty()) {
+                appendLine("  RAW10 Sizes : ${cam.availableRaw10Sizes.take(6).joinToString(", ") { it.label }}")
+            }
             appendLine("  VendorKeys  : ${cam.vendorKeyCount} (Sample: ${cam.vendorKeySample.take(6).joinToString(", ")})")
             appendLine()
         }
