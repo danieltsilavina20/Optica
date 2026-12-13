@@ -236,6 +236,40 @@ object TucanaRoleClassifier {
             ?: fallback
     }
 
+    fun selectCaptureSizeForSettings(
+        sizes: List<CameraSize>,
+        resolutionPref: com.example.camera.model.OpticaPhotoResolution,
+        fallback: CameraSize?,
+    ): CameraSize? {
+        if (sizes.isEmpty()) return fallback
+        val fourByThree = sizes.filter { abs(it.aspectRatio - (4f / 3f)) <= 0.08f }
+        val pool = fourByThree.ifEmpty { sizes }
+        val cap = resolutionPref.maxWidthCap ?: return pool.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: fallback
+        return pool
+            .filter { it.width <= cap }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: pool.minByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: fallback
+    }
+
+    fun selectVideoSizeForSettings(
+        videoSizes: List<CameraSize>,
+        requested: com.example.camera.model.OpticaVideoResolution,
+    ): CameraSize {
+        if (videoSizes.isEmpty()) {
+            return CameraSize(requested.width.coerceAtMost(1920), requested.height.coerceAtMost(1080))
+        }
+        val exact = videoSizes.firstOrNull { it.width == requested.width && it.height == requested.height }
+        if (exact != null) return exact
+        val sixteenByNine = videoSizes.filter { abs(it.aspectRatio - (16f / 9f)) <= 0.08f }
+        val pool = sixteenByNine.ifEmpty { videoSizes }
+        return pool
+            .filter { it.width <= requested.width && it.height <= requested.height }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: pool.minByOrNull { abs(it.width - requested.width) + abs(it.height - requested.height) }
+            ?: CameraSize(1920, 1080)
+    }
+
     fun selectSafeAfMode(
         availableAfModes: List<Int>,
         minFocusDistance: Float,

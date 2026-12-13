@@ -303,4 +303,73 @@ class TucanaRoleClassifierTest {
         assertTrue(profiles.any { !it.usesSurfaceView })
         assertFalse(profiles.any { it.previewOnly })
     }
+
+    @Test
+    fun `selects photo and video resolutions matching user settings`() {
+        val jpegSizes = listOf(
+            CameraSize(6016, 4512),
+            CameraSize(4032, 3024),
+            CameraSize(3264, 2448),
+            CameraSize(1920, 1440),
+        )
+        assertEquals(
+            CameraSize(6016, 4512),
+            TucanaRoleClassifier.selectCaptureSizeForSettings(
+                jpegSizes,
+                com.example.camera.model.OpticaPhotoResolution.MAX,
+                null,
+            ),
+        )
+        assertEquals(
+            CameraSize(4032, 3024),
+            TucanaRoleClassifier.selectCaptureSizeForSettings(
+                jpegSizes,
+                com.example.camera.model.OpticaPhotoResolution.STANDARD_12MP,
+                null,
+            ),
+        )
+        assertEquals(
+            CameraSize(3264, 2448),
+            TucanaRoleClassifier.selectCaptureSizeForSettings(
+                jpegSizes,
+                com.example.camera.model.OpticaPhotoResolution.COMPACT_8MP,
+                null,
+            ),
+        )
+
+        val videoSizes = listOf(
+            CameraSize(3840, 2160),
+            CameraSize(1920, 1080),
+            CameraSize(1280, 720),
+        )
+        assertEquals(
+            CameraSize(3840, 2160),
+            TucanaRoleClassifier.selectVideoSizeForSettings(
+                videoSizes,
+                com.example.camera.model.OpticaVideoResolution.UHD_4K,
+            ),
+        )
+        assertEquals(
+            CameraSize(1920, 1080),
+            TucanaRoleClassifier.selectVideoSizeForSettings(
+                videoSizes,
+                com.example.camera.model.OpticaVideoResolution.FHD_1080P_60,
+            ),
+        )
+        assertEquals(
+            CameraSize(1280, 720),
+            TucanaRoleClassifier.selectVideoSizeForSettings(
+                videoSizes,
+                com.example.camera.model.OpticaVideoResolution.HD_720P,
+            ),
+        )
+    }
+
+    @Test
+    fun `maps continuous zoom base factors accurately across tucana lenses`() {
+        assertEquals(0.6f, com.example.camera.OpticaUiState.baseZoomForLens("3"), 0.01f)
+        assertEquals(1.0f, com.example.camera.OpticaUiState.baseZoomForLens("0"), 0.01f)
+        assertEquals(2.0f, com.example.camera.OpticaUiState.baseZoomForLens("2"), 0.01f)
+        assertEquals(5.0f, com.example.camera.OpticaUiState.baseZoomForLens("5"), 0.01f)
+    }
 }

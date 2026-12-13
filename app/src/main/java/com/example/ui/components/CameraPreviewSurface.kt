@@ -14,11 +14,15 @@ import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,10 +41,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,8 +57,11 @@ import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.PreviewSurfaceInput
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraSize
+import com.example.camera.model.OpticaAspectRatio
+import com.example.camera.model.OpticaCameraMode
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 private val surfaceTokenGenerator = AtomicLong(0L)
 
@@ -61,13 +71,19 @@ fun CameraPreviewSurface(
     useSurfaceView: Boolean,
     previewSize: CameraSize?,
     facing: CameraFacingKind,
+    cameraMode: OpticaCameraMode,
+    aspectRatio: OpticaAspectRatio,
     showGrid: Boolean,
     focusReticle: FocusReticleState?,
     captureFlashTick: Long,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
     onTapToFocus: (normX: Float, normY: Float, viewX: Float, viewY: Float) -> Unit,
+    onPinchZoomScale: (Float) -> Unit = {},
+    onRegisterSnapshotProvider: ((() -> Bitmap?) -> Unit) = {},
     yuvFallbackBitmap: Bitmap? = null,
+    portraitBokehBitmap: Bitmap? = null,
+    transitionBitmap: Bitmap? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -75,17 +91,18 @@ fun CameraPreviewSurface(
     val latestOnAvailable by rememberUpdatedState(onSurfaceAvailable)
     val latestOnDestroyed by rememberUpdatedState(onSurfaceDestroyed)
     val latestPreviewSize by rememberUpdatedState(previewSize)
+    val latestOnPinchZoom by rememberUpdatedState(onPinchZoomScale)
 
     var flashVisible by remember { mutableStateOf(false) }
     LaunchedEffect(captureFlashTick) {
         if (captureFlashTick > 0L) {
             flashVisible = true
-            delay(90L)
+            delay(85L)
             flashVisible = false
         }
     }
 
-    val targetAspect = remember(previewSize, displayRotation) {
+    val bufferAspect = remember(previewSize, displayRotation) {
         if (previewSize == null || previewSize.height == 0 || previewSize.width == 0) {
             3f / 4f
         } else {
@@ -100,7 +117,29 @@ fun CameraPreviewSurface(
 
     var textureViewRef by remember(surfaceKey) { mutableStateOf<TextureView?>(null) }
 
-    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef) {
+    DisposableEffect(surfaceKey, useSurfaceView, textureViewRef) {
+        val provider: () -> Bitmap? = {
+            if (useSurfaceView) {
+                yuvFallbackBitmap
+            } else {
+                runCatching {
+                    val tv = textureViewRef
+                    if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                        tv.getBitmap(
+                            (tv.width / 2).coerceIn(160, 720),
+                            (tv.height / 2).coerceIn(160, 1280),
+                        )
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            }
+        }
+        onRegisterSnapshotProvider(provider)
+        onDispose {}
+    }
+
+    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode) {
         if (useSurfaceView) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
@@ -109,18 +148,40 @@ fun CameraPreviewSurface(
     }
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
-        val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.75f
-        val frameModifier = if (containerAspect > targetAspect) {
-            Modifier.fillMaxSize().aspectRatio(targetAspect, matchHeightConstraintsFirst = true)
+        val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.5625f
+        val isLandscapeDisplay = displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270
+
+        val desiredFrameAspect: Float = when {
+            cameraMode == OpticaCameraMode.VIDEO && aspectRatio != OpticaAspectRatio.FULL_SCREEN ->
+                if (isLandscapeDisplay) 16f / 9f else 9f / 16f
+            aspectRatio == OpticaAspectRatio.FULL_SCREEN ->
+                containerAspect
+            aspectRatio == OpticaAspectRatio.RATIO_16_9 ->
+                if (isLandscapeDisplay) 16f / 9f else 9f / 16f
+            else ->
+                bufferAspect
+        }
+
+        val frameModifier = if (aspectRatio == OpticaAspectRatio.FULL_SCREEN) {
+            Modifier.fillMaxSize()
+        } else if (containerAspect > desiredFrameAspect) {
+            Modifier
+                .fillMaxSize()
+                .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = true)
         } else {
-            Modifier.fillMaxSize().aspectRatio(targetAspect, matchHeightConstraintsFirst = false)
+            Modifier
+                .fillMaxSize()
+                .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
         Box(
             modifier = frameModifier
+                .clipToBounds()
                 .background(Color.Black)
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
@@ -131,67 +192,100 @@ fun CameraPreviewSurface(
                         val (sensorX, sensorY) = mapTapToSensorNormalized(nx, ny, facing, displayRotation)
                         onTapToFocus(sensorX, sensorY, offset.x, offset.y)
                     }
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (abs(zoomChange - 1f) > 0.002f) {
+                                    latestOnPinchZoom(zoomChange)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
                 },
+            contentAlignment = Alignment.Center,
         ) {
             key(surfaceKey) {
                 val viewToken = remember(surfaceKey) { surfaceTokenGenerator.incrementAndGet() }
                 if (useSurfaceView) {
-                    AndroidView(
+                    // Keep SurfaceView at native buffer aspect inside clipped frame to prevent stretching
+                    BoxWithConstraints(
                         modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            SurfaceView(ctx).apply {
-                                latestPreviewSize?.let { size ->
-                                    if (size.width > 0 && size.height > 0) {
-                                        holder.setFixedSize(size.width, size.height)
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val frameBoxAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.75f
+                        val svModifier = if (frameBoxAspect > bufferAspect) {
+                            Modifier
+                                .fillMaxSize()
+                                .aspectRatio(bufferAspect, matchHeightConstraintsFirst = false)
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .aspectRatio(bufferAspect, matchHeightConstraintsFirst = true)
+                        }
+                        AndroidView(
+                            modifier = svModifier,
+                            factory = { ctx ->
+                                SurfaceView(ctx).apply {
+                                    latestPreviewSize?.let { size ->
+                                        if (size.width > 0 && size.height > 0) {
+                                            holder.setFixedSize(size.width, size.height)
+                                        }
                                     }
-                                }
-                                holder.addCallback(object : SurfaceHolder.Callback {
-                                    override fun surfaceCreated(holder: SurfaceHolder) {
-                                        latestPreviewSize?.let { size ->
-                                            if (size.width > 0 && size.height > 0) {
-                                                holder.setFixedSize(size.width, size.height)
+                                    holder.addCallback(object : SurfaceHolder.Callback {
+                                        override fun surfaceCreated(holder: SurfaceHolder) {
+                                            latestPreviewSize?.let { size ->
+                                                if (size.width > 0 && size.height > 0) {
+                                                    holder.setFixedSize(size.width, size.height)
+                                                }
                                             }
                                         }
-                                    }
 
-                                    override fun surfaceChanged(
-                                        holder: SurfaceHolder,
-                                        format: Int,
-                                        width: Int,
-                                        height: Int,
-                                    ) {
-                                        val s = holder.surface
-                                        if (s != null && s.isValid) {
-                                            latestOnAvailable(
-                                                PreviewSurfaceHandle(
-                                                    token = viewToken,
-                                                    key = surfaceKey,
-                                                    input = PreviewSurfaceInput(
-                                                        surface = s,
-                                                        surfaceTexture = null,
-                                                        isSurfaceView = true,
-                                                        viewWidth = width,
-                                                        viewHeight = height,
+                                        override fun surfaceChanged(
+                                            holder: SurfaceHolder,
+                                            format: Int,
+                                            width: Int,
+                                            height: Int,
+                                        ) {
+                                            val s = holder.surface
+                                            if (s != null && s.isValid) {
+                                                latestOnAvailable(
+                                                    PreviewSurfaceHandle(
+                                                        token = viewToken,
+                                                        key = surfaceKey,
+                                                        input = PreviewSurfaceInput(
+                                                            surface = s,
+                                                            surfaceTexture = null,
+                                                            isSurfaceView = true,
+                                                            viewWidth = width,
+                                                            viewHeight = height,
+                                                        ),
                                                     ),
-                                                ),
-                                            )
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                        latestOnDestroyed(viewToken)
-                                    }
-                                })
-                            }
-                        },
-                        update = { sv ->
-                            previewSize?.let { size ->
-                                if (size.width > 0 && size.height > 0) {
-                                    sv.holder.setFixedSize(size.width, size.height)
+                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                            latestOnDestroyed(viewToken)
+                                        }
+                                    })
                                 }
-                            }
-                        },
-                    )
+                            },
+                            update = { sv ->
+                                previewSize?.let { size ->
+                                    if (size.width > 0 && size.height > 0) {
+                                        sv.holder.setFixedSize(size.width, size.height)
+                                    }
+                                }
+                            },
+                        )
+                    }
                 } else {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -257,6 +351,33 @@ fun CameraPreviewSurface(
                 )
             }
 
+            if (cameraMode == OpticaCameraMode.PORTRAIT && portraitBokehBitmap != null) {
+                val bokehImage = remember(portraitBokehBitmap) { portraitBokehBitmap.asImageBitmap() }
+                Image(
+                    bitmap = bokehImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            val transitionAlpha by animateFloatAsState(
+                targetValue = if (transitionBitmap != null) 1f else 0f,
+                animationSpec = tween(durationMillis = 220),
+                label = "lens_transition_alpha",
+            )
+            if (transitionBitmap != null && transitionAlpha > 0.01f) {
+                val transImage = remember(transitionBitmap) { transitionBitmap.asImageBitmap() }
+                Image(
+                    bitmap = transImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = transitionAlpha },
+                )
+            }
+
             if (showGrid) {
                 ViewfinderGridOverlay(modifier = Modifier.fillMaxSize())
             }
@@ -288,7 +409,7 @@ fun CameraPreviewSurface(
 private fun ViewfinderGridOverlay(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.dp.toPx()
-        val lineColor = Color.White.copy(alpha = 0.22f)
+        val lineColor = Color.White.copy(alpha = 0.24f)
         val thirdW = size.width / 3f
         val thirdH = size.height / 3f
 
@@ -331,7 +452,6 @@ private fun FocusReticleOverlay(
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius, cornerRadius),
             style = Stroke(width = stroke),
         )
-        // Midpoint inward ticks (MIUI / iOS style)
         drawLine(accentColor, Offset(reticle.xPx, top), Offset(reticle.xPx, top + tick), strokeWidth = stroke)
         drawLine(accentColor, Offset(reticle.xPx, top + boxSize), Offset(reticle.xPx, top + boxSize - tick), strokeWidth = stroke)
         drawLine(accentColor, Offset(left, reticle.yPx), Offset(left + tick, reticle.yPx), strokeWidth = stroke)
@@ -346,14 +466,14 @@ private fun configureTextureTransform(
     previewSize: CameraSize?,
     displayRotation: Int,
 ) {
-    if (viewWidth <= 0 || viewHeight <= 0 || previewSize == null) return
+    if (viewWidth <= 0 || viewHeight <= 0 || previewSize == null || previewSize.height <= 0) return
     val matrix = Matrix()
     val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-    val bufferRect = RectF(0f, 0f, previewSize.height.toFloat(), previewSize.width.toFloat())
     val centerX = viewRect.centerX()
     val centerY = viewRect.centerY()
 
     if (displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270) {
+        val bufferRect = RectF(0f, 0f, previewSize.height.toFloat(), previewSize.width.toFloat())
         bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
         matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
         val scale = maxOf(
@@ -362,8 +482,18 @@ private fun configureTextureTransform(
         )
         matrix.postScale(scale, scale, centerX, centerY)
         matrix.postRotate(90f * (displayRotation - 2), centerX, centerY)
-    } else if (displayRotation == Surface.ROTATION_180) {
-        matrix.postRotate(180f, centerX, centerY)
+    } else {
+        // Portrait orientation (ROTATION_0 / ROTATION_180): apply CenterCrop scaling when view aspect differs from 4:3 buffer
+        val bufferPortraitAspect = previewSize.height.toFloat() / previewSize.width.toFloat()
+        val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+        if (abs(bufferPortraitAspect - viewAspect) > 0.01f) {
+            val scaleX = if (bufferPortraitAspect > viewAspect) bufferPortraitAspect / viewAspect else 1f
+            val scaleY = if (bufferPortraitAspect < viewAspect) viewAspect / bufferPortraitAspect else 1f
+            matrix.setScale(scaleX, scaleY, centerX, centerY)
+        }
+        if (displayRotation == Surface.ROTATION_180) {
+            matrix.postRotate(180f, centerX, centerY)
+        }
     }
     textureView.setTransform(matrix)
 }

@@ -6,8 +6,13 @@
     <string name="camera_permission_button">Autoriser la caméra</string>
     <string name="camera_permission_settings">Ouvrir les paramètres</string>
     <string name="capture_shutter_cd">Prendre une photo</string>
+    <string name="record_video_cd">Démarrer l\'enregistrement vidéo</string>
+    <string name="stop_video_cd">Arrêter l\'enregistrement vidéo</string>
     <string name="flip_camera_cd">Basculer caméra frontale et arrière</string>
     <string name="inspector_open_cd">Options et diagnostic matériel</string>
+    <string name="settings_open_cd">Paramètres de l\'appareil photo</string>
+    <string name="flash_mode_cd">Changer le mode flash</string>
+    <string name="aspect_ratio_cd">Changer le format d\'image</string>
     <string name="grid_toggle_cd">Afficher ou masquer la grille</string>
     <string name="gallery_open_cd">Ouvrir le dernier cliché ou la galerie</string>
     <string name="refresh_cameras_cd">Rescanner les caméras</string>

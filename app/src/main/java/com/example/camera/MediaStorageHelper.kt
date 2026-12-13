@@ -2,6 +2,13 @@ package com.example.camera
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.DngCreator
+import android.media.Image
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -9,10 +16,13 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 object MediaStorageHelper {
 
@@ -21,11 +31,13 @@ object MediaStorageHelper {
         jpegBytes: ByteArray,
         cameraId: String,
         badge: String,
+        suffix: String? = null,
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
-            val fileName = "OPTICA_ID${cameraId}_${safeBadge}_$timestamp.jpg"
+            val extra = if (suffix.isNullOrBlank()) "" else "_$suffix"
+            val fileName = "OPTICA_ID${cameraId}_${safeBadge}${extra}_$timestamp.jpg"
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
@@ -65,6 +77,219 @@ object MediaStorageHelper {
                 )
             }
         }
+    }
+
+    suspend fun saveDngCapture(
+        context: Context,
+        characteristics: CameraCharacteristics,
+        captureResult: CaptureResult,
+        rawImage: Image,
+        orientationDegrees: Int,
+        cameraId: String,
+        badge: String,
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
+            val fileName = "OPTICA_ID${cameraId}_${safeBadge}_$timestamp.dng"
+
+            val exifOrientation = when (((orientationDegrees % 360) + 360) % 360) {
+                90 -> android.media.ExifInterface.ORIENTATION_ROTATE_90
+                180 -> android.media.ExifInterface.ORIENTATION_ROTATE_180
+                270 -> android.media.ExifInterface.ORIENTATION_ROTATE_270
+                else -> android.media.ExifInterface.ORIENTATION_NORMAL
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Optica")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Impossible de créer l'entrée DNG MediaStore")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        DngCreator(characteristics, captureResult).use { dngCreator ->
+                            dngCreator.setOrientation(exifOrientation)
+                            dngCreator.writeImage(out, rawImage)
+                        }
+                        out.flush()
+                    } ?: error("Flux DNG MediaStore indisponible")
+                    val updateValues = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, updateValues, null, null)
+                    uri
+                } catch (t: Throwable) {
+                    resolver.delete(uri, null, null)
+                    throw t
+                }
+            } else {
+                val picturesDir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                    "Optica",
+                ).apply { mkdirs() }
+                val targetFile = File(picturesDir, fileName)
+                targetFile.outputStream().use { out ->
+                    DngCreator(characteristics, captureResult).use { dngCreator ->
+                        dngCreator.setOrientation(exifOrientation)
+                        dngCreator.writeImage(out, rawImage)
+                    }
+                }
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    targetFile,
+                )
+            }
+        }
+    }
+
+    fun createTempVideoFile(context: Context, cameraId: String): File {
+        val dir = File(context.cacheDir, "videos").apply { mkdirs() }
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return File(dir, "OPTICA_VID_ID${cameraId}_$timestamp.mp4")
+    }
+
+    suspend fun publishVideoToGallery(
+        context: Context,
+        tempFile: File,
+        cameraId: String,
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fileName = tempFile.name
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Optica")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Impossible de créer l'entrée vidéo MediaStore")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        tempFile.inputStream().use { input ->
+                            input.copyTo(out)
+                        }
+                        out.flush()
+                    } ?: error("Flux vidéo MediaStore indisponible")
+                    val updateValues = ContentValues().apply {
+                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, updateValues, null, null)
+                    tempFile.delete()
+                    uri
+                } catch (t: Throwable) {
+                    resolver.delete(uri, null, null)
+                    throw t
+                }
+            } else {
+                val moviesDir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+                    "Optica",
+                ).apply { mkdirs() }
+                val dest = File(moviesDir, fileName)
+                tempFile.copyTo(dest, overwrite = true)
+                tempFile.delete()
+                MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    dest,
+                )
+            }
+        }
+    }
+
+    fun postProcessBitmapForRatioAndResolution(
+        bitmap: Bitmap,
+        targetAspectWidthOverHeight: Float?,
+        upscaleTargetLongSide: Int? = null,
+    ): Bitmap {
+        var working = bitmap
+        if (targetAspectWidthOverHeight != null && targetAspectWidthOverHeight > 0f) {
+            val w = working.width
+            val h = working.height
+            val currentRatio = w.toFloat() / h.toFloat().coerceAtLeast(1f)
+            val desiredRatio = if (w >= h) {
+                if (targetAspectWidthOverHeight >= 1f) targetAspectWidthOverHeight else 1f / targetAspectWidthOverHeight
+            } else {
+                if (targetAspectWidthOverHeight <= 1f) targetAspectWidthOverHeight else 1f / targetAspectWidthOverHeight
+            }
+            if (abs(currentRatio - desiredRatio) > 0.025f) {
+                val cropW: Int
+                val cropH: Int
+                if (currentRatio > desiredRatio) {
+                    cropH = h
+                    cropW = (h * desiredRatio).roundToInt().coerceIn(1, w)
+                } else {
+                    cropW = w
+                    cropH = (w / desiredRatio).roundToInt().coerceIn(1, h)
+                }
+                val x = ((w - cropW) / 2).coerceAtLeast(0)
+                val y = ((h - cropH) / 2).coerceAtLeast(0)
+                val cropped = Bitmap.createBitmap(working, x, y, cropW, cropH)
+                if (cropped !== working && working !== bitmap) {
+                    working.recycle()
+                }
+                working = cropped
+            }
+        }
+
+        if (upscaleTargetLongSide != null) {
+            val curLong = maxOf(working.width, working.height)
+            if (curLong in 1 until upscaleTargetLongSide) {
+                val scale = upscaleTargetLongSide.toFloat() / curLong.toFloat()
+                val newW = (working.width * scale).roundToInt().coerceAtLeast(1)
+                val newH = (working.height * scale).roundToInt().coerceAtLeast(1)
+                try {
+                    val upscaled = Bitmap.createScaledBitmap(working, newW, newH, true)
+                    if (upscaled !== working && working !== bitmap) {
+                        working.recycle()
+                    }
+                    working = upscaled
+                } catch (_: OutOfMemoryError) {
+                    val safeLong = 7680
+                    if (curLong < safeLong) {
+                        runCatching {
+                            val safeScale = safeLong.toFloat() / curLong.toFloat()
+                            val sw = (working.width * safeScale).roundToInt().coerceAtLeast(1)
+                            val sh = (working.height * safeScale).roundToInt().coerceAtLeast(1)
+                            val fallbackUpscaled = Bitmap.createScaledBitmap(working, sw, sh, true)
+                            if (fallbackUpscaled !== working && working !== bitmap) {
+                                working.recycle()
+                            }
+                            working = fallbackUpscaled
+                        }
+                    }
+                }
+            }
+        }
+        return working
+    }
+
+    fun compressBitmapToJpeg(bitmap: Bitmap, quality: Int = 95): ByteArray {
+        return ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            out.toByteArray()
+        }
+    }
+
+    fun decodeOrientedBitmap(jpegBytes: ByteArray, rotationDegrees: Int): Bitmap? {
+        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return null
+        val normRot = ((rotationDegrees % 360) + 360) % 360
+        if (normRot == 0) return decoded
+        val matrix = android.graphics.Matrix().apply { postRotate(normRot.toFloat()) }
+        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        if (rotated !== decoded) {
+            decoded.recycle()
+        }
+        return rotated
     }
 
     suspend fun writeTempDiagnosticReport(

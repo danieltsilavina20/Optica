@@ -9,9 +9,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.camera.OpticaViewModel
+import com.example.camera.model.OpticaThemePreference
 import com.example.ui.OpticaCameraScreen
 import com.example.ui.theme.OpticaTheme
 
@@ -23,7 +26,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val darkTheme = isSystemInDarkTheme()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (uiState.userSettings.themePreference) {
+                OpticaThemePreference.SYSTEM -> systemDark
+                OpticaThemePreference.LIGHT -> false
+                OpticaThemePreference.DARK -> true
+            }
+
             DisposableEffect(darkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = if (darkTheme) {
@@ -47,7 +57,10 @@ class MainActivity : ComponentActivity() {
                 viewModel.onAppPaused()
             }
             OpticaTheme(darkTheme = darkTheme) {
-                OpticaCameraScreen(viewModel = viewModel)
+                OpticaCameraScreen(
+                    viewModel = viewModel,
+                    isDarkTheme = darkTheme,
+                )
             }
         }
     }

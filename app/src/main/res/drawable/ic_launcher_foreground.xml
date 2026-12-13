@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/optica_launcher_icon_1797090201372"
+        android:drawable="@drawable/optica_diaphragm_icon"
         android:gravity="center" />
 </layer-list>

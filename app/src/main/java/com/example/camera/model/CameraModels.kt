@@ -25,6 +25,68 @@ enum class LogLevel {
     ERROR,
 }
 
+enum class OpticaCameraMode(val label: String) {
+    NIGHT("Nuit"),
+    PORTRAIT("Portrait"),
+    PHOTO("Photo"),
+    VIDEO("Vidéo"),
+    PRO_108MP("108 MP"),
+}
+
+enum class OpticaAspectRatio(val label: String, val landscapeRatio: Float?) {
+    RATIO_4_3("4:3", 4f / 3f),
+    RATIO_16_9("16:9", 16f / 9f),
+    FULL_SCREEN("Plein", null),
+}
+
+enum class OpticaFlashMode(val label: String) {
+    OFF("Désactivé"),
+    AUTO("Auto"),
+    ON("Activé"),
+    TORCH("Torche"),
+}
+
+enum class OpticaThemePreference(val label: String) {
+    SYSTEM("Système"),
+    LIGHT("Clair"),
+    DARK("Sombre"),
+}
+
+enum class OpticaPhotoResolution(val label: String, val subtitle: String, val maxWidthCap: Int?) {
+    MAX("Maximale", "Pleine résolution disponible du capteur", null),
+    STANDARD_12MP("12 MP", "4032×3024 — équilibre optimal", 4096),
+    COMPACT_8MP("8 MP", "3264×2448 — léger et rapide", 3264),
+}
+
+enum class OpticaOutputFormat(val label: String, val subtitle: String) {
+    JPEG("JPEG", "Format universel rapide"),
+    RAW_DNG("RAW (DNG)", "Négatif numérique brut (si supporté)"),
+    JPEG_AND_RAW("JPEG + RAW", "Double sauvegarde JPEG et DNG"),
+}
+
+enum class OpticaVideoResolution(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrate: Int,
+) {
+    UHD_4K("4K UHD", 3840, 2160, 30, 42_000_000),
+    FHD_1080P_60("1080p 60fps", 1920, 1080, 60, 26_000_000),
+    FHD_1080P("1080p FHD", 1920, 1080, 30, 18_000_000),
+    HD_720P("720p HD", 1280, 720, 30, 10_000_000),
+}
+
+data class OpticaUserSettings(
+    val themePreference: OpticaThemePreference = OpticaThemePreference.SYSTEM,
+    val aspectRatio: OpticaAspectRatio = OpticaAspectRatio.RATIO_4_3,
+    val photoResolution: OpticaPhotoResolution = OpticaPhotoResolution.MAX,
+    val outputFormat: OpticaOutputFormat = OpticaOutputFormat.JPEG,
+    val videoResolution: OpticaVideoResolution = OpticaVideoResolution.FHD_1080P,
+    val showGrid: Boolean = false,
+    val portraitApertureFStop: Float = 2.8f,
+)
+
 enum class TeleCaptureStreamMode {
     NONE,
     YUV_PREVIEW_SIZE,
@@ -40,7 +102,7 @@ enum class Tele5xProfile(
     val shortLabel: String,
     val description: String,
     val operatingMode: Int = 0,
-    val requestTemplate: Int = 1, // CameraDevice.TEMPLATE_PREVIEW
+    val requestTemplate: Int = 1,
     val usesSurfaceView: Boolean = true,
     val yuvOnlyPreview: Boolean = false,
     val preferredPreviewWidth: Int? = 1440,
@@ -167,6 +229,7 @@ data class CameraNodeInfo(
     val activeArrayHeight: Int,
     val minFocusDistance: Float,
     val hasOis: Boolean,
+    val hasFlash: Boolean = false,
     val supportsZslControl: Boolean,
     val supportsRaw: Boolean,
     val isLogicalMultiCamera: Boolean,
@@ -184,6 +247,7 @@ data class CameraNodeInfo(
     val availableYuvSizes: List<CameraSize> = emptyList(),
     val availableRawSensorSizes: List<CameraSize> = emptyList(),
     val availableRaw10Sizes: List<CameraSize> = emptyList(),
+    val availableVideoSizes: List<CameraSize> = emptyList(),
     val capabilities: List<String>,
     val availableAfModes: List<Int>,
     val availableAeModes: List<Int>,
@@ -244,6 +308,8 @@ data class CapturedPhoto(
     val resolutionLabel: String,
     val byteSize: Int,
     val thumbnail: Bitmap? = null,
+    val isVideo: Boolean = false,
+    val extraRawUri: Uri? = null,
 )
 
 sealed interface SessionVisualState {
@@ -251,5 +317,7 @@ sealed interface SessionVisualState {
     data class Opening(val cameraId: String) : SessionVisualState
     data class Streaming(val cameraId: String, val previewSize: CameraSize) : SessionVisualState
     data class Capturing(val cameraId: String) : SessionVisualState
+    data class NightProcessing(val cameraId: String, val progress: Float) : SessionVisualState
+    data class Recording(val cameraId: String, val previewSize: CameraSize, val elapsedSec: Long) : SessionVisualState
     data class Error(val cameraId: String, val title: String, val detail: String) : SessionVisualState
 }
