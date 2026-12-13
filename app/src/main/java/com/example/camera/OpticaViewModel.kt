@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
 import com.example.camera.model.CameraTestStatus
@@ -47,17 +48,15 @@ data class OpticaUiState(
     val isDiscovering: Boolean = false,
     val cameras: List<CameraNodeInfo> = emptyList(),
     val selectedCameraId: String? = null,
+    val lastRearCameraId: String = "0",
     val tele5xProfile: Tele5xProfile = Tele5xProfile.OPMODE_61444_LMC,
-    val isAutoProbingTele5x: Boolean = false,
-    val tele5xTestedProfiles: Set<Tele5xProfile> = emptySet(),
-    val tele5xWorkingProfile: Tele5xProfile? = null,
     val yuvFallbackBitmap: Bitmap? = null,
     val isClosingHal: Boolean = false,
     val sessionState: SessionVisualState = SessionVisualState.Idle,
     val telemetry: LiveTelemetry = LiveTelemetry(),
     val isPipelineStalled: Boolean = false,
     val logs: List<SessionLogEntry> = emptyList(),
-    val showGrid: Boolean = true,
+    val showGrid: Boolean = false,
     val showInspectorSheet: Boolean = false,
     val lastCapturedPhoto: CapturedPhoto? = null,
     val statusBannerMessage: String? = null,
@@ -82,6 +81,27 @@ data class OpticaUiState(
     val previewableCameras: List<CameraNodeInfo>
         get() = cameras.filter { it.supportsPreview }
 
+    val rearLenses: List<CameraNodeInfo>
+        get() {
+            val rearCandidates = previewableCameras.filter {
+                it.id != "1" && it.facing != CameraFacingKind.FRONT
+            }
+            val orderMap = REAR_LENS_DISPLAY_ORDER.withIndex().associate { it.value to it.index }
+            return rearCandidates.sortedWith(
+                compareBy(
+                    { orderMap[it.id] ?: Int.MAX_VALUE },
+                    { it.id.toIntOrNull() ?: Int.MAX_VALUE },
+                ),
+            )
+        }
+
+    val hasFrontCamera: Boolean
+        get() = previewableCameras.any { it.id == "1" || it.facing == CameraFacingKind.FRONT }
+
+    val isFrontCameraSelected: Boolean
+        get() = selectedCamera?.let { it.id == "1" || it.facing == CameraFacingKind.FRONT }
+            ?: (selectedCameraId == "1")
+
     val usesSurfaceView: Boolean
         get() = selectedCameraId == "5" && tele5xProfile.usesSurfaceView && !tele5xProfile.yuvOnlyPreview
 
@@ -93,6 +113,8 @@ data class OpticaUiState(
             !(selectedCameraId == "5" && tele5xProfile.previewOnly)
 
     companion object {
+        private val REAR_LENS_DISPLAY_ORDER = listOf("3", "0", "2", "5", "4")
+
         fun computeSurfaceKey(cameraId: String?, tele5xProfile: Tele5xProfile): String {
             return if (cameraId == "5") "id5_${tele5xProfile.name}" else "std_texture"
         }
@@ -107,16 +129,14 @@ class OpticaViewModel(
     private val fileLogger = SessionFileLogger(application.applicationContext)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private var tele5xWorkingProfile: Tele5xProfile? = prefs.getString(KEY_TELE5X_WORKING_PROFILE, null)
+        ?.let { savedName -> Tele5xProfile.entries.firstOrNull { it.name == savedName } }
+    private val tele5xFailedProfiles = mutableSetOf<Tele5xProfile>()
+
     private val _uiState = MutableStateFlow(
-        OpticaUiState().let { base ->
-            val savedProfile = prefs.getString(KEY_TELE5X_WORKING_PROFILE, null)
-                ?.let { savedName -> Tele5xProfile.entries.firstOrNull { it.name == savedName } }
-            if (savedProfile != null) {
-                base.copy(tele5xProfile = savedProfile, tele5xWorkingProfile = savedProfile)
-            } else {
-                base
-            }
-        },
+        OpticaUiState(
+            tele5xProfile = tele5xWorkingProfile ?: Tele5xProfile.OPMODE_61444_LMC,
+        ),
     )
     val uiState: StateFlow<OpticaUiState> = _uiState.asStateFlow()
 
@@ -141,7 +161,6 @@ class OpticaViewModel(
     private var watchdogJob: Job? = null
     private var reticleClearJob: Job? = null
     private var bannerClearJob: Job? = null
-    private var autoProbeTriggeredForId5: Boolean = false
 
     fun updateDisplayRotation(rotation: Int) {
         currentDisplayRotation = rotation
@@ -164,7 +183,7 @@ class OpticaViewModel(
             }
             val currentSelected = _uiState.value.selectedCameraId
             val targetId = when {
-                currentSelected != null && discovered.any { it.id == currentSelected } -> currentSelected
+                currentSelected != null && discovered.any { it.id == currentSelected && it.supportsPreview } -> currentSelected
                 discovered.any { it.id == "0" && it.supportsPreview } -> "0"
                 else -> discovered.firstOrNull { it.supportsPreview }?.id ?: discovered.firstOrNull()?.id
             }
@@ -172,10 +191,13 @@ class OpticaViewModel(
             fileLogger.enqueue(discoveryLogs)
             _uiState.update { state ->
                 val mergedLogs = (state.logs + discoveryLogs).takeLast(350)
+                val targetIsRear = targetId != null && targetId != "1" &&
+                    discovered.firstOrNull { it.id == targetId }?.facing != CameraFacingKind.FRONT
                 state.copy(
                     isDiscovering = false,
                     cameras = discovered,
                     selectedCameraId = targetId,
+                    lastRearCameraId = if (targetIsRear) targetId!! else state.lastRearCameraId,
                     logs = mergedLogs,
                 )
             }
@@ -216,7 +238,6 @@ class OpticaViewModel(
         val existing = currentSurfaceHandle ?: return
         if (existing.token != token) return
         currentSurfaceHandle = null
-        // If surfaceKey already changed, selectCamera/selectTele5xProfile already initiated the close+reopen transition.
         if (existing.key != _uiState.value.surfaceInstanceKey) {
             return
         }
@@ -246,8 +267,23 @@ class OpticaViewModel(
         isForegroundResumed = false
         openJob?.cancel()
         watchdogJob?.cancel()
-        _uiState.update { it.copy(isAutoProbingTele5x = false) }
         scheduleCloseCameraAsync(resetToIdleOnFinish = true)
+    }
+
+    fun toggleFrontCamera() {
+        val state = _uiState.value
+        val frontId = state.previewableCameras.firstOrNull {
+            it.id == "1" || it.facing == CameraFacingKind.FRONT
+        }?.id ?: return
+        if (state.isFrontCameraSelected) {
+            val rearFallback = state.rearLenses.firstOrNull { it.id == state.lastRearCameraId }?.id
+                ?: state.rearLenses.firstOrNull { it.id == "0" }?.id
+                ?: state.rearLenses.firstOrNull()?.id
+                ?: return
+            selectCamera(rearFallback)
+        } else {
+            selectCamera(frontId)
+        }
     }
 
     fun selectCamera(cameraId: String) {
@@ -261,13 +297,17 @@ class OpticaViewModel(
         }
         val oldKey = currentState.surfaceInstanceKey
         val newKey = OpticaUiState.computeSurfaceKey(cameraId, currentState.tele5xProfile)
-        if (cameraId != "5") {
-            autoProbeTriggeredForId5 = false
+        val isRear = cameraId != "1" &&
+            currentState.cameras.firstOrNull { it.id == cameraId }?.facing != CameraFacingKind.FRONT
+
+        if (cameraId == "5") {
+            tele5xFailedProfiles.clear()
         }
+
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
-                isAutoProbingTele5x = false,
+                lastRearCameraId = if (isRear) cameraId else it.lastRearCameraId,
                 yuvFallbackBitmap = null,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
@@ -287,70 +327,28 @@ class OpticaViewModel(
         }
     }
 
-    fun selectTele5xProfile(profile: Tele5xProfile) {
-        applyTele5xProfile(profile = profile, fromAutoProbe = false)
-    }
-
-    fun startTele5xAutoProbe() {
-        if (_uiState.value.selectedCameraId != "5") return
-        prefs.edit().remove(KEY_TELE5X_WORKING_PROFILE).apply()
-        val tested = emptySet<Tele5xProfile>()
-        val first = Tele5xProfile.entries.first()
-        _uiState.update {
-            it.copy(
-                isAutoProbingTele5x = true,
-                tele5xTestedProfiles = tested,
-                tele5xWorkingProfile = null,
-                yuvFallbackBitmap = null,
-                isPipelineStalled = false,
-            )
+    fun retryCurrentCamera() {
+        val selected = _uiState.value.selectedCameraId ?: return
+        if (selected == "5") {
+            tele5xFailedProfiles.clear()
         }
-        appendLog(
-            SessionLogEntry(
-                timestamp = nowTimestamp(),
-                cameraId = "5",
-                level = LogLevel.INFO,
-                message = "Démarrage Auto-Test séquentiel ID 5 (${Tele5xProfile.entries.size} profils)…",
-            ),
-        )
-        if (_uiState.value.tele5xProfile == first) {
-            retryCurrentCamera()
-        } else {
-            applyTele5xProfile(first, fromAutoProbe = true)
-        }
+        _uiState.update { it.copy(isPipelineStalled = false) }
+        openCameraId(selected)
     }
 
-    fun stopTele5xAutoProbe() {
-        if (!_uiState.value.isAutoProbingTele5x) return
-        _uiState.update { it.copy(isAutoProbingTele5x = false) }
-        appendLog(
-            SessionLogEntry(
-                timestamp = nowTimestamp(),
-                cameraId = "5",
-                level = LogLevel.INFO,
-                message = "Auto-Test ID 5 interrompu manuellement.",
-            ),
-        )
-    }
-
-    private fun applyTele5xProfile(profile: Tele5xProfile, fromAutoProbe: Boolean) {
+    private fun switchTele5xSilently(nextProfile: Tele5xProfile) {
         val currentState = _uiState.value
-        if (profile == currentState.tele5xProfile) return
+        if (currentState.selectedCameraId != "5" || nextProfile == currentState.tele5xProfile) return
         openJob?.cancel()
         watchdogJob?.cancel()
         _uiState.update {
             it.copy(
-                tele5xProfile = profile,
-                isAutoProbingTele5x = if (fromAutoProbe) it.isAutoProbingTele5x else false,
+                tele5xProfile = nextProfile,
                 yuvFallbackBitmap = null,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
-                sessionState = if (it.selectedCameraId == "5") {
-                    SessionVisualState.Opening("5")
-                } else {
-                    it.sessionState
-                },
+                sessionState = SessionVisualState.Opening("5"),
             )
         }
         appendLog(
@@ -358,23 +356,17 @@ class OpticaViewModel(
                 timestamp = nowTimestamp(),
                 cameraId = "5",
                 level = LogLevel.INFO,
-                message = "${if (fromAutoProbe) "[Auto-Test] " else ""}Profil ID 5 sélectionné : ${profile.shortLabel} (${profile.description})",
+                message = "Bascule silencieuse ID 5 vers profil éprouvé : ${nextProfile.shortLabel}",
             ),
         )
         scheduleCloseCameraAsync(resetToIdleOnFinish = false)
-    }
-
-    fun retryCurrentCamera() {
-        val selected = _uiState.value.selectedCameraId ?: return
-        _uiState.update { it.copy(isPipelineStalled = false) }
-        openCameraId(selected)
     }
 
     private fun scheduleCloseCameraAsync(resetToIdleOnFinish: Boolean) {
         val previousClose = closeJob
         closingBadgeJob?.cancel()
         closingBadgeJob = viewModelScope.launch {
-            delay(650L)
+            delay(750L)
             _uiState.update { it.copy(isClosingHal = true) }
         }
         closeJob = viewModelScope.launch(Dispatchers.IO) {
@@ -433,25 +425,20 @@ class OpticaViewModel(
                         _uiState.update { it.copy(yuvFallbackBitmap = bmp) }
                     },
                     onTelemetry = { telemetry ->
-                        var newlySolvedProfile: Tele5xProfile? = null
+                        if (cameraId == "5" &&
+                            profileForNode != null &&
+                            telemetry.completedFrames > 0L &&
+                            tele5xWorkingProfile != profileForNode
+                        ) {
+                            tele5xWorkingProfile = profileForNode
+                            prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
+                        }
                         _uiState.update { state ->
-                            val solvedTele5x = cameraId == "5" &&
-                                profileForNode != null &&
-                                telemetry.completedFrames > 0L &&
-                                state.tele5xWorkingProfile != profileForNode
-                            if (solvedTele5x) {
-                                newlySolvedProfile = profileForNode
-                            }
                             state.copy(
                                 telemetry = telemetry,
                                 isPipelineStalled = false,
                                 isClosingHal = false,
-                                isAutoProbingTele5x = if (cameraId == "5" && telemetry.completedFrames > 0L) false else state.isAutoProbingTele5x,
-                                tele5xWorkingProfile = if (solvedTele5x) profileForNode else state.tele5xWorkingProfile,
                             )
-                        }
-                        newlySolvedProfile?.let { working ->
-                            prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, working.name).apply()
                         }
                     },
                     onSessionState = { visualState ->
@@ -477,8 +464,8 @@ class OpticaViewModel(
                     CameraTestStatus.FAILED,
                     error = err.message ?: err::class.java.simpleName,
                 )
-                if (cameraId == "5" && profileForNode != null && _uiState.value.isAutoProbingTele5x) {
-                    markProfileTestedAndAdvance(profileForNode)
+                if (cameraId == "5" && profileForNode != null) {
+                    trySilentFallbackForId5(profileForNode)
                 }
             }
         }
@@ -491,8 +478,7 @@ class OpticaViewModel(
     ) {
         watchdogJob?.cancel()
         watchdogJob = viewModelScope.launch {
-            val isProbing5x = cameraId == "5" && _uiState.value.isAutoProbingTele5x
-            val waitMs = if (isProbing5x) 1600L else 2500L
+            val waitMs = 2400L
             delay(waitMs)
             val counters = controller.currentFrameCounters(openGen) ?: return@launch
             val (started, completed) = counters
@@ -502,65 +488,25 @@ class OpticaViewModel(
                         timestamp = nowTimestamp(),
                         cameraId = cameraId,
                         level = LogLevel.ERROR,
-                        message = "PIPELINE FIGÉ : 0 trame complète reçue en ${waitMs}ms (SOF=$started). CamX bloqué avant le 1er buffer.",
+                        message = "PIPELINE FIGÉ : 0 trame reçue en ${waitMs}ms (SOF=$started).",
                     ),
                 )
                 updateNodeStatus(
                     cameraId,
                     CameraTestStatus.FAILED,
-                    error = "Pipeline figé (0 trame reçue en ${waitMs / 1000.0}s, SOF=$started)",
+                    error = "Pipeline figé (0 trame reçue en 2.4s)",
                 )
                 _uiState.update { it.copy(isPipelineStalled = true) }
 
-                if (cameraId == "5" && profileForNode != null) {
-                    val shouldAutoAdvance = _uiState.value.isAutoProbingTele5x ||
-                        (_uiState.value.tele5xWorkingProfile == null && !autoProbeTriggeredForId5)
-                    if (shouldAutoAdvance) {
-                        if (!_uiState.value.isAutoProbingTele5x) {
-                            autoProbeTriggeredForId5 = true
-                            _uiState.update { it.copy(isAutoProbingTele5x = true) }
-                            appendLog(
-                                SessionLogEntry(
-                                    timestamp = nowTimestamp(),
-                                    cameraId = "5",
-                                    level = LogLevel.WARN,
-                                    message = "ID 5 figé sur ${profileForNode.shortLabel} — lancement automatique des autres profils CamX…",
-                                ),
-                            )
-                        }
-                        markProfileTestedAndAdvance(profileForNode)
-                        return@launch
-                    }
+                if (cameraId == "5" && profileForNode != null && trySilentFallbackForId5(profileForNode)) {
+                    return@launch
                 }
 
-                showTemporaryBanner(
-                    if (cameraId == "5") {
-                        "ID 5 figé (0 trame en 2.5s) — essayez un autre profil"
-                    } else {
-                        "ID $cameraId figé (0 trame reçue en 2.5s)"
-                    },
-                )
+                showTemporaryBanner("Capteur ID $cameraId indisponible — réessayez")
             } else {
-                if (cameraId == "5" && profileForNode != null) {
-                    val wasProbing = _uiState.value.isAutoProbingTele5x
+                if (cameraId == "5" && profileForNode != null && tele5xWorkingProfile != profileForNode) {
+                    tele5xWorkingProfile = profileForNode
                     prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
-                    _uiState.update {
-                        it.copy(
-                            isAutoProbingTele5x = false,
-                            tele5xWorkingProfile = profileForNode,
-                        )
-                    }
-                    if (wasProbing) {
-                        appendLog(
-                            SessionLogEntry(
-                                timestamp = nowTimestamp(),
-                                cameraId = "5",
-                                level = LogLevel.SUCCESS,
-                                message = "Auto-Test ID 5 RÉUSSI avec ${profileForNode.shortLabel} ($completed trames reçues) !",
-                            ),
-                        )
-                        showTemporaryBanner("ID 5 débloqué avec ${profileForNode.shortLabel} !")
-                    }
                 }
                 delay(2500L)
                 val nextCounters = controller.currentFrameCounters(openGen) ?: return@launch
@@ -579,35 +525,18 @@ class OpticaViewModel(
         }
     }
 
-    private fun markProfileTestedAndAdvance(failedProfile: Tele5xProfile) {
-        val nextTested = _uiState.value.tele5xTestedProfiles + failedProfile
-        val nextCandidate = Tele5xProfile.entries.firstOrNull { !nextTested.contains(it) }
-        _uiState.update { it.copy(tele5xTestedProfiles = nextTested) }
-        if (nextCandidate != null) {
-            showTemporaryBanner("Auto-Test ID 5 : ${nextCandidate.shortLabel} (${nextTested.size}/${Tele5xProfile.entries.size})…")
-            applyTele5xProfile(nextCandidate, fromAutoProbe = true)
-        } else {
-            _uiState.update { it.copy(isAutoProbingTele5x = false) }
-            appendLog(
-                SessionLogEntry(
-                    timestamp = nowTimestamp(),
-                    cameraId = "5",
-                    level = LogLevel.ERROR,
-                    message = "Auto-Test ID 5 terminé : les ${Tele5xProfile.entries.size} profils ont tous échoué ou figé. Consultez le fichier log OPTICA/LOG.",
-                ),
-            )
-            showTemporaryBanner("Auto-Test ID 5 terminé (${Tele5xProfile.entries.size} profils testés) — voir logs")
-        }
+    private fun trySilentFallbackForId5(failedProfile: Tele5xProfile): Boolean {
+        tele5xFailedProfiles.add(failedProfile)
+        val fallback = Tele5xProfile.entries.firstOrNull { it !in tele5xFailedProfiles } ?: return false
+        switchTele5xSilently(fallback)
+        return true
     }
 
     fun capturePhoto(displayRotation: Int = Surface.ROTATION_0) {
-        val selected = _uiState.value.selectedCamera ?: return
-        if (!_uiState.value.canCaptureStill) {
-            if (selected.id == "5" && _uiState.value.tele5xProfile.previewOnly) {
-                showTemporaryBanner("Capture désactivée en mode Preview seul")
-            }
-            return
-        }
+        val stateSnapshot = _uiState.value
+        if (stateSnapshot.sessionState !is SessionVisualState.Streaming) return
+        val selected = stateSnapshot.selectedCamera ?: return
+        if (!stateSnapshot.canCaptureStill) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(sessionState = SessionVisualState.Capturing(selected.id)) }
@@ -643,9 +572,8 @@ class OpticaViewModel(
                         },
                     )
                 }
-                showTemporaryBanner("Photo enregistrée • ID ${photo.cameraId} (${photo.resolutionLabel})")
             }.onFailure { err ->
-                showTemporaryBanner("Échec capture ID ${selected.id} : ${err.message}")
+                showTemporaryBanner("Échec capture : ${err.message}")
             }
         }
     }
@@ -755,7 +683,7 @@ class OpticaViewModel(
         _uiState.update { it.copy(statusBannerMessage = message) }
         bannerClearJob?.cancel()
         bannerClearJob = viewModelScope.launch {
-            delay(3200L)
+            delay(2600L)
             _uiState.update { it.copy(statusBannerMessage = null) }
         }
     }

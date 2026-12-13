@@ -411,30 +411,63 @@ class TucanaCameraController(
             )
 
             val closedSignal = CompletableDeferred<Unit>()
-            val openedDevice = openDeviceAwait(
-                cameraId = node.id,
-                closedSignal = closedSignal,
-                currentGen = currentGen,
-                onDisconnected = {
-                    if (generation.get() == currentGen) {
-                        onLog(logEntry(node.id, LogLevel.WARN, "Caméra déconnectée par le système (préemption)."))
-                        onSessionState(
-                            SessionVisualState.Error(
-                                node.id,
-                                "Caméra préemptée",
-                                "Une autre application prioritaire ou le système a repris la ressource caméra.",
-                            ),
-                        )
-                    }
-                },
-                onError = { errCode ->
-                    if (generation.get() == currentGen) {
-                        val reason = deviceErrorLabel(errCode)
-                        onLog(logEntry(node.id, LogLevel.ERROR, "CameraDevice.onError($errCode): $reason"))
-                        onSessionState(SessionVisualState.Error(node.id, "Erreur HAL ($errCode)", reason))
-                    }
-                },
-            )
+            val openedDevice = try {
+                openDeviceAwait(
+                    cameraId = node.id,
+                    closedSignal = closedSignal,
+                    currentGen = currentGen,
+                    onDisconnected = {
+                        if (generation.get() == currentGen) {
+                            onLog(logEntry(node.id, LogLevel.WARN, "Caméra déconnectée par le système (préemption)."))
+                            onSessionState(
+                                SessionVisualState.Error(
+                                    node.id,
+                                    "Caméra préemptée",
+                                    "Une autre application prioritaire ou le système a repris la ressource caméra.",
+                                ),
+                            )
+                        }
+                    },
+                    onError = { errCode ->
+                        if (generation.get() == currentGen) {
+                            val reason = deviceErrorLabel(errCode)
+                            onLog(logEntry(node.id, LogLevel.ERROR, "CameraDevice.onError($errCode): $reason"))
+                            onSessionState(SessionVisualState.Error(node.id, "Erreur HAL ($errCode)", reason))
+                        }
+                    },
+                )
+            } catch (cae: CameraAccessException) {
+                if (cae.reason == CameraAccessException.CAMERA_IN_USE && generation.get() == currentGen) {
+                    onLog(logEntry(node.id, LogLevel.WARN, "Capteur occupé (CAMERA_IN_USE), nouvelle tentative dans 300ms…"))
+                    delay(300L)
+                    openDeviceAwait(
+                        cameraId = node.id,
+                        closedSignal = closedSignal,
+                        currentGen = currentGen,
+                        onDisconnected = {
+                            if (generation.get() == currentGen) {
+                                onLog(logEntry(node.id, LogLevel.WARN, "Caméra déconnectée par le système (préemption)."))
+                                onSessionState(
+                                    SessionVisualState.Error(
+                                        node.id,
+                                        "Caméra préemptée",
+                                        "Une autre application prioritaire ou le système a repris la ressource caméra.",
+                                    ),
+                                )
+                            }
+                        },
+                        onError = { errCode ->
+                            if (generation.get() == currentGen) {
+                                val reason = deviceErrorLabel(errCode)
+                                onLog(logEntry(node.id, LogLevel.ERROR, "CameraDevice.onError($errCode): $reason"))
+                                onSessionState(SessionVisualState.Error(node.id, "Erreur HAL ($errCode)", reason))
+                            }
+                        },
+                    )
+                } else {
+                    throw cae
+                }
+            }
 
             if (generation.get() != currentGen) {
                 openedDevice.close()
@@ -925,48 +958,93 @@ class TucanaCameraController(
         }
 
         return@withLock try {
-            val imageBytesDeferred = CompletableDeferred<ByteArray>()
-            pendingCaptureDeferred = imageBytesDeferred
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
+            suspend fun runCaptureAttempt(
+                template: Int,
+                targets: List<Surface>,
+                timeoutMs: Long,
+            ): ByteArray {
+                val attemptDeferred = CompletableDeferred<ByteArray>()
+                pendingCaptureDeferred = attemptDeferred
 
-            if (activeTeleProfile?.yuvOnlyPreview != true) {
-                reader.setOnImageAvailableListener({ r ->
-                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                            encodeYuvImageToJpeg(img, jpegOrientation)
-                        } else {
-                            val buffer = img.planes[0].buffer
-                            ByteArray(buffer.remaining()).also { buffer.get(it) }
+                if (activeTeleProfile?.yuvOnlyPreview != true) {
+                    reader.setOnImageAvailableListener({ r ->
+                        val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                        try {
+                            val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                                encodeYuvImageToJpeg(img, jpegOrientation)
+                            } else {
+                                val buffer = img.planes[0].buffer
+                                ByteArray(buffer.remaining()).also { buffer.get(it) }
+                            }
+                            attemptDeferred.complete(bytes)
+                        } catch (t: Throwable) {
+                            attemptDeferred.completeExceptionally(t)
+                        } finally {
+                            img.close()
                         }
-                        imageBytesDeferred.complete(bytes)
-                    } catch (t: Throwable) {
-                        imageBytesDeferred.completeExceptionally(t)
-                    } finally {
-                        img.close()
+                    }, cameraHandler)
+                }
+
+                val captureBuilder = buildSafeRequest(
+                    device = device,
+                    template = template,
+                    node = node,
+                    requestKeySet = activeSupportedRequestKeys,
+                    chars = chars,
+                    targets = targets,
+                    tele5xProfile = activeTeleProfile,
+                )
+
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                    captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
+                }
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                    captureBuilder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                }
+
+                val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureFailed(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        failure: CaptureFailure,
+                    ) {
+                        if (!attemptDeferred.isCompleted) {
+                            attemptDeferred.completeExceptionally(
+                                IllegalStateException("HAL capture failed (reason=${failure.reason})"),
+                            )
+                        }
                     }
-                }, cameraHandler)
+                }
+
+                session.capture(captureBuilder.build(), captureCallback, cameraHandler)
+                return withTimeout(timeoutMs) { attemptDeferred.await() }
             }
 
-            val captureBuilder = buildSafeRequest(
-                device = device,
-                template = CameraDevice.TEMPLATE_STILL_CAPTURE,
-                node = node,
-                requestKeySet = activeSupportedRequestKeys,
-                chars = chars,
-                targets = listOf(reader.surface),
-                tele5xProfile = activeTeleProfile,
-            )
-
-            if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
-                captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
+            val bytes = try {
+                val primaryTimeout = if (reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile != null) {
+                    2500L
+                } else {
+                    6000L
+                }
+                runCaptureAttempt(
+                    template = CameraDevice.TEMPLATE_STILL_CAPTURE,
+                    targets = listOf(reader.surface),
+                    timeoutMs = primaryTimeout,
+                )
+            } catch (primaryErr: Throwable) {
+                if (reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile?.yuvOnlyPreview != true) {
+                    onLog(logEntry(node.id, LogLevel.WARN, "Capture STILL fallback -> TEMPLATE_PREVIEW (${primaryErr.message})"))
+                    val fallbackTargets = listOfNotNull(activePreviewSurface, reader.surface).distinct()
+                    runCaptureAttempt(
+                        template = CameraDevice.TEMPLATE_PREVIEW,
+                        targets = fallbackTargets,
+                        timeoutMs = 3500L,
+                    )
+                } else {
+                    throw primaryErr
+                }
             }
-            if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
-                captureBuilder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
-            }
-
-            session.capture(captureBuilder.build(), null, cameraHandler)
-            val bytes = withTimeout(6000L) { imageBytesDeferred.await() }
             pendingCaptureDeferred = null
 
             val savedUri = MediaStorageHelper.saveJpegCapture(
@@ -975,6 +1053,9 @@ class TucanaCameraController(
                 cameraId = node.id,
                 badge = node.shortBadge,
             ).getOrThrow()
+
+            val thumbnailRotation = if (reader.imageFormat == ImageFormat.YUV_420_888) 0 else jpegOrientation
+            val thumbnail = decodeThumbnailBitmap(bytes, thumbnailRotation)
 
             val sizeLabel = activeCaptureSize?.label ?: "${reader.width}×${reader.height}"
             val formatTag = if (reader.imageFormat == ImageFormat.YUV_420_888) "YUV→JPEG" else "JPEG"
@@ -991,6 +1072,7 @@ class TucanaCameraController(
                     cameraId = node.id,
                     resolutionLabel = sizeLabel,
                     byteSize = bytes.size,
+                    thumbnail = thumbnail,
                 ),
             )
         } catch (t: Throwable) {
@@ -1047,6 +1129,28 @@ class TucanaCameraController(
         rotated
     }.getOrNull()
 
+    private fun decodeThumbnailBitmap(
+        jpegBytes: ByteArray,
+        rotationDegrees: Int,
+    ): Bitmap? = runCatching {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, boundsOpts)
+        val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (maxDim / (sample * 2) >= 160) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, decodeOpts) ?: return null
+        if (rotationDegrees % 360 == 0) return decoded
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        if (rotated !== decoded) {
+            decoded.recycle()
+        }
+        rotated
+    }.getOrNull()
+
     private fun yuv420888ToNv21(image: Image): ByteArray {
         val width = image.width
         val height = image.height
@@ -1062,21 +1166,25 @@ class TucanaCameraController(
         val yRowStride = yPlane.rowStride
         val yPixelStride = yPlane.pixelStride
         var pos = 0
-        if (yRowStride == width && yPixelStride == 1) {
+        if (yRowStride == width && yPixelStride == 1 && yBuffer.remaining() >= ySize) {
             yBuffer.get(nv21, 0, ySize)
             pos = ySize
         } else {
             val row = ByteArray(yRowStride)
+            val yLimit = yBuffer.limit()
             for (r in 0 until height) {
-                yBuffer.position(r * yRowStride)
+                val rowStart = (r * yRowStride).coerceAtMost(yLimit)
+                yBuffer.position(rowStart)
                 val toRead = minOf(yRowStride, yBuffer.remaining())
                 yBuffer.get(row, 0, toRead)
                 if (yPixelStride == 1) {
-                    System.arraycopy(row, 0, nv21, pos, width)
+                    val copyLen = minOf(width, toRead)
+                    System.arraycopy(row, 0, nv21, pos, copyLen)
                     pos += width
                 } else {
                     for (c in 0 until width) {
-                        nv21[pos++] = row[c * yPixelStride]
+                        val idx = c * yPixelStride
+                        nv21[pos++] = if (idx < toRead) row[idx] else 0
                     }
                 }
             }
@@ -1086,6 +1194,8 @@ class TucanaCameraController(
         val chromaWidth = width / 2
         val vBuffer = vPlane.buffer
         val uBuffer = uPlane.buffer
+        val vLimit = (vBuffer.limit() - 1).coerceAtLeast(0)
+        val uLimit = (uBuffer.limit() - 1).coerceAtLeast(0)
         val vRowStride = vPlane.rowStride
         val uRowStride = uPlane.rowStride
         val vPixelStride = vPlane.pixelStride
@@ -1093,8 +1203,8 @@ class TucanaCameraController(
 
         for (r in 0 until chromaHeight) {
             for (c in 0 until chromaWidth) {
-                val vIdx = r * vRowStride + c * vPixelStride
-                val uIdx = r * uRowStride + c * uPixelStride
+                val vIdx = (r * vRowStride + c * vPixelStride).coerceAtMost(vLimit)
+                val uIdx = (r * uRowStride + c * uPixelStride).coerceAtMost(uLimit)
                 nv21[pos++] = vBuffer.get(vIdx)
                 nv21[pos++] = uBuffer.get(uIdx)
             }

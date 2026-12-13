@@ -121,7 +121,7 @@ fun CameraPreviewSurface(
 
         Box(
             modifier = frameModifier
-                .background(MaterialTheme.colorScheme.background)
+                .background(Color.Black)
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
@@ -316,19 +316,26 @@ private fun FocusReticleOverlay(
     )
 
     Canvas(modifier = modifier) {
-        val radius = 28.dp.toPx() * scale
-        val center = Offset(reticle.xPx, reticle.yPx)
-        drawCircle(
+        val half = 28.dp.toPx() * scale
+        val stroke = 1.6.dp.toPx()
+        val tick = 5.dp.toPx()
+        val cornerRadius = 6.dp.toPx()
+        val left = reticle.xPx - half
+        val top = reticle.yPx - half
+        val boxSize = half * 2f
+
+        drawRoundRect(
             color = accentColor,
-            radius = radius,
-            center = center,
-            style = Stroke(width = 2.dp.toPx()),
+            topLeft = Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(boxSize, boxSize),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius, cornerRadius),
+            style = Stroke(width = stroke),
         )
-        drawCircle(
-            color = accentColor.copy(alpha = 0.8f),
-            radius = 3.dp.toPx(),
-            center = center,
-        )
+        // Midpoint inward ticks (MIUI / iOS style)
+        drawLine(accentColor, Offset(reticle.xPx, top), Offset(reticle.xPx, top + tick), strokeWidth = stroke)
+        drawLine(accentColor, Offset(reticle.xPx, top + boxSize), Offset(reticle.xPx, top + boxSize - tick), strokeWidth = stroke)
+        drawLine(accentColor, Offset(left, reticle.yPx), Offset(left + tick, reticle.yPx), strokeWidth = stroke)
+        drawLine(accentColor, Offset(left + boxSize, reticle.yPx), Offset(left + boxSize - tick, reticle.yPx), strokeWidth = stroke)
     }
 }
 

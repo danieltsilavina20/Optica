@@ -1,0 +1,245 @@
+====================================================
+OPTICA LIVE LOG - XIAOMI MI NOTE 10 (TUCANA)
+====================================================
+Session   : 20261213_143026
+Package   : org.codeaurora.snapcam
+Device    : Xiaomi Mi Note 10 (tucana / sm6150)
+Android   : 17 (SDK 37)
+Build     : CP2A.260605.016
+14:30:26.647 [INFO] [ID:0] Détecté (public): Principal 108/27MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:26.742 [INFO] [ID:1] Détecté (public): Frontale 32MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464, RAW=3280×2464]
+14:30:26.881 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=4032×3024]
+14:30:26.959 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=5184×3880]
+14:30:26.994 [INFO] [ID:4] Détecté (public): Macro 2MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=1600×1200, YUV=1600×1200, RAW=1600×1200]
+14:30:27.027 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3264×2448, YUV=3264×2448, RAW=3264×2448]
+14:30:27.054 [INFO] [ID:6] Détecté (public): Logique SAT #6 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.074 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=4032×3024]
+14:30:27.094 [INFO] [ID:8] Détecté (public): Logique SAT #8 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.115 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.134 [INFO] [ID:10] Détecté (public): Logique SAT #10 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.154 [INFO] [ID:11] Détecté (public): Logique SAT #11 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.174 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.193 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=3280×2464, YUV=3280×2464, RAW=3280×2464]
+14:30:27.213 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, YUV=4032×3024, RAW=6016×4512]
+14:30:27.214 [SUCCESS] [ID:-] 15 IDs inventoriés (6 compatibles aperçu en direct).
+14:30:27.348 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Standard]…
+14:30:27.364 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=6016×4512
+14:30:27.390 [INFO] [ID:0] Config Session -> SessionConfiguration(opMode=REGULAR(0), sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(4032×3024)]
+14:30:27.565 [INFO] [ID:0] Session.onConfigured (+173ms)
+14:30:27.566 [INFO] [ID:0] Session.onReady
+14:30:27.576 [INFO] [ID:0] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 ZOOM=1.0 AE_REG=[0,0][6016,4512] CROP=[0,0][6016,4512]
+14:30:27.579 [INFO] [ID:0] Session configurée (178ms, total=229ms): TextureView | Preview=1600×1200 | Capture=JPEG 4032×3024 | OIS=ON | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+14:30:27.580 [INFO] [ID:0] Session.onActive
+14:30:27.717 [INFO] [ID:0] SOF #1 (onCaptureStarted +140ms, frame=0, sensorTs=113383849331939)
+14:30:27.757 [INFO] [ID:0] Partial #1 (onCaptureProgressed +172ms, frame=0, keys=15, AF=1, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:27.774 [SUCCESS] [ID:0] Trame complète #1 reçue en 195ms (frame=0, ISO=100, Exp=4.4ms)
+14:30:27.777 [INFO] [ID:0] SOF #2 (onCaptureStarted +200ms, frame=1, sensorTs=113383882644959)
+14:30:27.805 [INFO] [ID:0] Partial #2 (onCaptureProgressed +203ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+14:30:27.807 [SUCCESS] [ID:0] Trame complète #2 reçue en 230ms (frame=1, ISO=100, Exp=4.4ms)
+14:30:27.819 [INFO] [ID:0] SOF #3 (onCaptureStarted +241ms, frame=2, sensorTs=113383949271001)
+14:30:27.851 [INFO] [ID:0] Partial #3 (onCaptureProgressed +265ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+14:30:27.852 [SUCCESS] [ID:0] Trame complète #3 reçue en 275ms (frame=2, ISO=100, Exp=4.4ms)
+14:30:27.853 [INFO] [ID:0] SOF #4 (onCaptureStarted +276ms, frame=3, sensorTs=113383979282771)
+14:30:27.885 [INFO] [ID:0] Partial #4 (onCaptureProgressed +294ms, frame=3, keys=15, AF=1, AE=1, AWB=1)
+14:30:27.887 [INFO] [ID:0] SOF #5 (onCaptureStarted +310ms, frame=4, sensorTs=113384010278236)
+14:30:27.921 [INFO] [ID:0] Partial #5 (onCaptureProgressed +327ms, frame=4, keys=15, AF=2, AE=1, AWB=1)
+14:30:28.245 [SUCCESS] [ID:0] Flux validé: 15 trames complètes reçues en 668ms (22.5 fps)
+14:30:28.703 [INFO] [ID:1] Fermeture session précédente et ouverture ID 1 [Standard]…
+14:30:28.704 [INFO] [ID:0] Fermeture ID 0 en cours (pipeline sans trame -> skip abortCaptures, libération device.close)…
+14:30:28.914 [INFO] [ID:0] Fermeture ID 0 terminée en 210ms (stopRep=1ms, abortSkipped=true, abortCap=0ms, devClose=208ms, onClosed=0ms)
+14:30:28.914 [INFO] [ID:0] Session.onClosed
+14:30:29.123 [INFO] [ID:1] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0] | AE=[0, 1] | OIS=[0] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=3280×2464
+14:30:29.149 [INFO] [ID:1] Config Session -> SessionConfiguration(opMode=REGULAR(0), sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(3280×2464)]
+14:30:29.335 [INFO] [ID:1] Session.onConfigured (+186ms)
+14:30:29.338 [INFO] [ID:1] Session.onReady
+14:30:29.340 [INFO] [ID:1] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=0 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 ZOOM=1.0 AE_REG=[0,0][3280,2464] CROP=[0,0][3280,2464]
+14:30:29.345 [INFO] [ID:1] Session.onActive
+14:30:29.345 [INFO] [ID:1] Session configurée (189ms, total=277ms): TextureView | Preview=1600×1200 | Capture=JPEG 3280×2464 | OIS=N/A | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+14:30:29.536 [INFO] [ID:1] SOF #1 (onCaptureStarted +192ms, frame=0, sensorTs=113385641584825)
+14:30:29.568 [INFO] [ID:1] SOF #2 (onCaptureStarted +225ms, frame=1, sensorTs=113385678217636)
+14:30:29.596 [INFO] [ID:1] Partial #1 (onCaptureProgressed +229ms, frame=0, keys=15, AF=0, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:29.599 [SUCCESS] [ID:1] Trame complète #1 reçue en 256ms (frame=0, ISO=183, Exp=33.3ms)
+14:30:29.622 [INFO] [ID:1] Partial #2 (onCaptureProgressed +257ms, frame=1, keys=15, AF=0, AE=1, AWB=0)
+14:30:29.627 [SUCCESS] [ID:1] Trame complète #2 reçue en 284ms (frame=1, ISO=203, Exp=30.0ms)
+14:30:29.628 [INFO] [ID:1] SOF #3 (onCaptureStarted +285ms, frame=2, sensorTs=113385711517115)
+14:30:29.637 [INFO] [ID:1] Partial #3 (onCaptureProgressed +286ms, frame=2, keys=15, AF=0, AE=1, AWB=0)
+14:30:29.638 [SUCCESS] [ID:1] Trame complète #3 reçue en 295ms (frame=2, ISO=203, Exp=30.0ms)
+14:30:29.639 [INFO] [ID:1] SOF #4 (onCaptureStarted +296ms, frame=3, sensorTs=113385744816647)
+14:30:29.663 [INFO] [ID:1] Partial #4 (onCaptureProgressed +311ms, frame=3, keys=15, AF=0, AE=2, AWB=1)
+14:30:29.667 [INFO] [ID:1] SOF #5 (onCaptureStarted +324ms, frame=4, sensorTs=113385778116126)
+14:30:29.696 [INFO] [ID:1] Partial #5 (onCaptureProgressed +346ms, frame=4, keys=15, AF=0, AE=1, AWB=1)
+14:30:30.033 [SUCCESS] [ID:1] Flux validé: 15 trames complètes reçues en 689ms (21.8 fps)
+14:30:30.634 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Standard]…
+14:30:30.635 [INFO] [ID:1] Fermeture ID 1 en cours (pipeline sans trame -> skip abortCaptures, libération device.close)…
+14:30:30.967 [INFO] [ID:1] Fermeture ID 1 terminée en 331ms (stopRep=2ms, abortSkipped=true, abortCap=0ms, devClose=328ms, onClosed=0ms)
+14:30:30.968 [INFO] [ID:1] Session.onClosed
+14:30:31.159 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=4032×3024
+14:30:31.189 [INFO] [ID:2] Config Session -> SessionConfiguration(opMode=REGULAR(0), sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(4032×3024)]
+14:30:31.360 [INFO] [ID:2] Session.onConfigured (+170ms)
+14:30:31.363 [INFO] [ID:2] Session.onReady
+14:30:31.364 [INFO] [ID:2] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=1 FACE=0 ZOOM=1.0 AE_REG=[0,0][3264,2448] CROP=[0,0][4032,3024]
+14:30:31.368 [INFO] [ID:2] Session configurée (173ms, total=243ms): TextureView | Preview=1600×1200 | Capture=JPEG 4032×3024 | OIS=N/A | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+14:30:31.370 [INFO] [ID:2] Session.onActive
+14:30:31.490 [INFO] [ID:2] SOF #1 (onCaptureStarted +126ms, frame=0, sensorTs=113387621290130)
+14:30:31.523 [INFO] [ID:2] SOF #2 (onCaptureStarted +159ms, frame=1, sensorTs=113387652939817)
+14:30:31.548 [INFO] [ID:2] Partial #1 (onCaptureProgressed +164ms, frame=0, keys=15, AF=1, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:31.555 [SUCCESS] [ID:2] Trame complète #1 reçue en 191ms (frame=0, ISO=492, Exp=8.3ms)
+14:30:31.576 [INFO] [ID:2] Partial #2 (onCaptureProgressed +193ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+14:30:31.580 [SUCCESS] [ID:2] Trame complète #2 reçue en 215ms (frame=1, ISO=410, Exp=10.0ms)
+14:30:31.583 [INFO] [ID:2] SOF #3 (onCaptureStarted +218ms, frame=2, sensorTs=113387686256120)
+14:30:31.611 [INFO] [ID:2] Partial #3 (onCaptureProgressed +227ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+14:30:31.614 [SUCCESS] [ID:2] Trame complète #3 reçue en 249ms (frame=2, ISO=410, Exp=10.0ms)
+14:30:31.617 [INFO] [ID:2] SOF #4 (onCaptureStarted +252ms, frame=3, sensorTs=113387719572474)
+14:30:31.637 [INFO] [ID:2] Partial #4 (onCaptureProgressed +259ms, frame=3, keys=15, AF=1, AE=2, AWB=1)
+14:30:31.643 [INFO] [ID:2] SOF #5 (onCaptureStarted +279ms, frame=4, sensorTs=113387752888776)
+14:30:31.660 [INFO] [ID:2] Partial #5 (onCaptureProgressed +287ms, frame=4, keys=15, AF=2, AE=1, AWB=1)
+14:30:31.983 [SUCCESS] [ID:2] Flux validé: 15 trames complètes reçues en 618ms (24.3 fps)
+14:30:32.739 [INFO] [ID:3] Fermeture session précédente et ouverture ID 3 [Standard]…
+14:30:32.740 [INFO] [ID:2] Fermeture ID 2 en cours (pipeline sans trame -> skip abortCaptures, libération device.close)…
+14:30:32.927 [INFO] [ID:2] Session.onClosed
+14:30:32.927 [INFO] [ID:2] Fermeture ID 2 terminée en 185ms (stopRep=0ms, abortSkipped=true, abortCap=0ms, devClose=182ms, onClosed=3ms)
+14:30:33.141 [INFO] [ID:3] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=5184×3880
+14:30:33.172 [INFO] [ID:3] Config Session -> SessionConfiguration(opMode=REGULAR(0), sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(4032×3024)]
+14:30:33.336 [INFO] [ID:3] Session.onConfigured (+163ms)
+14:30:33.339 [INFO] [ID:3] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 ZOOM=1.0 AE_REG=[0,0][4032,3024] CROP=[0,0][5184,3880]
+14:30:33.342 [INFO] [ID:3] Session.onReady
+14:30:33.343 [INFO] [ID:3] Session.onActive
+14:30:33.344 [INFO] [ID:3] Session configurée (165ms, total=260ms): TextureView | Preview=1600×1200 | Capture=JPEG 4032×3024 | OIS=N/A | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+14:30:33.467 [INFO] [ID:3] SOF #1 (onCaptureStarted +126ms, frame=0, sensorTs=113389591661536)
+14:30:33.508 [INFO] [ID:3] Partial #1 (onCaptureProgressed +158ms, frame=0, keys=15, AF=1, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:33.530 [SUCCESS] [ID:3] Trame complète #1 reçue en 188ms (frame=0, ISO=173, Exp=16.7ms)
+14:30:33.533 [INFO] [ID:3] SOF #2 (onCaptureStarted +192ms, frame=1, sensorTs=113389621657160)
+14:30:33.542 [INFO] [ID:3] Partial #2 (onCaptureProgressed +194ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+14:30:33.546 [SUCCESS] [ID:3] Trame complète #2 reçue en 203ms (frame=1, ISO=144, Exp=20.0ms)
+14:30:33.551 [INFO] [ID:3] SOF #3 (onCaptureStarted +208ms, frame=2, sensorTs=113389654986119)
+14:30:33.571 [INFO] [ID:3] Partial #3 (onCaptureProgressed +219ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+14:30:33.576 [SUCCESS] [ID:3] Trame complète #3 reçue en 235ms (frame=2, ISO=144, Exp=20.0ms)
+14:30:33.577 [INFO] [ID:3] SOF #4 (onCaptureStarted +237ms, frame=3, sensorTs=113389688315129)
+14:30:33.604 [INFO] [ID:3] Partial #4 (onCaptureProgressed +248ms, frame=3, keys=15, AF=1, AE=2, AWB=1)
+14:30:33.605 [INFO] [ID:3] SOF #5 (onCaptureStarted +264ms, frame=4, sensorTs=113389721644087)
+14:30:33.637 [INFO] [ID:3] Partial #5 (onCaptureProgressed +287ms, frame=4, keys=15, AF=2, AE=1, AWB=1)
+14:30:33.960 [SUCCESS] [ID:3] Flux validé: 15 trames complètes reçues en 620ms (24.2 fps)
+14:30:36.004 [INFO] [ID:4] Fermeture session précédente et ouverture ID 4 [Standard]…
+14:30:36.004 [INFO] [ID:3] Fermeture ID 3 en cours (pipeline sans trame -> skip abortCaptures, libération device.close)…
+14:30:36.150 [INFO] [ID:3] Fermeture ID 3 terminée en 145ms (stopRep=2ms, abortSkipped=true, abortCap=0ms, devClose=141ms, onClosed=2ms)
+14:30:36.150 [INFO] [ID:3] Session.onClosed
+14:30:36.318 [INFO] [ID:4] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=1600×1200
+14:30:36.337 [INFO] [ID:4] Config Session -> SessionConfiguration(opMode=REGULAR(0), sessionParams=SET) | Outputs=[1:TV(1600×1200 valid=true view=1080x1440), 2:JPEG(1600×1200)]
+14:30:36.491 [INFO] [ID:4] Session.onConfigured (+152ms)
+14:30:36.492 [INFO] [ID:4] Session.onReady
+14:30:36.494 [INFO] [ID:4] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=0 VID_STAB=0 SCENE=1 FACE=0 ZOOM=1.0 AE_REG=[0,0][5184,3880] CROP=[0,0][1600,1200]
+14:30:36.497 [INFO] [ID:4] Session configurée (155ms, total=194ms): TextureView | Preview=1600×1200 | Capture=JPEG 1600×1200 | OIS=N/A | FPS=[8..30] | ZSL=OFF | Attente 1ère trame…
+14:30:36.497 [INFO] [ID:4] Session.onActive
+14:30:36.636 [INFO] [ID:4] SOF #1 (onCaptureStarted +141ms, frame=0, sensorTs=113392762015969)
+14:30:36.672 [INFO] [ID:4] Partial #1 (onCaptureProgressed +167ms, frame=0, keys=15, AF=1, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:36.674 [SUCCESS] [ID:4] Trame complète #1 reçue en 178ms (frame=0, ISO=220, Exp=16.7ms)
+14:30:36.675 [INFO] [ID:4] SOF #2 (onCaptureStarted +180ms, frame=1, sensorTs=113392791997322)
+14:30:36.708 [INFO] [ID:4] Partial #2 (onCaptureProgressed +201ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+14:30:36.709 [SUCCESS] [ID:4] Trame complète #2 reçue en 213ms (frame=1, ISO=181, Exp=20.0ms)
+14:30:36.709 [INFO] [ID:4] SOF #3 (onCaptureStarted +214ms, frame=2, sensorTs=113392825312062)
+14:30:36.731 [INFO] [ID:4] Partial #3 (onCaptureProgressed +228ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+14:30:36.732 [SUCCESS] [ID:4] Trame complète #3 reçue en 237ms (frame=2, ISO=181, Exp=20.0ms)
+14:30:36.736 [INFO] [ID:4] SOF #4 (onCaptureStarted +241ms, frame=3, sensorTs=113392858626749)
+14:30:36.769 [INFO] [ID:4] Partial #4 (onCaptureProgressed +266ms, frame=3, keys=15, AF=1, AE=2, AWB=1)
+14:30:36.770 [INFO] [ID:4] SOF #5 (onCaptureStarted +275ms, frame=4, sensorTs=113392891941437)
+14:30:36.799 [INFO] [ID:4] Partial #5 (onCaptureProgressed +297ms, frame=4, keys=15, AF=1, AE=1, AWB=1)
+14:30:37.127 [SUCCESS] [ID:4] Flux validé: 15 trames complètes reçues en 632ms (23.7 fps)
+14:30:52.457 [INFO] [ID:4] Fermeture ID 4 en cours (stopRepeating/abortCaptures/device.close)…
+14:30:52.656 [INFO] [ID:4] Fermeture ID 4 terminée en 198ms (stopRep=2ms, abortSkipped=false, abortCap=25ms, devClose=170ms, onClosed=1ms)
+14:30:52.656 [INFO] [ID:4] Session.onClosed
+14:30:52.660 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+14:30:52.690 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=3264×2448
+14:30:52.715 [INFO] [ID:5] Config Session -> SessionConfiguration(opMode=61444(0xF004), sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+14:30:53.252 [INFO] [ID:5] Session.onConfigured (+531ms)
+14:30:53.259 [INFO] [ID:5] Session.onReady
+14:30:53.262 [INFO] [ID:5] Repeating Request [PREVIEW/SAFE]: CTRL=1 INTENT=1 AF=4 AE=1 AWB=1 FPS=8..30 ZSL=false OIS=1 VID_STAB=0 SCENE=0 FACE=0 ZOOM=1.0 AE_REG=[0,0][1600,1200] CROP=[0,0][3264,2448]
+14:30:53.266 [INFO] [ID:5] Session configurée (539ms, total=603ms): SurfaceView | Preview=1440×1080 | Capture=YUV 1440×1080 | OIS=ON | FPS=[8..30] | ZSL=OFF(forcé) | Attente 1ère trame…
+14:30:53.268 [INFO] [ID:5] Session.onActive
+14:30:53.451 [INFO] [ID:5] SOF #1 (onCaptureStarted +186ms, frame=0, sensorTs=113409574875338)
+14:30:53.502 [INFO] [ID:5] Partial #1 (onCaptureProgressed +214ms, frame=0, keys=15, AF=1, AE=1, AWB=0) [aeAntibandingMode,aeExposureCompensation,aeLock,aeMode,aePrecaptureTrigger,aeState,aeTargetFpsRange,afMode,afState,afTrigger,awbLock,awbMode,awbState,mode,state]
+14:30:53.505 [SUCCESS] [ID:5] Trame complète #1 reçue en 240ms (frame=0, ISO=575, Exp=16.7ms)
+14:30:53.509 [INFO] [ID:5] SOF #2 (onCaptureStarted +244ms, frame=1, sensorTs=113409604882212)
+14:30:53.537 [INFO] [ID:5] Partial #2 (onCaptureProgressed +252ms, frame=1, keys=15, AF=1, AE=1, AWB=0)
+14:30:53.546 [INFO] [ID:5] SOF #3 (onCaptureStarted +282ms, frame=2, sensorTs=113409638222369)
+14:30:53.548 [SUCCESS] [ID:5] Trame complète #2 reçue en 284ms (frame=1, ISO=479, Exp=20.0ms)
+14:30:53.550 [INFO] [ID:5] SOF #4 (onCaptureStarted +286ms, frame=3, sensorTs=113409671562577)
+14:30:53.575 [INFO] [ID:5] Partial #3 (onCaptureProgressed +297ms, frame=2, keys=15, AF=1, AE=1, AWB=0)
+14:30:53.578 [SUCCESS] [ID:5] Trame complète #3 reçue en 313ms (frame=2, ISO=479, Exp=20.0ms)
+14:30:53.600 [INFO] [ID:5] Partial #4 (onCaptureProgressed +316ms, frame=3, keys=15, AF=1, AE=2, AWB=1)
+14:30:53.603 [INFO] [ID:5] SOF #5 (onCaptureStarted +338ms, frame=4, sensorTs=113409704902733)
+14:30:53.633 [INFO] [ID:5] Partial #5 (onCaptureProgressed +348ms, frame=4, keys=15, AF=2, AE=2, AWB=1)
+14:30:53.953 [SUCCESS] [ID:5] Flux validé: 15 trames complètes reçues en 689ms (21.8 fps)
+14:31:01.986 [INFO] [ID:5] Profil ID 5 sélectionné : MIUI 0x8004 (OpMode 32772 (0x8004 MIUI ZSL) + SV 1440×1080 + YUV + FullCrop + Zoom=1 + EarlyPCR=0)
+14:31:01.989 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+14:31:02.343 [INFO] [ID:5] Session.onClosed
+14:31:02.343 [INFO] [ID:5] Fermeture ID 5 terminée en 354ms (stopRep=1ms, abortSkipped=false, abortCap=197ms, devClose=153ms, onClosed=2ms)
+14:31:02.351 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [MIUI 0x8004]…
+14:31:02.370 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=3264×2448
+14:31:02.390 [INFO] [ID:5] Config Session -> SessionConfiguration(opMode=32772(0x8004), sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+14:31:03.076 [ERROR] [ID:5] Session.onConfigureFailed (+684ms, opMode=32772)
+14:31:03.076 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+14:31:03.084 [INFO] [ID:5] Fermeture ID 5 terminée en 8ms (stopRep=0ms, abortSkipped=false, abortCap=0ms, devClose=7ms, onClosed=1ms)
+14:31:03.087 [ERROR] [ID:5] CameraAccessException: CAMERA_ERROR (3): endConfigureLocked:937: Camera 5: Error configuring streams: Broken pipe (-32)
+14:31:05.348 [INFO] [ID:5] Profil ID 5 sélectionné : EISv3 0xF008 (OpMode 61448 (0xF008 EISv3) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:05.466 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [EISv3 0xF008]…
+14:31:05.472 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:07.148 [INFO] [ID:5] Profil ID 5 sélectionné : MIUI 0x8008 (OpMode 32776 (0x8008 Preview) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:07.273 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [MIUI 0x8008]…
+14:31:07.277 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:08.704 [INFO] [ID:5] Profil ID 5 sélectionné : Photo 0x8001 (OpMode 32769 (0x8001 Photo) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:08.831 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Photo 0x8001]…
+14:31:08.837 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:10.832 [INFO] [ID:5] Profil ID 5 sélectionné : LMC 0xF004 (OpMode 61444 (0xF004 EISv2) + SV 1440×1080 + YUV + FullCrop + Zoom=1 + EarlyPCR=0)
+14:31:10.951 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+14:31:10.953 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:12.740 [INFO] [ID:5] Démarrage Auto-Test séquentiel ID 5 (12 profils)…
+14:31:12.744 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+14:31:12.752 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:12.858 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : MIUI 0x8004 (OpMode 32772 (0x8004 MIUI ZSL) + SV 1440×1080 + YUV + FullCrop + Zoom=1 + EarlyPCR=0)
+14:31:12.951 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [MIUI 0x8004]…
+14:31:12.954 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.010 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : EISv3 0xF008 (OpMode 61448 (0xF008 EISv3) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:13.084 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [EISv3 0xF008]…
+14:31:13.090 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.110 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : MIUI 0x8008 (OpMode 32776 (0x8008 Preview) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:13.172 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [MIUI 0x8008]…
+14:31:13.175 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.178 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Photo 0x8001 (OpMode 32769 (0x8001 Photo) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:13.227 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Photo 0x8001]…
+14:31:13.231 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.254 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : FullCrop+Zoom1 (SESSION_REGULAR + SV 1440×1080 seul + FullCrop 3264×2448 + Zoom=1 + AE_REGION + EarlyPCR=0)
+14:31:13.322 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [FullCrop+Zoom1]…
+14:31:13.326 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.377 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : YUV Direct (Sans surface 0x22/UBWC : ImageReader YUV_420_888 2432×1824 direct + FullCrop + OIS OFF)
+14:31:13.430 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [YUV Direct]…
+14:31:13.441 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.459 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Record 2432p (TEMPLATE_RECORD (vidéo sans ZSL) + SV 2432×1824 (SensorMode 1) + FullCrop + OIS OFF + 30fps)
+14:31:13.514 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Record 2432p]…
+14:31:13.519 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.538 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : RAW10+0xF004 (OpMode 61444 + SV 1440×1080 + RAW10(37) 3264×2448 + YUV 1440×1080 + FullCrop)
+14:31:13.591 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [RAW10+0xF004]…
+14:31:13.595 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.614 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Vidéo 0x8010 (OpMode 32784 (0x8010 Vidéo) + TEMPLATE_RECORD + SV 1440×1080 + YUV + FullCrop + OIS OFF)
+14:31:13.667 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Vidéo 0x8010]…
+14:31:13.673 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.675 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Manuel 0x9000 (OpMode 36864 (0x9000 Pro/Manual) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:13.720 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Manuel 0x9000]…
+14:31:13.724 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.775 [INFO] [ID:5] [Auto-Test] Profil ID 5 sélectionné : Nuit 0x800A (OpMode 32778 (0x800A Night) + SV 1440×1080 + YUV + FullCrop + Zoom=1)
+14:31:13.848 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Nuit 0x800A]…
+14:31:13.852 [ERROR] [ID:5] IllegalArgumentException: getCameraCharacteristics:1440: Unable to retrieve camera characteristics for unknown device 5: No such file or directory (-2)
+14:31:13.854 [ERROR] [ID:5] Auto-Test ID 5 terminé : les 12 profils ont tous échoué ou figé. Consultez le fichier log OPTICA/LOG.
+14:31:26.330 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Nuit 0x800A]…
+14:31:26.349 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=3264×2448
+14:31:26.375 [INFO] [ID:5] Config Session -> SessionConfiguration(opMode=32778(0x800A), sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+14:31:26.852 [ERROR] [ID:5] Session.onConfigureFailed (+477ms, opMode=32778)
+14:31:26.854 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+14:31:26.923 [INFO] [ID:5] Fermeture ID 5 terminée en 69ms (stopRep=0ms, abortSkipped=false, abortCap=0ms, devClose=68ms, onClosed=1ms)
+14:31:26.924 [ERROR] [ID:5] IllegalStateException: Configuration de session refusée par le HAL (onConfigureFailed, opMode=32778)
+14:31:28.800 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [Nuit 0x800A]…
+14:31:28.836 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | AF=[0, 1, 2, 3, 4] | AE=[0, 1, 2, 3, 4] | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30] | SessionKeys=android.control.aeTargetFpsRange | RAW10=3264×2448
+14:31:28.863 [INFO] [ID:5] Config Session -> SessionConfiguration(opMode=32778(0x800A), sessionParams=SET) | Outputs=[1:SV(1440×1080 valid=true view=1440x1080), 2:YUV(1440×1080)]
+14:31:29.412 [ERROR] [ID:5] Session.onConfigureFailed (+547ms, opMode=32778)
+14:31:29.414 [INFO] [ID:5] Fermeture ID 5 en cours (stopRepeating/abortCaptures/device.close)…
+14:31:29.461 [INFO] [ID:5] Fermeture ID 5 terminée en 46ms (stopRep=0ms, abortSkipped=false, abortCap=0ms, devClose=45ms, onClosed=1ms)
+14:31:29.462 [ERROR] [ID:5] IllegalStateException: Configuration de session refusée par le HAL (onConfigureFailed, opMode=32778)

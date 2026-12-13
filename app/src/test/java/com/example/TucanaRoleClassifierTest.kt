@@ -278,7 +278,7 @@ class TucanaRoleClassifierTest {
         )
         assertEquals(
             CameraSize(2432, 1824),
-            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.RECORD_TEMPLATE_2432),
+            TucanaRoleClassifier.resolvePreviewSize(node, com.example.camera.model.Tele5xProfile.YUV_DIRECT_NO_0X22),
         )
         assertEquals(
             CameraSize(2432, 1824),
@@ -291,19 +291,16 @@ class TucanaRoleClassifierTest {
     }
 
     @Test
-    fun `exposes distinct isolated diagnostic vectors for ID 5`() {
+    fun `exposes only verified working profiles for ID 5 without crashing opmodes`() {
         val profiles = com.example.camera.model.Tele5xProfile.entries
-        assertEquals(12, profiles.size)
+        assertEquals(5, profiles.size)
         val opModes = profiles.map { it.operatingMode }.toSet()
-        assertTrue(opModes.containsAll(listOf(61444, 32772, 61448, 32776, 32769, 32784, 36864, 32778)))
+        assertTrue(opModes.containsAll(listOf(61444, 61448, 32776, 32769, 0)))
+        assertFalse(opModes.contains(32772))
+        assertFalse(opModes.contains(32778))
         assertTrue(profiles.any { it.yuvOnlyPreview })
         assertTrue(profiles.all { it.forceFullCropRegion })
-        assertTrue(profiles.any { it.requestTemplate == 3 })
         assertTrue(profiles.any { !it.usesSurfaceView })
-        assertTrue(
-            profiles.any {
-                it.captureStreamMode == com.example.camera.model.TeleCaptureStreamMode.RAW10_PLUS_YUV
-            },
-        )
+        assertFalse(profiles.any { it.previewOnly })
     }
 }

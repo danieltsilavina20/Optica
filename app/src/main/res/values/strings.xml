@@ -2,16 +2,17 @@
 <resources>
     <string name="app_name">Optica</string>
     <string name="camera_permission_title">Accès caméra requis</string>
-    <string name="camera_permission_desc">Optica utilise uniquement l\'API Camera2 locale pour tester les capteurs et générer un aperçu et des clichés de diagnostic sur votre Xiaomi Mi Note 10.</string>
+    <string name="camera_permission_desc">Optica utilise uniquement l\'API Camera2 locale pour la prise de vue et la prévisualisation des capteurs de votre appareil.</string>
     <string name="camera_permission_button">Autoriser la caméra</string>
     <string name="camera_permission_settings">Ouvrir les paramètres</string>
-    <string name="capture_shutter_cd">Prendre une photo de test</string>
-    <string name="inspector_open_cd">Inspecteur capteur et journaux</string>
+    <string name="capture_shutter_cd">Prendre une photo</string>
+    <string name="flip_camera_cd">Basculer caméra frontale et arrière</string>
+    <string name="inspector_open_cd">Options et diagnostic matériel</string>
     <string name="grid_toggle_cd">Afficher ou masquer la grille</string>
     <string name="gallery_open_cd">Ouvrir le dernier cliché ou la galerie</string>
     <string name="refresh_cameras_cd">Rescanner les caméras</string>
     <string name="export_report_label">Partager rapport</string>
     <string name="save_report_label">Sauvegarder .txt</string>
     <string name="bind_log_folder_label">Lier sdcard/OPTICA/LOG</string>
-    <string name="retry_camera_label">Réessayer cet ID</string>
+    <string name="retry_camera_label">Réessayer</string>
 </resources>

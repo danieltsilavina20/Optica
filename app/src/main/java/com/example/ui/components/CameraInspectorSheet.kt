@@ -21,11 +21,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -65,6 +67,7 @@ fun CameraInspectorSheet(
     activeLogPath: String,
     isSafLogFolderBound: Boolean,
     onBindLogFolder: () -> Unit,
+    onRescanCameras: () -> Unit,
     onSelectCamera: (String) -> Unit,
     onShareReport: () -> Unit,
     onSaveReportFile: () -> Unit,
@@ -85,21 +88,37 @@ fun CameraInspectorSheet(
                 .fillMaxHeight(0.84f)
                 .navigationBarsPadding(),
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                    .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "Inspecteur Matériel & Logs",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${allCameras.count { it.supportsPreview }} avec aperçu / ${allCameras.size} IDs HAL • ${allCameras.count { it.testStatus == CameraTestStatus.STREAMING_OK || it.testStatus == CameraTestStatus.CAPTURE_OK }} validés",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Inspecteur Matériel & Logs",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "${allCameras.count { it.supportsPreview }} avec aperçu / ${allCameras.size} IDs HAL • ${allCameras.count { it.testStatus == CameraTestStatus.STREAMING_OK || it.testStatus == CameraTestStatus.CAPTURE_OK }} validés",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onRescanCameras,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("rescan_cameras_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.refresh_cameras_cd),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
