@@ -150,7 +150,7 @@ fun CameraPreviewSurface(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center,
     ) {
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.5625f
@@ -361,13 +361,25 @@ fun CameraPreviewSurface(
                 )
             }
 
+            var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(transitionBitmap) {
+                if (transitionBitmap != null) {
+                    activeTransitionBmp = transitionBitmap
+                }
+            }
             val transitionAlpha by animateFloatAsState(
                 targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 220),
+                animationSpec = tween(durationMillis = 130),
+                finishedListener = { finalAlpha ->
+                    if (finalAlpha <= 0.01f && transitionBitmap == null) {
+                        activeTransitionBmp = null
+                    }
+                },
                 label = "lens_transition_alpha",
             )
-            if (transitionBitmap != null && transitionAlpha > 0.01f) {
-                val transImage = remember(transitionBitmap) { transitionBitmap.asImageBitmap() }
+            val bmpToRender = transitionBitmap ?: activeTransitionBmp
+            if (bmpToRender != null && transitionAlpha > 0.01f) {
+                val transImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
                 Image(
                     bitmap = transImage,
                     contentDescription = null,

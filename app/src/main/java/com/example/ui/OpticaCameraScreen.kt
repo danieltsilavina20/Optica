@@ -21,6 +21,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -108,7 +111,7 @@ import com.example.camera.model.SessionVisualState
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
 import com.example.ui.components.MiuiContinuousZoomDeck
-import com.example.ui.components.OpticaSettingsSheet
+import com.example.ui.components.OpticaSettingsScreen
 import com.example.ui.components.PortraitApertureControlBar
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
@@ -194,7 +197,7 @@ fun OpticaCameraScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         if (!uiState.hasCameraPermission) {
             CameraPermissionGate(
@@ -267,8 +270,12 @@ fun OpticaCameraScreen(
             )
         }
 
-        if (uiState.showSettingsSheet) {
-            OpticaSettingsSheet(
+        AnimatedVisibility(
+            visible = uiState.showSettingsSheet,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+        ) {
+            OpticaSettingsScreen(
                 settings = uiState.userSettings,
                 activeCameraSupportsRaw = uiState.selectedCamera?.supportsRaw == true,
                 activeLogPath = uiState.activeLogPath,
@@ -279,7 +286,7 @@ fun OpticaCameraScreen(
                 onSelectVideoResolution = viewModel::setVideoResolution,
                 onToggleGrid = viewModel::toggleGrid,
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
-                onDismiss = { viewModel.setSettingsOpen(false) },
+                onClose = { viewModel.setSettingsOpen(false) },
             )
         }
 
@@ -348,7 +355,7 @@ private fun OpticaViewfinderWorkspace(
     LaunchedEffect(isOpening, uiState.selectedCameraId) {
         if (isOpening) {
             showDelayedOpening = false
-            delay(420L)
+            delay(1150L)
             showDelayedOpening = true
         } else {
             showDelayedOpening = false
@@ -404,7 +411,7 @@ private fun OpticaViewfinderWorkspace(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Layer 2: Status / Recording / Night / Error overlays
+        // Layer 2: Status / Recording / Portrait / Night / Error overlays
         val session = uiState.sessionState
         if (session is SessionVisualState.Recording) {
             RecordingTimerPill(
@@ -417,8 +424,12 @@ private fun OpticaViewfinderWorkspace(
         } else if (session is SessionVisualState.NightProcessing) {
             NightProcessingPill(
                 progress = session.progress,
-                modifier = Modifier
-                    .align(Alignment.Center),
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (session is SessionVisualState.PortraitProcessing) {
+            PortraitProcessingPill(
+                stepLabel = session.stepLabel,
+                modifier = Modifier.align(Alignment.Center),
             )
         }
 
@@ -570,6 +581,7 @@ private fun OpticaViewfinderWorkspace(
                 lastCapturedPhoto = uiState.lastCapturedPhoto,
                 canUseShutter = uiState.canUseShutter,
                 isCapturing = session is SessionVisualState.Capturing ||
+                    session is SessionVisualState.PortraitProcessing ||
                     session is SessionVisualState.NightProcessing,
                 isRecording = session is SessionVisualState.Recording,
                 hasFrontCamera = uiState.hasFrontCamera,
@@ -607,26 +619,19 @@ private fun MiuiTranslucentTopBar(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val barTint = if (isDarkTheme) Color(0xFF0A0A0D) else Color(0xFFF6F6F9)
+    val barTint = if (isDarkTheme) Color(0xFF0C0C10) else Color(0xFFF6F6F9)
     val iconTint = if (isDarkTheme) Color.White else Color(0xFF141418)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        barTint.copy(alpha = if (isDarkTheme) 0.62f else 0.80f),
-                        barTint.copy(alpha = if (isDarkTheme) 0.42f else 0.62f),
-                        Color.Transparent,
-                    ),
-                ),
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .background(barTint.copy(alpha = if (isDarkTheme) 0.56f else 0.78f)),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -723,6 +728,10 @@ private fun MiuiTranslucentTopBar(
                 }
             }
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = iconTint.copy(alpha = 0.08f),
+        )
     }
 }
 
@@ -741,25 +750,22 @@ private fun MiuiTranslucentBottomDeck(
     onOpenGallery: () -> Unit,
     onToggleFrontCamera: () -> Unit,
 ) {
-    val deckBase = if (isDarkTheme) Color(0xFF0A0A0D) else Color(0xFFF6F6F9)
+    val deckBase = if (isDarkTheme) Color(0xFF0C0C10) else Color(0xFFF6F6F9)
     val textColor = if (isDarkTheme) Color.White else Color(0xFF141418)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        deckBase.copy(alpha = if (isDarkTheme) 0.56f else 0.78f),
-                        deckBase.copy(alpha = if (isDarkTheme) 0.72f else 0.88f),
-                    ),
-                ),
-            )
+            .background(deckBase.copy(alpha = if (isDarkTheme) 0.60f else 0.84f))
             .navigationBarsPadding()
-            .padding(top = 8.dp, bottom = 18.dp),
+            .padding(bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = textColor.copy(alpha = 0.08f),
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
         // Horizontal MIUI/iOS Camera Mode Strip
         LazyRow(
             modifier = Modifier
@@ -900,6 +906,37 @@ private fun NightProcessingPill(
             )
             Text(
                 text = "Pose longue Nuit…",
+                color = Color.White,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PortraitProcessingPill(
+    stepLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color(0xFF101014).copy(alpha = 0.80f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 2.5.dp,
+            )
+            Text(
+                text = stepLabel,
                 color = Color.White,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,

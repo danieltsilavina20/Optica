@@ -411,7 +411,7 @@ class TucanaCameraController(
 
         val closedPrevious = closeInternalLocked(onLog)
         if (closedPrevious) {
-            delay(130L)
+            delay(if (tele5xProfile != null) 95L else 40L)
         }
 
         val previewSize = if (options.cameraMode == OpticaCameraMode.VIDEO && tele5xProfile == null) {
@@ -638,7 +638,7 @@ class TucanaCameraController(
             }
             activeImageReader = imageReader
 
-            // Portrait live segmentation reader (small 4:3 YUV stream for ~18-20fps ML Kit bokeh preview)
+            // Portrait live segmentation reader (YUV stream for crisp transparent-subject bokeh overlay)
             var portraitAnalysisReader: ImageReader? = null
             if (options.cameraMode == OpticaCameraMode.PORTRAIT && tele5xProfile == null && !yuvOnlyPreview) {
                 val pSize = TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 640, CameraSize(640, 480))
@@ -656,7 +656,7 @@ class TucanaCameraController(
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                if (now - lastPortraitTickMs.get() < 55L ||
+                                if (now - lastPortraitTickMs.get() < 65L ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
                                     return@setOnImageAvailableListener
@@ -674,21 +674,19 @@ class TucanaCameraController(
                                         if (generation.get() == currentGen) {
                                             val previewBmp = decodeNv21PortraitAnalysisBitmap(nv21, w, h, rot, isFront)
                                             if (previewBmp != null && generation.get() == currentGen) {
-                                                val bokehBmp = portraitBokehProcessor.processLivePreviewFrame(
+                                                val bokehOverlay = portraitBokehProcessor.processLivePreviewOverlay(
                                                     sourceBitmap = previewBmp,
                                                     apertureFStop = fStop,
                                                     focusNormX = fx,
                                                     focusNormY = fy,
                                                 )
-                                                if (bokehBmp !== previewBmp) {
-                                                    previewBmp.recycle()
-                                                }
-                                                if (bokehBmp != null && generation.get() == currentGen &&
+                                                previewBmp.recycle()
+                                                if (generation.get() == currentGen &&
                                                     activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT
                                                 ) {
-                                                    activePortraitBitmapCallback?.invoke(bokehBmp)
+                                                    activePortraitBitmapCallback?.invoke(bokehOverlay)
                                                 } else {
-                                                    bokehBmp?.recycle()
+                                                    bokehOverlay?.recycle()
                                                 }
                                             } else {
                                                 previewBmp?.recycle()
@@ -968,6 +966,7 @@ class TucanaCameraController(
         outputFormat: OpticaOutputFormat,
         portraitApertureFStop: Float,
         onNightProgress: (Float) -> Unit = {},
+        onPortraitStage: (String) -> Unit = {},
         onLog: (SessionLogEntry) -> Unit,
     ): Result<CapturedPhoto> = cameraMutex.withLock {
         val device = activeDevice
@@ -1184,6 +1183,7 @@ class TucanaCameraController(
                             apertureFStop = portraitApertureFStop,
                             focusNormX = fx,
                             focusNormY = fy,
+                            onStage = onPortraitStage,
                         ).also { if (it !== oriented) oriented.recycle() }
                     } else {
                         oriented
@@ -1719,10 +1719,10 @@ class TucanaCameraController(
     ): Bitmap? = runCatching {
         val baos = ByteArrayOutputStream()
         YuvImage(nv21, ImageFormat.NV21, width, height, null)
-            .compressToJpeg(Rect(0, 0, width, height), 82, baos)
+            .compressToJpeg(Rect(0, 0, width, height), 85, baos)
         val jpegBytes = baos.toByteArray()
         val opts = BitmapFactory.Options().apply {
-            inSampleSize = if (width >= 600) 2 else 1
+            inSampleSize = if (width >= 1000) 2 else 1
         }
         val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts) ?: return null
         val matrix = Matrix().apply {

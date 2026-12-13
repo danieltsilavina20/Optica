@@ -317,6 +317,7 @@ sealed interface SessionVisualState {
     data class Opening(val cameraId: String) : SessionVisualState
     data class Streaming(val cameraId: String, val previewSize: CameraSize) : SessionVisualState
     data class Capturing(val cameraId: String) : SessionVisualState
+    data class PortraitProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
     data class NightProcessing(val cameraId: String, val progress: Float) : SessionVisualState
     data class Recording(val cameraId: String, val previewSize: CameraSize, val elapsedSec: Long) : SessionVisualState
     data class Error(val cameraId: String, val title: String, val detail: String) : SessionVisualState
