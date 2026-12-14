@@ -414,15 +414,12 @@ class TucanaCameraController(
             delay(if (tele5xProfile != null) 95L else 40L)
         }
 
-        val previewSize = if (options.cameraMode == OpticaCameraMode.VIDEO && tele5xProfile == null) {
-            val targetVid = TucanaRoleClassifier.selectVideoSizeForSettings(node.availableVideoSizes, options.videoResolution)
-            val sixteenByNinePreview = node.availablePreviewSizes.firstOrNull {
-                it.width <= 1920 && kotlin.math.abs(it.aspectRatio - targetVid.aspectRatio) <= 0.08f
-            }
-            sixteenByNinePreview ?: TucanaRoleClassifier.resolvePreviewSize(node, null)
-        } else {
-            TucanaRoleClassifier.resolvePreviewSize(node, tele5xProfile)
-        }
+        val previewSize = TucanaRoleClassifier.resolvePreviewSizeForSession(
+            node = node,
+            tele5xProfile = tele5xProfile,
+            cameraMode = options.cameraMode,
+            videoResolution = options.videoResolution,
+        )
 
         val captureMode = tele5xProfile?.captureStreamMode
         val yuvOnlyPreview = tele5xProfile?.yuvOnlyPreview == true
@@ -454,7 +451,7 @@ class TucanaCameraController(
                 TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableJpegSizes, 3264, node.selectedCaptureSize ?: previewSize)
             null -> {
                 if (options.cameraMode == OpticaCameraMode.PRO_108MP && node.id == "0") {
-                    node.availableJpegSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                    TucanaRoleClassifier.selectSafeJpegSize(node.availableJpegSizes)
                         ?: node.selectedCaptureSize ?: previewSize
                 } else {
                     TucanaRoleClassifier.selectCaptureSizeForSettings(
@@ -707,13 +704,13 @@ class TucanaCameraController(
             }
             activePortraitAnalysisReader = portraitAnalysisReader
 
-            // Optional RAW_SENSOR ImageReader when RAW/DNG or 108MP output is requested on supported sensors
+            // Optional RAW_SENSOR ImageReader only in standard PHOTO mode when explicitly requested by user
             var rawReader: ImageReader? = null
             val wantsRawOutput = tele5xProfile == null &&
                 node.supportsRaw &&
                 node.availableRawSensorSizes.isNotEmpty() &&
-                (options.outputFormat != OpticaOutputFormat.JPEG ||
-                    (options.cameraMode == OpticaCameraMode.PRO_108MP && node.id == "0"))
+                options.cameraMode == OpticaCameraMode.PHOTO &&
+                options.outputFormat != OpticaOutputFormat.JPEG
             if (wantsRawOutput) {
                 val rawSize = node.availableRawSensorSizes.first()
                 rawReader = runCatching {
@@ -1070,7 +1067,7 @@ class TucanaCameraController(
                     captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
                 }
                 if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
-                    captureBuilder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                    captureBuilder.set(CaptureRequest.JPEG_QUALITY, if (cameraMode == OpticaCameraMode.PRO_108MP) 97.toByte() else 95.toByte())
                 }
 
                 val captureCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -1144,16 +1141,25 @@ class TucanaCameraController(
                     timeoutMs = primaryTimeout,
                 )
             } catch (primaryErr: Throwable) {
-                if (reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile?.yuvOnlyPreview != true) {
-                    onLog(logEntry(node.id, LogLevel.WARN, "Capture STILL fallback -> TEMPLATE_PREVIEW (${primaryErr.message})"))
-                    val fallbackTargets = listOfNotNull(activePreviewSurface, reader.surface).distinct()
-                    runCaptureAttempt(
-                        template = CameraDevice.TEMPLATE_PREVIEW,
-                        targets = fallbackTargets,
-                        timeoutMs = 3500L,
-                    )
-                } else {
-                    throw primaryErr
+                when {
+                    wantsRaw && rawReader != null -> {
+                        onLog(logEntry(node.id, LogLevel.WARN, "Capture RAW+JPEG échouée -> repli JPEG seul (${primaryErr.message})"))
+                        runCaptureAttempt(
+                            template = CameraDevice.TEMPLATE_STILL_CAPTURE,
+                            targets = listOf(reader.surface),
+                            timeoutMs = 5500L,
+                        )
+                    }
+                    reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile?.yuvOnlyPreview != true -> {
+                        onLog(logEntry(node.id, LogLevel.WARN, "Capture STILL fallback -> TEMPLATE_PREVIEW (${primaryErr.message})"))
+                        val fallbackTargets = listOfNotNull(activePreviewSurface, reader.surface).distinct()
+                        runCaptureAttempt(
+                            template = CameraDevice.TEMPLATE_PREVIEW,
+                            targets = fallbackTargets,
+                            timeoutMs = 3500L,
+                        )
+                    }
+                    else -> throw primaryErr
                 }
             } finally {
                 pendingCaptureDeferred = null

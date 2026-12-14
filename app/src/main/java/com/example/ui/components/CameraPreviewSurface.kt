@@ -6,10 +6,14 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,10 +64,17 @@ import com.example.camera.model.CameraSize
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import kotlinx.coroutines.delay
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 private val surfaceTokenGenerator = AtomicLong(0L)
+
+private val pixelCopyHandler: Handler by lazy {
+    val thread = HandlerThread("OpticaPixelCopy").apply { start() }
+    Handler(thread.looper)
+}
 
 @Composable
 fun CameraPreviewSurface(
@@ -87,10 +98,11 @@ fun CameraPreviewSurface(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val displayRotation = remember(previewSize) { currentDisplayRotation(context) }
+    val displayRotation = currentDisplayRotation(context)
     val latestOnAvailable by rememberUpdatedState(onSurfaceAvailable)
     val latestOnDestroyed by rememberUpdatedState(onSurfaceDestroyed)
     val latestPreviewSize by rememberUpdatedState(previewSize)
+    val latestDisplayRotation by rememberUpdatedState(displayRotation)
     val latestOnPinchZoom by rememberUpdatedState(onPinchZoomScale)
 
     var flashVisible by remember { mutableStateOf(false) }
@@ -116,11 +128,12 @@ fun CameraPreviewSurface(
     }
 
     var textureViewRef by remember(surfaceKey) { mutableStateOf<TextureView?>(null) }
+    var surfaceViewRef by remember(surfaceKey) { mutableStateOf<SurfaceView?>(null) }
 
-    DisposableEffect(surfaceKey, useSurfaceView, textureViewRef) {
+    DisposableEffect(surfaceKey, useSurfaceView, textureViewRef, surfaceViewRef, yuvFallbackBitmap) {
         val provider: () -> Bitmap? = {
             if (useSurfaceView) {
-                yuvFallbackBitmap
+                yuvFallbackBitmap ?: captureSurfaceViewSnapshot(surfaceViewRef)
             } else {
                 runCatching {
                     val tv = textureViewRef
@@ -150,21 +163,21 @@ fun CameraPreviewSurface(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.5625f
         val isLandscapeDisplay = displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270
 
         val desiredFrameAspect: Float = when {
-            cameraMode == OpticaCameraMode.VIDEO && aspectRatio != OpticaAspectRatio.FULL_SCREEN ->
-                if (isLandscapeDisplay) 16f / 9f else 9f / 16f
             aspectRatio == OpticaAspectRatio.FULL_SCREEN ->
                 containerAspect
+            cameraMode == OpticaCameraMode.VIDEO ->
+                if (isLandscapeDisplay) 16f / 9f else 9f / 16f
             aspectRatio == OpticaAspectRatio.RATIO_16_9 ->
                 if (isLandscapeDisplay) 16f / 9f else 9f / 16f
             else ->
-                bufferAspect
+                if (isLandscapeDisplay) 4f / 3f else 3f / 4f
         }
 
         val frameModifier = if (aspectRatio == OpticaAspectRatio.FULL_SCREEN) {
@@ -233,6 +246,7 @@ fun CameraPreviewSurface(
                             modifier = svModifier,
                             factory = { ctx ->
                                 SurfaceView(ctx).apply {
+                                    surfaceViewRef = this
                                     latestPreviewSize?.let { size ->
                                         if (size.width > 0 && size.height > 0) {
                                             holder.setFixedSize(size.width, size.height)
@@ -278,6 +292,7 @@ fun CameraPreviewSurface(
                                 }
                             },
                             update = { sv ->
+                                surfaceViewRef = sv
                                 previewSize?.let { size ->
                                     if (size.width > 0 && size.height > 0) {
                                         sv.holder.setFixedSize(size.width, size.height)
@@ -292,13 +307,32 @@ fun CameraPreviewSurface(
                         factory = { ctx ->
                             TextureView(ctx).apply {
                                 textureViewRef = this
+                                addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                                    val w = right - left
+                                    val h = bottom - top
+                                    if (w > 0 && h > 0) {
+                                        configureTextureTransform(
+                                            v as TextureView,
+                                            w,
+                                            h,
+                                            latestPreviewSize,
+                                            latestDisplayRotation,
+                                        )
+                                    }
+                                }
                                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                     override fun onSurfaceTextureAvailable(
                                         surface: SurfaceTexture,
                                         width: Int,
                                         height: Int,
                                     ) {
-                                        configureTextureTransform(this@apply, width, height, latestPreviewSize, displayRotation)
+                                        configureTextureTransform(
+                                            this@apply,
+                                            width,
+                                            height,
+                                            latestPreviewSize,
+                                            latestDisplayRotation,
+                                        )
                                         latestOnAvailable(
                                             PreviewSurfaceHandle(
                                                 token = viewToken,
@@ -319,7 +353,13 @@ fun CameraPreviewSurface(
                                         width: Int,
                                         height: Int,
                                     ) {
-                                        configureTextureTransform(this@apply, width, height, latestPreviewSize, displayRotation)
+                                        configureTextureTransform(
+                                            this@apply,
+                                            width,
+                                            height,
+                                            latestPreviewSize,
+                                            latestDisplayRotation,
+                                        )
                                     }
 
                                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -369,13 +409,18 @@ fun CameraPreviewSurface(
             }
             val transitionAlpha by animateFloatAsState(
                 targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 130),
+                animationSpec = tween(durationMillis = 220),
                 finishedListener = { finalAlpha ->
                     if (finalAlpha <= 0.01f && transitionBitmap == null) {
                         activeTransitionBmp = null
                     }
                 },
                 label = "lens_transition_alpha",
+            )
+            val transitionScale by animateFloatAsState(
+                targetValue = if (transitionBitmap != null) 1.0f else 1.025f,
+                animationSpec = tween(durationMillis = 220),
+                label = "lens_transition_scale",
             )
             val bmpToRender = transitionBitmap ?: activeTransitionBmp
             if (bmpToRender != null && transitionAlpha > 0.01f) {
@@ -386,7 +431,11 @@ fun CameraPreviewSurface(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = transitionAlpha },
+                        .graphicsLayer {
+                            alpha = transitionAlpha
+                            scaleX = transitionScale
+                            scaleY = transitionScale
+                        },
                 )
             }
 
@@ -415,6 +464,32 @@ fun CameraPreviewSurface(
             }
         }
     }
+}
+
+private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
+    if (sv == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
+    if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
+    return runCatching {
+        val w = (sv.width / 2).coerceIn(160, 720)
+        val h = (sv.height / 2).coerceIn(160, 1280)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val latch = CountDownLatch(1)
+        var ok = false
+        PixelCopy.request(
+            sv,
+            bmp,
+            { result ->
+                ok = (result == PixelCopy.SUCCESS)
+                latch.countDown()
+            },
+            pixelCopyHandler,
+        )
+        latch.await(90L, TimeUnit.MILLISECONDS)
+        if (ok) bmp else {
+            bmp.recycle()
+            null
+        }
+    }.getOrNull()
 }
 
 @Composable
@@ -478,7 +553,7 @@ private fun configureTextureTransform(
     previewSize: CameraSize?,
     displayRotation: Int,
 ) {
-    if (viewWidth <= 0 || viewHeight <= 0 || previewSize == null || previewSize.height <= 0) return
+    if (viewWidth <= 0 || viewHeight <= 0 || previewSize == null || previewSize.height <= 0 || previewSize.width <= 0) return
     val matrix = Matrix()
     val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
     val centerX = viewRect.centerX()
@@ -495,10 +570,10 @@ private fun configureTextureTransform(
         matrix.postScale(scale, scale, centerX, centerY)
         matrix.postRotate(90f * (displayRotation - 2), centerX, centerY)
     } else {
-        // Portrait orientation (ROTATION_0 / ROTATION_180): apply CenterCrop scaling when view aspect differs from 4:3 buffer
+        // Portrait orientation (ROTATION_0 / ROTATION_180): exact CenterCrop preserving 1:1 pixel ratio
         val bufferPortraitAspect = previewSize.height.toFloat() / previewSize.width.toFloat()
         val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
-        if (abs(bufferPortraitAspect - viewAspect) > 0.01f) {
+        if (abs(bufferPortraitAspect - viewAspect) > 0.008f) {
             val scaleX = if (bufferPortraitAspect > viewAspect) bufferPortraitAspect / viewAspect else 1f
             val scaleY = if (bufferPortraitAspect < viewAspect) viewAspect / bufferPortraitAspect else 1f
             matrix.setScale(scaleX, scaleY, centerX, centerY)

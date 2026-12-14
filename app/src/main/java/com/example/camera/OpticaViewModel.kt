@@ -65,12 +65,15 @@ data class OpticaUiState(
     val flashMode: OpticaFlashMode = OpticaFlashMode.OFF,
     val globalZoom: Float = 1.0f,
     val isZoomRulerExpanded: Boolean = false,
+    val isZoomActive: Boolean = false,
+    val showModesDrawer: Boolean = false,
     val userSettings: OpticaUserSettings = OpticaUserSettings(),
     val yuvFallbackBitmap: Bitmap? = null,
     val portraitBokehBitmap: Bitmap? = null,
     val transitionBitmap: Bitmap? = null,
     val isClosingHal: Boolean = false,
     val sessionState: SessionVisualState = SessionVisualState.Idle,
+    val activeSessionPreviewSize: CameraSize? = null,
     val telemetry: LiveTelemetry = LiveTelemetry(),
     val isPipelineStalled: Boolean = false,
     val logs: List<SessionLogEntry> = emptyList(),
@@ -98,11 +101,20 @@ data class OpticaUiState(
     val effectivePreviewSize: CameraSize?
         get() {
             val cam = selectedCamera ?: return null
-            return if (cam.id == "5") {
-                TucanaRoleClassifier.resolvePreviewSize(cam, tele5xProfile)
-            } else {
-                cam.selectedPreviewSize
+            val sessionMatch = activeSessionPreviewSize
+            if (sessionMatch != null &&
+                ((sessionState is SessionVisualState.Streaming && sessionState.cameraId == cam.id) ||
+                    (sessionState is SessionVisualState.Recording && sessionState.cameraId == cam.id))
+            ) {
+                return sessionMatch
             }
+            val profile = if (cam.id == "5") tele5xProfile else null
+            return TucanaRoleClassifier.resolvePreviewSizeForSession(
+                node = cam,
+                tele5xProfile = profile,
+                cameraMode = cameraMode,
+                videoResolution = userSettings.videoResolution,
+            ) ?: cam.selectedPreviewSize
         }
 
     val previewableCameras: List<CameraNodeInfo>
@@ -152,9 +164,9 @@ data class OpticaUiState(
     val minGlobalZoom: Float
         get() = when {
             isFrontCameraSelected -> 1.0f
-            selectedCameraId == "4" -> 1.0f
             cameraMode == OpticaCameraMode.PRO_108MP -> 1.0f
             cameraMode == OpticaCameraMode.PORTRAIT -> 1.0f
+            rearLenses.any { it.id == "4" } -> MACRO_ZOOM_VALUE
             rearLenses.any { it.id == "3" } -> 0.6f
             else -> 1.0f
         }
@@ -162,7 +174,6 @@ data class OpticaUiState(
     val maxGlobalZoom: Float
         get() = when {
             isFrontCameraSelected -> (selectedCamera?.zoomRatioRange?.second ?: 2.0f).coerceIn(1.5f, 2.5f)
-            selectedCameraId == "4" -> 2.0f
             cameraMode == OpticaCameraMode.PRO_108MP -> 10.0f
             cameraMode == OpticaCameraMode.PORTRAIT -> if (rearLenses.any { it.id == "2" }) 4.0f else 2.5f
             rearLenses.any { it.id == "5" } -> 50.0f
@@ -170,14 +181,20 @@ data class OpticaUiState(
             else -> 10.0f
         }
 
+    val isMacroZoomActive: Boolean
+        get() = !isFrontCameraSelected &&
+            (selectedCameraId == "4" || (rearLenses.any { it.id == "4" } && globalZoom < 0.49f))
+
     companion object {
-        private val REAR_LENS_DISPLAY_ORDER = listOf("3", "0", "2", "5", "4")
+        const val MACRO_ZOOM_VALUE = 0.4f
+        private val REAR_LENS_DISPLAY_ORDER = listOf("4", "3", "0", "2", "5")
 
         fun computeSurfaceKey(cameraId: String?, tele5xProfile: Tele5xProfile): String {
             return if (cameraId == "5") "id5_${tele5xProfile.name}" else "std_texture"
         }
 
         fun baseZoomForLens(cameraId: String): Float = when (cameraId) {
+            "4" -> MACRO_ZOOM_VALUE
             "3" -> 0.6f
             "0" -> 1.0f
             "2" -> 2.0f
@@ -220,6 +237,7 @@ class OpticaViewModel(
     private var recordingTimerJob: Job? = null
     private var transitionClearJob: Job? = null
     private var lensSwitchDebounceJob: Job? = null
+    private var zoomIdleCollapseJob: Job? = null
     private var lastSnapshotProvider: (() -> Bitmap?)? = null
 
     init {
@@ -389,22 +407,37 @@ class OpticaViewModel(
         lensSwitchDebounceJob?.cancel()
         val currentState = _uiState.value
         if (currentState.sessionState is SessionVisualState.Recording) return
+        val nextMode = when {
+            currentState.cameraMode == OpticaCameraMode.PRO_108MP && cameraId != "0" -> OpticaCameraMode.PHOTO
+            currentState.cameraMode == OpticaCameraMode.PORTRAIT && cameraId !in setOf("0", "2", "1") -> OpticaCameraMode.PHOTO
+            else -> currentState.cameraMode
+        }
+        val modeChanged = nextMode != currentState.cameraMode
         val targetZoom = OpticaUiState.baseZoomForLens(cameraId)
-        if (cameraId == currentState.selectedCameraId &&
+        if (!modeChanged &&
+            cameraId == currentState.selectedCameraId &&
             (currentState.sessionState is SessionVisualState.Streaming ||
                 currentState.sessionState is SessionVisualState.Opening)
         ) {
             pendingInitialSensorZoom = 1.0f
-            _uiState.update { it.copy(globalZoom = targetZoom) }
+            _uiState.update { it.copy(globalZoom = targetZoom, showModesDrawer = false) }
             controller.updateZoomRatio(1.0f)
             return
         }
         val snapshot = snapshotProvider?.invoke()
-        _uiState.update { it.copy(globalZoom = targetZoom) }
+        _uiState.update {
+            it.copy(
+                cameraMode = nextMode,
+                globalZoom = targetZoom,
+                portraitBokehBitmap = if (modeChanged) null else it.portraitBokehBitmap,
+                showModesDrawer = false,
+            )
+        }
         switchCameraInternal(
             cameraId = cameraId,
             initialSensorZoom = 1.0f,
             transitionSnapshot = snapshot,
+            forceReopenSameCamera = modeChanged,
         )
     }
 
@@ -423,18 +456,23 @@ class OpticaViewModel(
         if (abs(targetZoom - state.globalZoom) < 0.004f) return
 
         val currentId = state.selectedCameraId
-        val activeBase = OpticaUiState.baseZoomForLens(currentId)
+        val activeBase = if (currentId == "4") 0.4f else OpticaUiState.baseZoomForLens(currentId)
         val activeSensorMax = state.selectedCamera?.zoomRatioRange?.second ?: 10f
 
-        // Always update globalZoom & active sensor digital zoom immediately at 60fps for zero-stutter zoom
-        val immediateSensorZoom = (targetZoom / activeBase).coerceIn(1.0f, activeSensorMax)
+        // Smooth 60fps digital continuity on active sensor (Macro stays at 1.0x sensor zoom until exit)
+        val immediateSensorZoom = if (currentId == "4") {
+            1.0f
+        } else {
+            (targetZoom / activeBase).coerceIn(1.0f, activeSensorMax)
+        }
         pendingInitialSensorZoom = immediateSensorZoom
-        _uiState.update { it.copy(globalZoom = targetZoom) }
+        _uiState.update { it.copy(globalZoom = targetZoom, isZoomActive = true) }
         controller.updateZoomRatio(immediateSensorZoom)
+        scheduleZoomIdleCollapse()
 
         if (state.sessionState is SessionVisualState.Recording) return
 
-        val (targetLensId, targetSensorZoom) = resolveLensAndSensorZoom(
+        val (targetLensId, _) = resolveLensAndSensorZoom(
             state = state.copy(globalZoom = targetZoom),
             targetGlobalZoom = targetZoom,
         )
@@ -442,10 +480,10 @@ class OpticaViewModel(
         if (targetLensId == currentId) {
             lensSwitchDebounceJob?.cancel()
         } else {
-            // Debounce optical lens handoff until user settles for 140ms so rapid slides never flicker/stutter
+            // Wait until user settles (320ms) so optical switch never happens mid-gesture
             lensSwitchDebounceJob?.cancel()
             lensSwitchDebounceJob = viewModelScope.launch {
-                delay(140L)
+                delay(320L)
                 val latest = _uiState.value
                 if (latest.sessionState is SessionVisualState.Recording) return@launch
                 val (settledLensId, settledSensorZoom) = resolveLensAndSensorZoom(
@@ -470,12 +508,28 @@ class OpticaViewModel(
     ) {
         val state = _uiState.value
         if (scaleFactor.isNaN() || abs(scaleFactor - 1f) < 0.002f) return
-        val nextZoom = state.globalZoom * scaleFactor
+        val nextZoom = (state.globalZoom * scaleFactor).coerceIn(state.minGlobalZoom, state.maxGlobalZoom)
+        if (!state.isZoomRulerExpanded) {
+            _uiState.update { it.copy(isZoomRulerExpanded = true, isZoomActive = true) }
+        }
         onContinuousZoomChanged(nextZoom, snapshotProvider)
     }
 
     fun setZoomRulerExpanded(expanded: Boolean) {
-        _uiState.update { it.copy(isZoomRulerExpanded = expanded) }
+        _uiState.update { it.copy(isZoomRulerExpanded = expanded, isZoomActive = expanded) }
+        if (expanded) {
+            scheduleZoomIdleCollapse()
+        } else {
+            zoomIdleCollapseJob?.cancel()
+        }
+    }
+
+    private fun scheduleZoomIdleCollapse() {
+        zoomIdleCollapseJob?.cancel()
+        zoomIdleCollapseJob = viewModelScope.launch {
+            delay(1500L)
+            _uiState.update { it.copy(isZoomActive = false, isZoomRulerExpanded = false) }
+        }
     }
 
     private fun resolveLensAndSensorZoom(
@@ -483,13 +537,11 @@ class OpticaViewModel(
         targetGlobalZoom: Float,
     ): Pair<String, Float> {
         val currentId = state.selectedCameraId ?: "0"
-        if (state.isFrontCameraSelected ||
-            currentId == "4" ||
-            state.cameraMode == OpticaCameraMode.PRO_108MP
-        ) {
+        if (state.isFrontCameraSelected || state.cameraMode == OpticaCameraMode.PRO_108MP) {
             return currentId to targetGlobalZoom.coerceAtLeast(1.0f)
         }
 
+        val hasMacro = state.rearLenses.any { it.id == "4" }
         val hasUw = state.rearLenses.any { it.id == "3" }
         val has2x = state.rearLenses.any { it.id == "2" }
         val has5x = state.rearLenses.any { it.id == "5" }
@@ -506,12 +558,15 @@ class OpticaViewModel(
             }
         }
 
-        // Hysteresis boundaries prevent bouncing back and forth across 1x, 2x, 5x
-        val uwThreshold = if (currentId == "3") 0.99f else 0.95f
-        val mainThreshold = if (currentId == "0") 1.99f else 1.92f
-        val tele2xThreshold = if (currentId == "2") 4.95f else 4.82f
+        // Hysteresis thresholds prevent flickering across Macro <-> 0.6x <-> 1x <-> 2x <-> 5x
+        val macroThreshold = if (currentId == "4") 0.52f else 0.48f
+        val uwThreshold = if (currentId == "3") 0.99f else 0.94f
+        val mainThreshold = if (currentId == "0") 2.02f else 1.92f
+        val tele2xThreshold = if (currentId == "2") 5.05f else 4.82f
 
         return when {
+            hasMacro && targetGlobalZoom < macroThreshold ->
+                "4" to 1.0f
             hasUw && targetGlobalZoom < uwThreshold ->
                 "3" to (targetGlobalZoom / 0.6f).coerceAtLeast(1.0f)
             targetGlobalZoom < mainThreshold ->
@@ -575,6 +630,8 @@ class OpticaViewModel(
                 globalZoom = nextZoom,
                 portraitBokehBitmap = null,
                 isZoomRulerExpanded = false,
+                isZoomActive = false,
+                showModesDrawer = false,
             )
         }
         if (canReuseWithoutReopen) {
@@ -589,6 +646,34 @@ class OpticaViewModel(
             transitionSnapshot = snapshot,
             forceReopenSameCamera = true,
         )
+    }
+
+    fun selectMacroShortcut(snapshotProvider: (() -> Bitmap?)? = null) {
+        val state = _uiState.value
+        if (state.sessionState is SessionVisualState.Recording) return
+        val macroNode = state.rearLenses.firstOrNull { it.id == "4" } ?: return
+        _uiState.update {
+            it.copy(
+                cameraMode = if (it.cameraMode == OpticaCameraMode.PORTRAIT || it.cameraMode == OpticaCameraMode.PRO_108MP) {
+                    OpticaCameraMode.PHOTO
+                } else {
+                    it.cameraMode
+                },
+                showModesDrawer = false,
+                globalZoom = OpticaUiState.MACRO_ZOOM_VALUE,
+            )
+        }
+        val snapshot = snapshotProvider?.invoke()
+        switchCameraInternal(
+            cameraId = macroNode.id,
+            initialSensorZoom = 1.0f,
+            transitionSnapshot = snapshot,
+            forceReopenSameCamera = state.cameraMode == OpticaCameraMode.PORTRAIT || state.cameraMode == OpticaCameraMode.PRO_108MP,
+        )
+    }
+
+    fun setModesDrawerOpen(open: Boolean) {
+        _uiState.update { it.copy(showModesDrawer = open) }
     }
 
     private fun switchCameraInternal(
@@ -683,7 +768,7 @@ class OpticaViewModel(
         val previousClose = closeJob
         closingBadgeJob?.cancel()
         closingBadgeJob = viewModelScope.launch {
-            delay(750L)
+            delay(2600L)
             _uiState.update { it.copy(isClosingHal = true) }
         }
         closeJob = viewModelScope.launch(Dispatchers.IO) {
@@ -772,7 +857,7 @@ class OpticaViewModel(
                             tele5xWorkingProfile = profileForNode
                             prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
                         }
-                        if (telemetry.completedFrames >= 1L && _uiState.value.transitionBitmap != null) {
+                        if (telemetry.completedFrames >= 3L && _uiState.value.transitionBitmap != null) {
                             scheduleClearTransitionSnapshot()
                         }
                         _uiState.update { state ->
@@ -784,13 +869,25 @@ class OpticaViewModel(
                         }
                     },
                     onSessionState = { visualState ->
-                        _uiState.update { it.copy(sessionState = visualState, isClosingHal = false) }
+                        _uiState.update { state ->
+                            val newSize = when (visualState) {
+                                is SessionVisualState.Streaming -> visualState.previewSize
+                                is SessionVisualState.Recording -> visualState.previewSize
+                                else -> state.activeSessionPreviewSize
+                            }
+                            state.copy(
+                                sessionState = visualState,
+                                activeSessionPreviewSize = newSize,
+                                isClosingHal = false,
+                            )
+                        }
                     },
                     onLog = { entry -> appendLog(entry) },
                 )
             }
 
-            result.onSuccess { (openGen, _) ->
+            result.onSuccess { (openGen, openPreviewSize) ->
+                _uiState.update { it.copy(activeSessionPreviewSize = openPreviewSize) }
                 val existingStatus = _uiState.value.cameras.firstOrNull { it.id == cameraId }?.testStatus
                 val nextStatus = if (existingStatus == CameraTestStatus.CAPTURE_OK) {
                     CameraTestStatus.CAPTURE_OK
@@ -799,6 +896,14 @@ class OpticaViewModel(
                 }
                 updateNodeStatus(cameraId, nextStatus, error = null)
                 startFrameStallWatchdog(cameraId, openGen, profileForNode)
+                if (_uiState.value.transitionBitmap != null) {
+                    viewModelScope.launch {
+                        delay(260L)
+                        if (_uiState.value.transitionBitmap != null) {
+                            scheduleClearTransitionSnapshot(immediate = true)
+                        }
+                    }
+                }
             }.onFailure { err ->
                 if (err is CancellationException) return@onFailure
                 scheduleClearTransitionSnapshot(immediate = true)
@@ -818,7 +923,7 @@ class OpticaViewModel(
         if (transitionClearJob?.isActive == true && !immediate) return
         transitionClearJob?.cancel()
         transitionClearJob = viewModelScope.launch {
-            if (!immediate) delay(35L)
+            if (!immediate) delay(25L)
             _uiState.update { it.copy(transitionBitmap = null) }
         }
     }
@@ -1260,6 +1365,7 @@ class OpticaViewModel(
     private fun nowTimestamp(): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
 
     override fun onCleared() {
+        zoomIdleCollapseJob?.cancel()
         lensSwitchDebounceJob?.cancel()
         recordingTimerJob?.cancel()
         transitionClearJob?.cancel()

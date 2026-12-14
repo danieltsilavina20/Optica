@@ -222,6 +222,25 @@ object TucanaRoleClassifier {
         return node.selectedPreviewSize
     }
 
+    fun resolvePreviewSizeForSession(
+        node: CameraNodeInfo,
+        tele5xProfile: com.example.camera.model.Tele5xProfile?,
+        cameraMode: com.example.camera.model.OpticaCameraMode,
+        videoResolution: com.example.camera.model.OpticaVideoResolution,
+    ): CameraSize? {
+        if (tele5xProfile != null) {
+            return resolvePreviewSize(node, tele5xProfile)
+        }
+        if (cameraMode == com.example.camera.model.OpticaCameraMode.VIDEO && node.availablePreviewSizes.isNotEmpty()) {
+            val targetVid = selectVideoSizeForSettings(node.availableVideoSizes, videoResolution)
+            val matchedVideoPreview = node.availablePreviewSizes
+                .filter { it.width <= 1920 && abs(it.aspectRatio - targetVid.aspectRatio) <= 0.08f }
+                .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            if (matchedVideoPreview != null) return matchedVideoPreview
+        }
+        return resolvePreviewSize(node, null)
+    }
+
     fun resolveSizeByMaxWidth(
         sizes: List<CameraSize>,
         maxWidth: Int,

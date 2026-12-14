@@ -367,9 +367,76 @@ class TucanaRoleClassifierTest {
 
     @Test
     fun `maps continuous zoom base factors accurately across tucana lenses`() {
+        assertEquals(0.4f, com.example.camera.OpticaUiState.baseZoomForLens("4"), 0.01f)
         assertEquals(0.6f, com.example.camera.OpticaUiState.baseZoomForLens("3"), 0.01f)
         assertEquals(1.0f, com.example.camera.OpticaUiState.baseZoomForLens("0"), 0.01f)
         assertEquals(2.0f, com.example.camera.OpticaUiState.baseZoomForLens("2"), 0.01f)
         assertEquals(5.0f, com.example.camera.OpticaUiState.baseZoomForLens("5"), 0.01f)
+    }
+
+    @Test
+    fun `resolves 16_9 preview for video mode without stretching and 4_3 for photo`() {
+        val previewSizes = listOf(
+            CameraSize(1920, 1080),
+            CameraSize(1600, 1200),
+            CameraSize(1440, 1080),
+            CameraSize(1280, 720),
+        )
+        val videoSizes = listOf(
+            CameraSize(3840, 2160),
+            CameraSize(1920, 1080),
+            CameraSize(1280, 720),
+        )
+        val mainNode = com.example.camera.model.CameraNodeInfo(
+            id = "0",
+            inPublicList = true,
+            shortBadge = "1x",
+            displayName = "Principal 108MP",
+            tucanaHint = "s5khmx",
+            facing = CameraFacingKind.BACK,
+            hardwareLevel = "LEVEL_3",
+            focalLengthsMm = listOf(6.74f),
+            apertures = listOf(1.69f),
+            sensorOrientation = 90,
+            activeArrayWidth = 6016,
+            activeArrayHeight = 4512,
+            minFocusDistance = 10f,
+            hasOis = true,
+            supportsZslControl = true,
+            supportsRaw = true,
+            isLogicalMultiCamera = false,
+            physicalCameraIds = emptyList(),
+            maxDigitalZoom = 10f,
+            zoomRatioRange = 1f to 10f,
+            selectedPreviewSize = CameraSize(1600, 1200),
+            selectedCaptureSize = CameraSize(6016, 4512),
+            availablePreviewSizes = previewSizes,
+            availableJpegSizes = listOf(CameraSize(6016, 4512)),
+            availableVideoSizes = videoSizes,
+            capabilities = listOf("BACKWARD_COMPATIBLE"),
+            availableAfModes = listOf(0, 1, 4),
+            availableAeModes = listOf(1),
+            vendorKeyCount = 0,
+            vendorKeySample = emptyList(),
+        )
+
+        assertEquals(
+            CameraSize(1920, 1080),
+            TucanaRoleClassifier.resolvePreviewSizeForSession(
+                node = mainNode,
+                tele5xProfile = null,
+                cameraMode = com.example.camera.model.OpticaCameraMode.VIDEO,
+                videoResolution = com.example.camera.model.OpticaVideoResolution.FHD_1080P,
+            ),
+        )
+        assertEquals(
+            CameraSize(1600, 1200),
+            TucanaRoleClassifier.resolvePreviewSizeForSession(
+                node = mainNode,
+                tele5xProfile = null,
+                cameraMode = com.example.camera.model.OpticaCameraMode.PHOTO,
+                videoResolution = com.example.camera.model.OpticaVideoResolution.FHD_1080P,
+            ),
+        )
     }
 }

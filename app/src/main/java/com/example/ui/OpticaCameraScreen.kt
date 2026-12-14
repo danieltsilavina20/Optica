@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,21 +23,27 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,17 +51,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GridOff
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.HdrStrong
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Portrait
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashAuto
@@ -64,7 +79,6 @@ import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +89,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,16 +97,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -103,6 +123,7 @@ import com.example.camera.OpticaUiState
 import com.example.camera.OpticaViewModel
 import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.model.CameraFacingKind
+import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CapturedPhoto
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
@@ -110,9 +131,9 @@ import com.example.camera.model.OpticaFlashMode
 import com.example.camera.model.SessionVisualState
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
-import com.example.ui.components.MiuiContinuousZoomDeck
+import com.example.ui.components.HyperOsApertureControl
+import com.example.ui.components.HyperOsZoomControl
 import com.example.ui.components.OpticaSettingsScreen
-import com.example.ui.components.PortraitApertureControlBar
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -194,10 +215,14 @@ fun OpticaCameraScreen(
         }
     }
 
+    BackHandler(enabled = uiState.showModesDrawer && !uiState.showSettingsSheet) {
+        viewModel.setModesDrawerOpen(false)
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(Color.Black),
     ) {
         if (!uiState.hasCameraPermission) {
             CameraPermissionGate(
@@ -217,6 +242,8 @@ fun OpticaCameraScreen(
                 onSurfaceAvailable = viewModel::attachSurface,
                 onSurfaceDestroyed = viewModel::detachSurface,
                 onSelectLens = viewModel::selectLensChip,
+                onSelectMacro = viewModel::selectMacroShortcut,
+                onSetModesDrawerOpen = viewModel::setModesDrawerOpen,
                 onContinuousZoom = viewModel::onContinuousZoomChanged,
                 onPinchZoom = viewModel::onPinchZoomScale,
                 onToggleZoomRuler = viewModel::setZoomRulerExpanded,
@@ -330,6 +357,8 @@ private fun OpticaViewfinderWorkspace(
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
     onSelectLens: (String, (() -> Bitmap?)?) -> Unit,
+    onSelectMacro: ((() -> Bitmap?)?) -> Unit,
+    onSetModesDrawerOpen: (Boolean) -> Unit,
     onContinuousZoom: (Float, (() -> Bitmap?)?) -> Unit,
     onPinchZoom: (Float, (() -> Bitmap?)?) -> Unit,
     onToggleZoomRuler: (Boolean) -> Unit,
@@ -355,17 +384,21 @@ private fun OpticaViewfinderWorkspace(
     LaunchedEffect(isOpening, uiState.selectedCameraId) {
         if (isOpening) {
             showDelayedOpening = false
-            delay(1150L)
+            delay(2600L)
             showDelayedOpening = true
         } else {
             showDelayedOpening = false
         }
     }
 
+    val isEdgeToEdgePreview = uiState.aspectRatio == OpticaAspectRatio.FULL_SCREEN ||
+        uiState.aspectRatio == OpticaAspectRatio.RATIO_16_9 ||
+        uiState.cameraMode == OpticaCameraMode.VIDEO
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDarkTheme) Color.Black else MaterialTheme.colorScheme.background),
+            .background(Color.Black),
     ) {
         val portraitScreenAspect = remember(maxWidth, maxHeight) {
             val w = maxWidth.value
@@ -395,9 +428,9 @@ private fun OpticaViewfinderWorkspace(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Layer 1: Translucent frosted Top Bar floating over viewfinder
+        // Layer 1: Transparent / gradient floating Top Bar over live viewfinder (no white bar)
         MiuiTranslucentTopBar(
-            isDarkTheme = isDarkTheme,
+            isEdgeToEdge = isEdgeToEdgePreview,
             flashMode = uiState.flashMode,
             hasFlash = selected?.hasFlash == true,
             isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
@@ -465,7 +498,7 @@ private fun OpticaViewfinderWorkspace(
 
         if (session is SessionVisualState.Error) {
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                color = Color(0xFF14151A).copy(alpha = 0.94f),
                 shape = MaterialTheme.shapes.large,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                 modifier = Modifier
@@ -494,7 +527,7 @@ private fun OpticaViewfinderWorkspace(
                     Text(
                         text = session.detail,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.78f),
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -503,7 +536,7 @@ private fun OpticaViewfinderWorkspace(
                             onClick = onOpenInspector,
                             modifier = Modifier.minimumInteractiveComponentSize(),
                         ) {
-                            Text("Journal")
+                            Text("Journal", color = Color.White)
                         }
                         Button(
                             onClick = onRetryCamera,
@@ -541,7 +574,7 @@ private fun OpticaViewfinderWorkspace(
             }
         }
 
-        // Layer 3: Floating Controls + Translucent Bottom Deck
+        // Layer 3: Floating HyperOS Transparent Controls + Translucent Bottom Deck
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -555,29 +588,33 @@ private fun OpticaViewfinderWorkspace(
                 exit = fadeOut(),
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
-                PortraitApertureControlBar(
+                HyperOsApertureControl(
                     apertureFStop = uiState.portraitApertureFStop,
                     onApertureChange = onApertureChange,
                 )
             }
 
-            MiuiContinuousZoomDeck(
-                rearLenses = uiState.visibleRearLensesForMode,
+            HyperOsZoomControl(
                 selectedCameraId = uiState.selectedCameraId,
                 isFrontSelected = uiState.isFrontCameraSelected,
+                hasMacroLens = uiState.rearLenses.any { it.id == "4" },
+                hasUwLens = uiState.rearLenses.any { it.id == "3" },
+                has2xLens = uiState.rearLenses.any { it.id == "2" },
+                has5xLens = uiState.rearLenses.any { it.id == "5" },
                 globalZoom = uiState.globalZoom,
                 minZoom = uiState.minGlobalZoom,
                 maxZoom = uiState.maxGlobalZoom,
+                isZoomActive = uiState.isZoomActive,
                 isRulerExpanded = uiState.isZoomRulerExpanded,
                 onToggleRuler = onToggleZoomRuler,
-                onSelectLens = { id -> onSelectLens(id, snapshotProvider) },
                 onContinuousZoomChange = { z -> onContinuousZoom(z, snapshotProvider) },
                 modifier = Modifier.padding(bottom = 10.dp),
             )
 
             MiuiTranslucentBottomDeck(
-                isDarkTheme = isDarkTheme,
+                isEdgeToEdge = isEdgeToEdgePreview,
                 cameraMode = uiState.cameraMode,
+                isMacroSelected = uiState.selectedCameraId == "4",
                 lastCapturedPhoto = uiState.lastCapturedPhoto,
                 canUseShutter = uiState.canUseShutter,
                 isCapturing = session is SessionVisualState.Capturing ||
@@ -590,6 +627,12 @@ private fun OpticaViewfinderWorkspace(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSelectMode(mode, snapshotProvider)
                 },
+                onOpenModesDrawer = {
+                    if (session !is SessionVisualState.Recording) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetModesDrawerOpen(true)
+                    }
+                },
                 onShutterClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onShutterClick(portraitScreenAspect)
@@ -601,12 +644,66 @@ private fun OpticaViewfinderWorkspace(
                 },
             )
         }
+
+        // Layer 4: Pull-Up Drawer for Extra Modes + Camera/Lens Choices (Macro, 0.6x, 1x, 2x, 5x)
+        if (uiState.showModesDrawer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSetModesDrawerOpen(false) },
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showModesDrawer,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(160)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            OpticaPullUpModesDrawer(
+                isDarkTheme = isDarkTheme,
+                cameraMode = uiState.cameraMode,
+                rearLenses = uiState.rearLenses,
+                selectedCameraId = uiState.selectedCameraId,
+                isFrontSelected = uiState.isFrontCameraSelected,
+                showGrid = uiState.showGrid,
+                onSelectMode = { mode ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSetModesDrawerOpen(false)
+                    onSelectMode(mode, snapshotProvider)
+                },
+                onSelectMacro = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectMacro(snapshotProvider)
+                },
+                onSelectLens = { id ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectLens(id, snapshotProvider)
+                },
+                onToggleFrontCamera = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSetModesDrawerOpen(false)
+                    onToggleFrontCamera(snapshotProvider)
+                },
+                onToggleGrid = onToggleGrid,
+                onOpenSettings = {
+                    onSetModesDrawerOpen(false)
+                    onOpenSettings()
+                },
+                onDismiss = { onSetModesDrawerOpen(false) },
+            )
+        }
     }
 }
 
 @Composable
 private fun MiuiTranslucentTopBar(
-    isDarkTheme: Boolean,
+    isEdgeToEdge: Boolean,
     flashMode: OpticaFlashMode,
     hasFlash: Boolean,
     isVideoMode: Boolean,
@@ -619,13 +716,31 @@ private fun MiuiTranslucentTopBar(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val barTint = if (isDarkTheme) Color(0xFF0C0C10) else Color(0xFFF6F6F9)
-    val iconTint = if (isDarkTheme) Color.White else Color(0xFF141418)
+    val topBrush = remember(isEdgeToEdge) {
+        if (isEdgeToEdge) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.42f),
+                    Color.Black.copy(alpha = 0.16f),
+                    Color.Transparent,
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF0A0B0F).copy(alpha = 0.62f),
+                    Color(0xFF0A0B0F).copy(alpha = 0.24f),
+                    Color.Transparent,
+                ),
+            )
+        }
+    }
+    val iconShadow = remember { Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1.5f), 4f) }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(barTint.copy(alpha = if (isDarkTheme) 0.56f else 0.78f)),
+            .background(topBrush),
     ) {
         Row(
             modifier = Modifier
@@ -656,9 +771,9 @@ private fun MiuiTranslucentTopBar(
                     imageVector = flashIcon,
                     contentDescription = stringResource(R.string.flash_mode_cd),
                     tint = when {
-                        !hasFlash -> iconTint.copy(alpha = 0.32f)
+                        !hasFlash -> Color.White.copy(alpha = 0.36f)
                         flashActive -> MaterialTheme.colorScheme.primary
-                        else -> iconTint.copy(alpha = 0.85f)
+                        else -> Color.White.copy(alpha = 0.92f)
                     },
                     modifier = Modifier.size(21.dp),
                 )
@@ -668,6 +783,7 @@ private fun MiuiTranslucentTopBar(
                         color = MaterialTheme.colorScheme.primary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(shadow = iconShadow),
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
@@ -676,9 +792,9 @@ private fun MiuiTranslucentTopBar(
             // Aspect ratio pill
             if (!isVideoMode) {
                 Surface(
-                    color = iconTint.copy(alpha = 0.12f),
+                    color = Color.Black.copy(alpha = 0.34f),
                     shape = CircleShape,
-                    border = BorderStroke(0.75.dp, iconTint.copy(alpha = 0.22f)),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
@@ -687,7 +803,7 @@ private fun MiuiTranslucentTopBar(
                 ) {
                     Text(
                         text = aspectRatio.label,
-                        color = iconTint,
+                        color = Color.White,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -707,7 +823,7 @@ private fun MiuiTranslucentTopBar(
                     Icon(
                         imageVector = if (showGrid) Icons.Outlined.GridOn else Icons.Outlined.GridOff,
                         contentDescription = stringResource(R.string.grid_toggle_cd),
-                        tint = if (showGrid) MaterialTheme.colorScheme.primary else iconTint.copy(alpha = 0.84f),
+                        tint = if (showGrid) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -722,23 +838,20 @@ private fun MiuiTranslucentTopBar(
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = stringResource(R.string.settings_open_cd),
-                        tint = iconTint.copy(alpha = if (isRecording) 0.35f else 0.9f),
+                        tint = Color.White.copy(alpha = if (isRecording) 0.36f else 0.94f),
                         modifier = Modifier.size(22.dp),
                     )
                 }
             }
         }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = iconTint.copy(alpha = 0.08f),
-        )
     }
 }
 
 @Composable
 private fun MiuiTranslucentBottomDeck(
-    isDarkTheme: Boolean,
+    isEdgeToEdge: Boolean,
     cameraMode: OpticaCameraMode,
+    isMacroSelected: Boolean,
     lastCapturedPhoto: CapturedPhoto?,
     canUseShutter: Boolean,
     isCapturing: Boolean,
@@ -746,42 +859,114 @@ private fun MiuiTranslucentBottomDeck(
     hasFrontCamera: Boolean,
     isFrontSelected: Boolean,
     onSelectMode: (OpticaCameraMode) -> Unit,
+    onOpenModesDrawer: () -> Unit,
     onShutterClick: () -> Unit,
     onOpenGallery: () -> Unit,
     onToggleFrontCamera: () -> Unit,
 ) {
-    val deckBase = if (isDarkTheme) Color(0xFF0C0C10) else Color(0xFFF6F6F9)
-    val textColor = if (isDarkTheme) Color.White else Color(0xFF141418)
+    val deckBrush = remember(isEdgeToEdge) {
+        if (isEdgeToEdge) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.36f),
+                    Color.Black.copy(alpha = 0.68f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFF0A0B0F).copy(alpha = 0.48f),
+                    Color(0xFF0A0B0F).copy(alpha = 0.78f),
+                ),
+            )
+        }
+    }
+    val labelShadow = remember { Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1.5f), 4f) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    // Core modes on main strip; extra modes + manual lenses live in the pull-up drawer
+    val primaryModes = remember {
+        listOf(
+            OpticaCameraMode.NIGHT,
+            OpticaCameraMode.PORTRAIT,
+            OpticaCameraMode.PHOTO,
+            OpticaCameraMode.VIDEO,
+        )
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(deckBase.copy(alpha = if (isDarkTheme) 0.60f else 0.84f))
+            .background(deckBrush)
+            .pointerInput(isRecording) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragAccum += dragAmount
+                        if (dragAccum < -42f && !isRecording) {
+                            dragAccum = 0f
+                            onOpenModesDrawer()
+                        }
+                    },
+                )
+            }
             .navigationBarsPadding()
-            .padding(bottom = 18.dp),
+            .padding(top = 8.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = textColor.copy(alpha = 0.08f),
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        // Horizontal MIUI/iOS Camera Mode Strip
+        // Subtle swipe-up pill handle to invite pulling up extra modes & lens selector
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(enabled = !isRecording) { onOpenModesDrawer() }
+                .padding(horizontal = 24.dp, vertical = 6.dp)
+                .testTag("modes_drawer_handle"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(3.5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.42f)),
+            )
+        }
+
+        // Active extra-mode badge if 108 MP or Macro is selected from the drawer
+        if (cameraMode == OpticaCameraMode.PRO_108MP || isMacroSelected) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                shape = CircleShape,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .clickable(enabled = !isRecording) { onOpenModesDrawer() },
+            ) {
+                Text(
+                    text = if (cameraMode == OpticaCameraMode.PRO_108MP) "Mode 108 MP" else "Mode Macro",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+        }
+
+        // Clean centered MIUI / HyperOS Mode Strip
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 16.dp),
+                .padding(bottom = 14.dp),
             contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(OpticaCameraMode.entries) { mode ->
-                val selected = mode == cameraMode
+            items(primaryModes) { mode ->
+                val selected = mode == cameraMode && !isMacroSelected
                 val labelColor by animateColorAsState(
-                    targetValue = when {
-                        selected -> MaterialTheme.colorScheme.primary
-                        else -> textColor.copy(alpha = 0.72f)
-                    },
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.80f),
                     label = "mode_strip_color",
                 )
                 Column(
@@ -797,6 +982,7 @@ private fun MiuiTranslucentBottomDeck(
                         color = labelColor,
                         fontSize = 13.5.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        style = TextStyle(shadow = labelShadow),
                         maxLines = 1,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -823,7 +1009,6 @@ private fun MiuiTranslucentBottomDeck(
             )
 
             MiuiAdaptiveShutterButton(
-                isDarkTheme = isDarkTheme,
                 cameraMode = cameraMode,
                 enabled = canUseShutter,
                 capturing = isCapturing,
@@ -835,6 +1020,323 @@ private fun MiuiTranslucentBottomDeck(
                 enabled = hasFrontCamera && !isRecording,
                 isFrontSelected = isFrontSelected,
                 onClick = onToggleFrontCamera,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OpticaPullUpModesDrawer(
+    isDarkTheme: Boolean,
+    cameraMode: OpticaCameraMode,
+    rearLenses: List<CameraNodeInfo>,
+    selectedCameraId: String?,
+    isFrontSelected: Boolean,
+    showGrid: Boolean,
+    onSelectMode: (OpticaCameraMode) -> Unit,
+    onSelectMacro: () -> Unit,
+    onSelectLens: (String) -> Unit,
+    onToggleFrontCamera: () -> Unit,
+    onToggleGrid: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetBg = if (isDarkTheme) Color(0xFF14161D).copy(alpha = 0.96f) else Color(0xFFF6F7FA).copy(alpha = 0.97f)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF14161D)
+    val textSecondary = if (isDarkTheme) Color.White.copy(alpha = 0.65f) else Color(0xFF5A5F6D)
+    val tileBg = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    val tileBorder = if (isDarkTheme) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    var dragDownAccum by remember { mutableFloatStateOf(0f) }
+
+    Surface(
+        color = sheetBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        border = BorderStroke(0.75.dp, tileBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragDownAccum = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragDownAccum += dragAmount
+                        if (dragDownAccum > 56f) {
+                            dragDownAccum = 0f
+                            onDismiss()
+                        }
+                    },
+                )
+            }
+            .testTag("modes_pullup_drawer"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 10.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(textSecondary.copy(alpha = 0.35f)),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Modes & Objectifs",
+                    color = textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Fermer le tiroir",
+                        tint = textSecondary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "MODES SUPPLÉMENTAIRES",
+                color = textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val hasMacro = rearLenses.any { it.id == "4" }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DrawerActionTile(
+                    label = "108 MP",
+                    icon = Icons.Outlined.HdrStrong,
+                    selected = cameraMode == OpticaCameraMode.PRO_108MP,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.PRO_108MP) },
+                    modifier = Modifier.testTag("drawer_mode_108mp"),
+                )
+                if (hasMacro) {
+                    DrawerActionTile(
+                        label = "Super Macro",
+                        icon = Icons.Outlined.CenterFocusStrong,
+                        selected = selectedCameraId == "4" && !isFrontSelected,
+                        tileBg = tileBg,
+                        tileBorder = tileBorder,
+                        textPrimary = textPrimary,
+                        onClick = onSelectMacro,
+                        modifier = Modifier.testTag("drawer_mode_macro"),
+                    )
+                }
+                DrawerActionTile(
+                    label = "Nuit",
+                    icon = Icons.Outlined.AutoAwesome,
+                    selected = cameraMode == OpticaCameraMode.NIGHT,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.NIGHT) },
+                )
+                DrawerActionTile(
+                    label = "Portrait",
+                    icon = Icons.Outlined.Portrait,
+                    selected = cameraMode == OpticaCameraMode.PORTRAIT,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.PORTRAIT) },
+                )
+                DrawerActionTile(
+                    label = "Photo",
+                    icon = Icons.Outlined.PhotoCamera,
+                    selected = cameraMode == OpticaCameraMode.PHOTO && selectedCameraId != "4",
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.PHOTO) },
+                )
+                DrawerActionTile(
+                    label = "Vidéo",
+                    icon = Icons.Outlined.Videocam,
+                    selected = cameraMode == OpticaCameraMode.VIDEO,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.VIDEO) },
+                )
+                DrawerActionTile(
+                    label = if (showGrid) "Grille activée" else "Grille",
+                    icon = if (showGrid) Icons.Outlined.GridOn else Icons.Outlined.GridOff,
+                    selected = showGrid,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = onToggleGrid,
+                )
+                DrawerActionTile(
+                    label = "Paramètres",
+                    icon = Icons.Outlined.Settings,
+                    selected = false,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = onOpenSettings,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = "CHOIX DES CAMÉRAS (OBJECTIFS)",
+                color = textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                rearLenses.forEach { lens ->
+                    val isSelected = !isFrontSelected && selectedCameraId == lens.id
+                    val subtitle = when (lens.id) {
+                        "4" -> "Macro"
+                        "3" -> "Ultra grand-angle"
+                        "0" -> "Principal 108MP"
+                        "2" -> "Téléobjectif 2x"
+                        "5" -> "Périscope 5x OIS"
+                        else -> lens.displayName
+                    }
+                    Surface(
+                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else tileBg,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.25.dp else 0.75.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else tileBorder,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 96.dp, minHeight = 52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectLens(lens.id) }
+                            .testTag("drawer_lens_${lens.id}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            horizontalAlignment = Alignment.Start,
+                        ) {
+                            Text(
+                                text = lens.shortBadge,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = subtitle,
+                                color = textSecondary,
+                                fontSize = 10.5.sp,
+                            )
+                        }
+                    }
+                }
+
+                // Frontal option
+                Surface(
+                    color = if (isFrontSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else tileBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        width = if (isFrontSelected) 1.25.dp else 0.75.dp,
+                        color = if (isFrontSelected) MaterialTheme.colorScheme.primary else tileBorder,
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 96.dp, minHeight = 52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onToggleFrontCamera() }
+                        .testTag("drawer_lens_front"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        Text(
+                            text = "Frontal",
+                            color = if (isFrontSelected) MaterialTheme.colorScheme.primary else textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Selfie",
+                            color = textSecondary,
+                            fontSize = 10.5.sp,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun DrawerActionTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    tileBg: Color,
+    tileBorder: Color,
+    textPrimary: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    Surface(
+        color = if (selected) activeColor.copy(alpha = 0.18f) else tileBg,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = if (selected) 1.2.dp else 0.75.dp,
+            color = if (selected) activeColor else tileBorder,
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) activeColor else textPrimary.copy(alpha = 0.85f),
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                color = if (selected) activeColor else textPrimary,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     }
@@ -952,9 +1454,9 @@ private fun GalleryThumbnailButton(
 ) {
     val thumb = lastCapturedPhoto?.thumbnail
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+        color = Color.Black.copy(alpha = 0.44f),
         shape = CircleShape,
-        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.34f)),
         modifier = Modifier
             .size(50.dp)
             .minimumInteractiveComponentSize()
@@ -991,7 +1493,7 @@ private fun GalleryThumbnailButton(
                 Icon(
                     imageVector = Icons.Outlined.PhotoLibrary,
                     contentDescription = stringResource(R.string.gallery_open_cd),
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = Color.White,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -1013,11 +1515,11 @@ private fun FrontSwitchButton(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
+        color = Color.Black.copy(alpha = 0.44f),
         shape = CircleShape,
         border = BorderStroke(
             width = if (isFrontSelected) 1.5.dp else 1.dp,
-            color = if (isFrontSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+            color = if (isFrontSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.34f),
         ),
         modifier = Modifier
             .size(50.dp)
@@ -1036,7 +1538,7 @@ private fun FrontSwitchButton(
                 tint = if (isFrontSelected) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f)
+                    Color.White.copy(alpha = if (enabled) 1f else 0.35f)
                 },
                 modifier = Modifier
                     .size(24.dp)
@@ -1048,7 +1550,6 @@ private fun FrontSwitchButton(
 
 @Composable
 private fun MiuiAdaptiveShutterButton(
-    isDarkTheme: Boolean,
     cameraMode: OpticaCameraMode,
     enabled: Boolean,
     capturing: Boolean,
@@ -1074,16 +1575,15 @@ private fun MiuiAdaptiveShutterButton(
     val ringColor = when {
         capturing -> MaterialTheme.colorScheme.primary
         recording -> Color(0xFFFF3B30)
-        !enabled -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f)
+        !enabled -> Color.White.copy(alpha = 0.32f)
         cameraMode == OpticaCameraMode.NIGHT || cameraMode == OpticaCameraMode.PORTRAIT ->
             MaterialTheme.colorScheme.primary
-        else -> if (isDarkTheme) Color.White else Color(0xFF151519)
+        else -> Color.White
     }
     val innerColor = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+        !enabled -> Color.White.copy(alpha = 0.25f)
         cameraMode == OpticaCameraMode.VIDEO -> Color(0xFFFF3B30)
-        isDarkTheme -> Color.White
-        else -> Color(0xFF151519)
+        else -> Color.White
     }
 
     val cd = when {
