@@ -146,10 +146,12 @@ fun OpticaCameraScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var permissionPromptCompleted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        permissionPromptCompleted = true
         viewModel.onPermissionChanged(granted)
     }
 
@@ -209,6 +211,7 @@ fun OpticaCameraScreen(
         ) == PackageManager.PERMISSION_GRANTED
         viewModel.onAudioPermissionChanged(audioGranted)
         if (camGranted) {
+            permissionPromptCompleted = true
             viewModel.onPermissionChanged(true)
         } else {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -225,16 +228,18 @@ fun OpticaCameraScreen(
             .background(Color.Black),
     ) {
         if (!uiState.hasCameraPermission) {
-            CameraPermissionGate(
-                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                onOpenAppSettings = {
-                    val intent = Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    )
-                    context.startActivity(intent)
-                },
-            )
+            if (permissionPromptCompleted) {
+                CameraPermissionGate(
+                    onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    onOpenAppSettings = {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        context.startActivity(intent)
+                    },
+                )
+            }
         } else {
             OpticaViewfinderWorkspace(
                 uiState = uiState,
@@ -650,7 +655,7 @@ private fun OpticaViewfinderWorkspace(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
+                    .background(Color.Black.copy(alpha = 0.22f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1042,20 +1047,36 @@ private fun OpticaPullUpModesDrawer(
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetBg = if (isDarkTheme) Color(0xFF14161D).copy(alpha = 0.96f) else Color(0xFFF6F7FA).copy(alpha = 0.97f)
-    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF14161D)
-    val textSecondary = if (isDarkTheme) Color.White.copy(alpha = 0.65f) else Color(0xFF5A5F6D)
-    val tileBg = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-    val tileBorder = if (isDarkTheme) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    val sheetBrush = remember(isDarkTheme) {
+        Brush.verticalGradient(
+            colors = if (isDarkTheme) {
+                listOf(
+                    Color(0xFF141822).copy(alpha = 0.64f),
+                    Color(0xFF0B0D14).copy(alpha = 0.78f),
+                )
+            } else {
+                listOf(
+                    Color(0xFF1A202E).copy(alpha = 0.56f),
+                    Color(0xFF0E121B).copy(alpha = 0.72f),
+                )
+            },
+        )
+    }
+    val textPrimary = Color.White
+    val textSecondary = Color.White.copy(alpha = 0.72f)
+    val tileBg = Color.White.copy(alpha = 0.11f)
+    val tileBorder = Color.White.copy(alpha = 0.18f)
     var dragDownAccum by remember { mutableFloatStateOf(0f) }
 
     Surface(
-        color = sheetBg,
+        color = Color.Transparent,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        border = BorderStroke(0.75.dp, tileBorder),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 560.dp)
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(sheetBrush)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { dragDownAccum = 0f },
@@ -1636,50 +1657,51 @@ private fun CameraPermissionGate(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Black)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(24.dp),
+            .padding(28.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = MaterialTheme.shapes.large,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.widthIn(max = 460.dp),
+            color = Color(0xFF12151E).copy(alpha = 0.88f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+            modifier = Modifier.widthIn(max = 380.dp),
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                     shape = CircleShape,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(56.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.CameraAlt,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = stringResource(R.string.camera_permission_title),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.camera_permission_desc),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center,
                 )
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = onRequestPermission,
                     modifier = Modifier
@@ -1689,15 +1711,19 @@ private fun CameraPermissionGate(
                 ) {
                     Text(stringResource(R.string.camera_permission_button))
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onOpenAppSettings,
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("open_settings_button"),
                 ) {
-                    Text(stringResource(R.string.camera_permission_settings))
+                    Text(
+                        text = stringResource(R.string.camera_permission_settings),
+                        color = Color.White,
+                    )
                 }
             }
         }

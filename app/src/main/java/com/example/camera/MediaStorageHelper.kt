@@ -244,49 +244,77 @@ object MediaStorageHelper {
         if (upscaleTargetLongSide != null) {
             val curLong = maxOf(working.width, working.height)
             if (curLong in 1 until upscaleTargetLongSide) {
-                // Subtle unsharp detail boost before high-res upscale
+                // In-place unsharp detail boost before 108 MP scale (avoids extra 108 MB allocation)
                 val sharpened = runCatching { applyMildDetailSharpen(working) }.getOrNull()
                 if (sharpened != null && sharpened !== working) {
                     if (working !== bitmap) working.recycle()
                     working = sharpened
                 }
 
+                val scale = upscaleTargetLongSide.toFloat() / curLong.toFloat()
+                val newW = (working.width * scale).roundToInt().coerceAtLeast(1)
+                val newH = (working.height * scale).roundToInt().coerceAtLeast(1)
+
+                System.gc()
                 val runtime = Runtime.getRuntime()
                 val freeBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
-                val effectiveTargetLong = when {
-                    freeBytes >= 900L * 1024L * 1024L -> upscaleTargetLongSide
-                    freeBytes >= 520L * 1024L * 1024L -> upscaleTargetLongSide.coerceAtMost(9024)
-                    else -> upscaleTargetLongSide.coerceAtMost(6016)
+                val neededArgbBytes = newW.toLong() * newH.toLong() * 4L
+
+                // Prefer ARGB_8888 if heap has generous headroom; otherwise use dithered RGB_565 (half RAM)
+                // so full 12032x9024 (108 MP) succeeds reliably on 512 MB largeHeap devices instead of capping to 27 MP.
+                val targetConfig = if (freeBytes > neededArgbBytes + 96L * 1024L * 1024L) {
+                    Bitmap.Config.ARGB_8888
+                } else {
+                    Bitmap.Config.RGB_565
                 }
-                if (curLong < effectiveTargetLong) {
-                    val scale = effectiveTargetLong.toFloat() / curLong.toFloat()
-                    val newW = (working.width * scale).roundToInt().coerceAtLeast(1)
-                    val newH = (working.height * scale).roundToInt().coerceAtLeast(1)
-                    try {
-                        val upscaled = Bitmap.createScaledBitmap(working, newW, newH, true)
-                        if (upscaled !== working && working !== bitmap) {
-                            working.recycle()
-                        }
-                        working = upscaled
-                    } catch (_: OutOfMemoryError) {
-                        val safeLong = 6016
-                        if (curLong < safeLong) {
-                            runCatching {
-                                val safeScale = safeLong.toFloat() / curLong.toFloat()
-                                val sw = (working.width * safeScale).roundToInt().coerceAtLeast(1)
-                                val sh = (working.height * safeScale).roundToInt().coerceAtLeast(1)
-                                val fallbackUpscaled = Bitmap.createScaledBitmap(working, sw, sh, true)
-                                if (fallbackUpscaled !== working && working !== bitmap) {
-                                    working.recycle()
-                                }
-                                working = fallbackUpscaled
-                            }
-                        }
+
+                val upscaled = tryScaleBitmapWithCanvas(working, newW, newH, targetConfig)
+                    ?: if (targetConfig != Bitmap.Config.RGB_565) {
+                        tryScaleBitmapWithCanvas(working, newW, newH, Bitmap.Config.RGB_565)
+                    } else {
+                        null
                     }
+                    ?: run {
+                        // Last-resort safe fallback only if memory is critically constrained
+                        val safeLong = 9024.coerceAtMost(upscaleTargetLongSide)
+                        val safeScale = safeLong.toFloat() / curLong.toFloat()
+                        val sw = (working.width * safeScale).roundToInt().coerceAtLeast(1)
+                        val sh = (working.height * safeScale).roundToInt().coerceAtLeast(1)
+                        tryScaleBitmapWithCanvas(working, sw, sh, Bitmap.Config.RGB_565)
+                    }
+
+                if (upscaled != null && upscaled !== working) {
+                    if (working !== bitmap) {
+                        working.recycle()
+                    }
+                    working = upscaled
                 }
             }
         }
         return working
+    }
+
+    private fun tryScaleBitmapWithCanvas(
+        src: Bitmap,
+        dstW: Int,
+        dstH: Int,
+        config: Bitmap.Config,
+    ): Bitmap? {
+        return try {
+            val dst = Bitmap.createBitmap(dstW, dstH, config)
+            val canvas = android.graphics.Canvas(dst)
+            val matrix = android.graphics.Matrix().apply {
+                setScale(dstW.toFloat() / src.width.toFloat(), dstH.toFloat() / src.height.toFloat())
+            }
+            val paint = android.graphics.Paint().apply {
+                isFilterBitmap = true
+                isDither = true
+            }
+            canvas.drawBitmap(src, matrix, paint)
+            dst
+        } catch (_: OutOfMemoryError) {
+            null
+        }
     }
 
     private fun applyMildDetailSharpen(src: Bitmap): Bitmap {
@@ -297,9 +325,8 @@ object MediaStorageHelper {
         val rowCur = IntArray(w)
         val rowNext = IntArray(w)
         val outRow = IntArray(w)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = if (src.isMutable) src else src.copy(Bitmap.Config.ARGB_8888, true) ?: return src
         src.getPixels(rowPrev, 0, w, 0, 0, w, 1)
-        out.setPixels(rowPrev, 0, w, 0, 0, w, 1)
         src.getPixels(rowCur, 0, w, 0, 1, w, 1)
 
         val amount = 0.28f
@@ -331,19 +358,25 @@ object MediaStorageHelper {
             rowCur.copyInto(rowPrev)
             rowNext.copyInto(rowCur)
         }
-        out.setPixels(rowCur, 0, w, 0, h - 1, w, 1)
         return out
     }
 
     fun compressBitmapToJpeg(bitmap: Bitmap, quality: Int = 95): ByteArray {
-        return ByteArrayOutputStream().use { out ->
+        val estCapacity = ((bitmap.width.toLong() * bitmap.height.toLong()) / 8L)
+            .coerceIn(256L * 1024L, 16L * 1024L * 1024L)
+            .toInt()
+        return ByteArrayOutputStream(estCapacity).use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
             out.toByteArray()
         }
     }
 
     fun decodeOrientedBitmap(jpegBytes: ByteArray, rotationDegrees: Int): Bitmap? {
-        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return null
+        val opts = BitmapFactory.Options().apply {
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts) ?: return null
         val normRot = ((rotationDegrees % 360) + 360) % 360
         if (normRot == 0) return decoded
         val matrix = android.graphics.Matrix().apply { postRotate(normRot.toFloat()) }

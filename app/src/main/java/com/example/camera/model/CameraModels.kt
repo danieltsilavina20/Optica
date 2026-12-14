@@ -244,6 +244,7 @@ data class CameraNodeInfo(
     val selectedYuvCaptureSize: CameraSize? = null,
     val availablePreviewSizes: List<CameraSize>,
     val availableJpegSizes: List<CameraSize>,
+    val availableHighResJpegSizes: List<CameraSize> = emptyList(),
     val availableYuvSizes: List<CameraSize> = emptyList(),
     val availableRawSensorSizes: List<CameraSize> = emptyList(),
     val availableRaw10Sizes: List<CameraSize> = emptyList(),
