@@ -1,0 +1,188 @@
+package com.example.camera
+
+import android.graphics.Bitmap
+
+/**
+ * JNI bridge to the 6 modular C++20 / ARM64 NEON computational photography libraries:
+ * - liboptica_core.so   : NEON linear LUTs, parallel worker pool, guided filter
+ * - liboptica_detail.so : Edge-directed deconvolution & chromatic aberration suppression
+ * - liboptica_bokeh.so  : Foreground-excluded optical CoC bokeh (zero halo / zero fog)
+ * - liboptica_mfsr.so   : Multi-frame sub-pixel super-resolution (108 MP)
+ * - liboptica_night.so  : Pyramidal tile alignment + frequency-weighted Night fusion
+ * - liboptica_flow.so   : Real-time inter-lens optical alignment & photometric matching
+ *
+ * Gracefully reports availability so JVM unit tests and non-NDK builds never crash.
+ */
+object OpticaNativeEngine {
+
+    private val libraryNames = listOf(
+        "optica_core",
+        "optica_detail",
+        "optica_bokeh",
+        "optica_mfsr",
+        "optica_night",
+        "optica_flow",
+    )
+
+    val loadedLibs: List<String>
+    val isCoreLoaded: Boolean
+    val isDetailLoaded: Boolean
+    val isBokehLoaded: Boolean
+    val isMfsrLoaded: Boolean
+    val isNightLoaded: Boolean
+    val isFlowLoaded: Boolean
+
+    init {
+        val loaded = mutableListOf<String>()
+        for (lib in libraryNames) {
+            val ok = try {
+                System.loadLibrary(lib)
+                true
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (ok) loaded += lib
+        }
+        loadedLibs = loaded
+        isCoreLoaded = loaded.contains("optica_core")
+        isDetailLoaded = loaded.contains("optica_detail")
+        isBokehLoaded = loaded.contains("optica_bokeh")
+        isMfsrLoaded = loaded.contains("optica_mfsr")
+        isNightLoaded = loaded.contains("optica_night")
+        isFlowLoaded = loaded.contains("optica_flow")
+    }
+
+    fun enhanceDetail(
+        bitmap: Bitmap,
+        detailStrength: Float = 0.34f,
+        caSuppressStrength: Float = 0.50f,
+    ): Boolean {
+        if (!isDetailLoaded) return false
+        return runCatching {
+            nativeEnhanceDetailBitmap(bitmap, detailStrength, caSuppressStrength)
+        }.getOrDefault(false)
+    }
+
+    fun renderOpticalPortrait(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        maskArray: FloatArray,
+        maskWidth: Int,
+        maskHeight: Int,
+        apertureFStop: Float,
+        focusNormX: Float,
+        focusNormY: Float,
+        liveOverlayMode: Boolean,
+        focusGain: Float,
+    ): Boolean {
+        if (!isBokehLoaded) return false
+        return runCatching {
+            nativeRenderOpticalPortrait(
+                srcBitmap,
+                dstBitmap,
+                maskArray,
+                maskWidth,
+                maskHeight,
+                apertureFStop,
+                focusNormX,
+                focusNormY,
+                liveOverlayMode,
+                focusGain,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun createMfsrSession(): Long = if (isMfsrLoaded) {
+        runCatching { nativeCreateMfsrSession() }.getOrDefault(-1L)
+    } else {
+        -1L
+    }
+
+    fun pushMfsrFrame(handle: Long, bitmap: Bitmap): Boolean {
+        if (!isMfsrLoaded || handle <= 0L) return false
+        return runCatching { nativePushMfsrFrame(handle, bitmap) }.getOrDefault(false)
+    }
+
+    fun executeMfsr(handle: Long, outBitmap: Bitmap): Boolean {
+        if (!isMfsrLoaded || handle <= 0L) return false
+        return runCatching { nativeExecuteMfsr(handle, outBitmap) }.getOrDefault(false)
+    }
+
+    fun releaseMfsrSession(handle: Long) {
+        if (isMfsrLoaded && handle > 0L) {
+            runCatching { nativeReleaseMfsrSession(handle) }
+        }
+    }
+
+    fun createNightSession(): Long = if (isNightLoaded) {
+        runCatching { nativeCreateNightSession() }.getOrDefault(-1L)
+    } else {
+        -1L
+    }
+
+    fun pushNightFrame(handle: Long, bitmap: Bitmap): Boolean {
+        if (!isNightLoaded || handle <= 0L) return false
+        return runCatching { nativePushNightFrame(handle, bitmap) }.getOrDefault(false)
+    }
+
+    fun executeNightMerge(handle: Long, outBitmap: Bitmap): Boolean {
+        if (!isNightLoaded || handle <= 0L) return false
+        return runCatching { nativeExecuteNightMerge(handle, outBitmap) }.getOrDefault(false)
+    }
+
+    fun releaseNightSession(handle: Long) {
+        if (isNightLoaded && handle > 0L) {
+            runCatching { nativeReleaseNightSession(handle) }
+        }
+    }
+
+    fun estimateZoomHandoverParams(
+        prevBitmap: Bitmap,
+        nextBitmap: Bitmap,
+        outParams: FloatArray,
+    ): Boolean {
+        if (!isFlowLoaded || outParams.size < 6) return false
+        return runCatching {
+            nativeEstimateZoomHandoverParams(prevBitmap, nextBitmap, outParams)
+        }.getOrDefault(false)
+    }
+
+    private external fun nativeGetCoreVersion(): Int
+
+    private external fun nativeEnhanceDetailBitmap(
+        bitmap: Bitmap,
+        detailStrength: Float,
+        caSuppressStrength: Float,
+    ): Boolean
+
+    private external fun nativeRenderOpticalPortrait(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        maskArray: FloatArray,
+        maskW: Int,
+        maskH: Int,
+        apertureFStop: Float,
+        focusNormX: Float,
+        focusNormY: Float,
+        liveOverlayMode: Boolean,
+        focusGain: Float,
+    ): Boolean
+
+    private external fun nativeCreateMfsrSession(): Long
+    private external fun nativePushMfsrFrame(handle: Long, bitmap: Bitmap): Boolean
+    private external fun nativeExecuteMfsr(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeReleaseMfsrSession(handle: Long)
+
+    private external fun nativeCreateNightSession(): Long
+    private external fun nativePushNightFrame(handle: Long, bitmap: Bitmap): Boolean
+    private external fun nativeExecuteNightMerge(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeReleaseNightSession(handle: Long)
+
+    private external fun nativeEstimateZoomHandoverParams(
+        prevBitmap: Bitmap,
+        nextBitmap: Bitmap,
+        outParams: FloatArray,
+    ): Boolean
+}

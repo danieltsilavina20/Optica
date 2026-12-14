@@ -1,0 +1,48 @@
+#!/sbin/sh
+
+#################
+# Initialization
+#################
+
+umask 022
+
+ui_print() { echo "$1"; }
+
+require_new_magisk() {
+  ui_print "*******************************"
+  ui_print " Please install Magisk v20.4+! "
+  ui_print "*******************************"
+  exit 1
+}
+
+OUTFD=$2
+ZIPFILE=$3
+
+mount /data 2>/dev/null
+
+[ -f /data/adb/magisk/util_functions.sh ] || require_new_magisk
+. /data/adb/magisk/util_functions.sh
+[ $MAGISK_VER_CODE -lt 20400 ] && require_new_magisk
+
+# Override ui_print to write to recovery pipe if present
+ui_print() {
+  if [ -n "$OUTFD" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
+    echo -e "ui_print $1\nui_print" >> /proc/self/fd/$OUTFD
+  else
+    echo "$1"
+  fi
+}
+
+setup_flashable
+$BOOTMODE && boot_actions || recovery_actions
+run_migrations
+ui_print "- Extracting module files"
+unzip -o "$ZIPFILE" -x 'META-INF/*' -d $MODPATH >&2
+
+[ -f "$MODPATH/customize.sh" ] && . "$MODPATH/customize.sh"
+
+set_permissions
+fix_env
+cleanup
+ui_print "- Done"
+exit 0

@@ -40,4 +40,25 @@ class NightStackProcessorTest {
         assertEquals(trueDx, estimatedDx)
         assertEquals(trueDy, estimatedDy)
     }
+
+    @Test
+    fun `native engine gracefully handles JVM environment without crashing`() {
+        org.junit.Assert.assertEquals(-1L, com.example.camera.OpticaNativeEngine.createMfsrSession())
+        org.junit.Assert.assertEquals(-1L, com.example.camera.OpticaNativeEngine.createNightSession())
+    }
+
+    @Test
+    fun `macro bridge scale smoothly bridges 0_4x to 0_5x transition`() {
+        val stateAtMacro = com.example.camera.OpticaUiState(
+            selectedCameraId = "4",
+            globalZoom = 0.4f,
+        )
+        assertEquals(1.0f, stateAtMacro.macroBridgeScale, 0.001f)
+
+        val stateBridging = com.example.camera.OpticaUiState(
+            selectedCameraId = "4",
+            globalZoom = 0.48f,
+        )
+        assertEquals(1.2f, stateBridging.macroBridgeScale, 0.001f)
+    }
 }

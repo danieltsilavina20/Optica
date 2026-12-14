@@ -71,6 +71,10 @@ data class OpticaUiState(
     val yuvFallbackBitmap: Bitmap? = null,
     val portraitBokehBitmap: Bitmap? = null,
     val transitionBitmap: Bitmap? = null,
+    val transitionAnchorZoom: Float = 1.0f,
+    val isZoomHandoverActive: Boolean = false,
+    val transitionAlignDxNorm: Float = 0f,
+    val transitionAlignDyNorm: Float = 0f,
     val isClosingHal: Boolean = false,
     val sessionState: SessionVisualState = SessionVisualState.Idle,
     val activeSessionPreviewSize: CameraSize? = null,
@@ -184,6 +188,13 @@ data class OpticaUiState(
     val isMacroZoomActive: Boolean
         get() = !isFrontCameraSelected &&
             (selectedCameraId == "4" || (rearLenses.any { it.id == "4" } && globalZoom < 0.49f))
+
+    val macroBridgeScale: Float
+        get() = if (selectedCameraId == "4" && globalZoom > 0.402f) {
+            (globalZoom / MACRO_ZOOM_VALUE).coerceIn(1.0f, 1.35f)
+        } else {
+            1.0f
+        }
 
     companion object {
         const val MACRO_ZOOM_VALUE = 0.4f
@@ -479,11 +490,10 @@ class OpticaViewModel(
 
         if (targetLensId == currentId) {
             lensSwitchDebounceJob?.cancel()
-        } else {
-            // Wait until user settles (320ms) so optical switch never happens mid-gesture
-            lensSwitchDebounceJob?.cancel()
+        } else if (lensSwitchDebounceJob?.isActive != true) {
+            // Fast 95ms handover so optical transition begins smoothly while user scales
             lensSwitchDebounceJob = viewModelScope.launch {
-                delay(320L)
+                delay(95L)
                 val latest = _uiState.value
                 if (latest.sessionState is SessionVisualState.Recording) return@launch
                 val (settledLensId, settledSensorZoom) = resolveLensAndSensorZoom(
@@ -496,6 +506,7 @@ class OpticaViewModel(
                         cameraId = settledLensId,
                         initialSensorZoom = settledSensorZoom,
                         transitionSnapshot = snap,
+                        isZoomHandover = true,
                     )
                 }
             }
@@ -681,6 +692,7 @@ class OpticaViewModel(
         initialSensorZoom: Float,
         transitionSnapshot: Bitmap?,
         forceReopenSameCamera: Boolean = false,
+        isZoomHandover: Boolean = false,
     ) {
         if (!_uiState.value.hasCameraPermission) return
         val currentState = _uiState.value
@@ -710,6 +722,10 @@ class OpticaViewModel(
                 yuvFallbackBitmap = null,
                 portraitBokehBitmap = null,
                 transitionBitmap = transitionSnapshot,
+                transitionAnchorZoom = currentState.globalZoom,
+                isZoomHandoverActive = isZoomHandover,
+                transitionAlignDxNorm = 0f,
+                transitionAlignDyNorm = 0f,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
@@ -857,7 +873,7 @@ class OpticaViewModel(
                             tele5xWorkingProfile = profileForNode
                             prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
                         }
-                        if (telemetry.completedFrames >= 3L && _uiState.value.transitionBitmap != null) {
+                        if (telemetry.completedFrames >= 4L && _uiState.value.transitionBitmap != null) {
                             scheduleClearTransitionSnapshot()
                         }
                         _uiState.update { state ->
@@ -923,8 +939,36 @@ class OpticaViewModel(
         if (transitionClearJob?.isActive == true && !immediate) return
         transitionClearJob?.cancel()
         transitionClearJob = viewModelScope.launch {
-            if (!immediate) delay(25L)
-            _uiState.update { it.copy(transitionBitmap = null) }
+            if (!immediate) {
+                val outgoing = _uiState.value.transitionBitmap
+                val incoming = lastSnapshotProvider?.invoke()
+                if (outgoing != null && incoming != null && OpticaNativeEngine.isFlowLoaded) {
+                    val alignParams = FloatArray(6)
+                    val aligned = withContext(Dispatchers.Default) {
+                        OpticaNativeEngine.estimateZoomHandoverParams(outgoing, incoming, alignParams)
+                    }
+                    if (incoming !== _uiState.value.yuvFallbackBitmap) incoming.recycle()
+                    if (aligned && alignParams[5] > 0.28f) {
+                        _uiState.update {
+                            it.copy(
+                                transitionAlignDxNorm = alignParams[0],
+                                transitionAlignDyNorm = alignParams[1],
+                            )
+                        }
+                    }
+                } else {
+                    if (incoming != null && incoming !== _uiState.value.yuvFallbackBitmap) {
+                        incoming.recycle()
+                    }
+                    delay(18L)
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    transitionBitmap = null,
+                    isZoomHandoverActive = false,
+                )
+            }
         }
     }
 

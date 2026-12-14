@@ -1,0 +1,6 @@
+id=optica_tucana_aperture
+name=Optica System Camera (Tucana)
+version=v1.0.0
+versionCode=100
+author=Optica
+description=Remplace Aperture par Optica Camera avec moteur natif C++20/NEON (6 libs), bokeh optique sans halo, 108 MP multi-images, Nuit HDR+ et zoom continu sur Xiaomi Mi Note 10 (tucana).

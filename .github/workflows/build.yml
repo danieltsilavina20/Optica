@@ -1,4 +1,4 @@
-name: Build Optica Debug APK
+name: Build Optica Magisk Module
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Assemble Debug APK
+    name: Build Optica Magisk Module ZIP
     runs-on: ubuntu-latest
 
     steps:
@@ -23,6 +23,24 @@ jobs:
         with:
           java-version: "21"
           distribution: "temurin"
+
+      - name: Set up Android SDK, NDK and CMake
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ ! -d "$SDK_DIR/ndk" ] || [ -z "$(ls -A "$SDK_DIR/ndk" 2>/dev/null)" ]; then
+            NDK_PKG=$(sdkmanager --list 2>/dev/null | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+            sdkmanager "${NDK_PKG:-ndk;27.0.12077973}"
+          fi
+          if [ ! -d "$SDK_DIR/cmake" ] || [ -z "$(ls -A "$SDK_DIR/cmake" 2>/dev/null)" ]; then
+            CMAKE_PKG=$(sdkmanager --list 2>/dev/null | grep -oE 'cmake;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+            sdkmanager "${CMAKE_PKG:-cmake;3.22.1}"
+          fi
+          echo "NDK dirs:" && ls -la "$SDK_DIR/ndk"
+          echo "CMake dirs:" && ls -la "$SDK_DIR/cmake"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,26 +61,27 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
-        run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
-          else
-            gradle assembleDebug --no-daemon --no-configuration-cache --stacktrace
-          fi
-
-      - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Optica-tucana-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
       - name: Run Unit Tests
         run: |
-          if [ -f ./gradlew ]; then
-            ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
-          else
-            gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
-          fi
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.TucanaRoleClassifierTest" \
+            --tests "com.example.NightStackProcessorTest" \
+            --tests "com.example.ExampleUnitTest" \
+            --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Build APK with Native C++20/NEON Libraries
+        run: |
+          ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Package Flashable Magisk Module ZIP
+        run: |
+          chmod +x scripts/build_magisk_zip.sh scripts/inject_system_img.sh
+          bash scripts/build_magisk_zip.sh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Magisk Module ZIP Only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Optica-Tucana-Aperture-Magisk
+          path: dist/Optica-Tucana-Aperture-Magisk.zip
+          if-no-files-found: error

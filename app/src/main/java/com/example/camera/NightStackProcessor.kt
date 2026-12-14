@@ -21,6 +21,29 @@ object NightStackProcessor {
         val validFrames = frames.filter { it.width == refW && it.height == refH }
         if (validFrames.isEmpty()) return null
 
+        if (OpticaNativeEngine.isNightLoaded) {
+            val handle = OpticaNativeEngine.createNightSession()
+            if (handle > 0L) {
+                try {
+                    var pushed = 0
+                    for (f in validFrames) {
+                        if (OpticaNativeEngine.pushNightFrame(handle, f)) {
+                            pushed++
+                        }
+                    }
+                    if (pushed > 0) {
+                        val outBmp = Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888)
+                        if (OpticaNativeEngine.executeNightMerge(handle, outBmp)) {
+                            return outBmp
+                        }
+                        outBmp.recycle()
+                    }
+                } finally {
+                    OpticaNativeEngine.releaseNightSession(handle)
+                }
+            }
+        }
+
         val n = refW * refH
         val framePixels = Array(validFrames.size) { idx ->
             IntArray(n).also { validFrames[idx].getPixels(it, 0, refW, 0, 0, refW, refH) }

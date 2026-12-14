@@ -13,13 +13,24 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "org.codeaurora.snapcam"
+    applicationId = "org.lineageos.aperture"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
+
+    externalNativeBuild {
+      cmake {
+        cppFlags += listOf("-std=c++20", "-O3", "-ffast-math", "-fvisibility=hidden")
+        arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_ARM_NEON=TRUE")
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -67,6 +78,18 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+
+  val sdkRoot = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: ""
+  val hasSdkNdk = sdkRoot.isNotEmpty() && file("$sdkRoot/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+  val hasSdkCmake = sdkRoot.isNotEmpty() && file("$sdkRoot/cmake").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+  val hasEnvNdk = !System.getenv("ANDROID_NDK_HOME").isNullOrBlank() || !System.getenv("ANDROID_NDK_ROOT").isNullOrBlank()
+  if ((hasSdkNdk || hasEnvNdk) && hasSdkCmake) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+      }
+    }
   }
 }
 

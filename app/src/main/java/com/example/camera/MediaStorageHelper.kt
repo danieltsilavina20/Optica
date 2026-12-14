@@ -294,6 +294,89 @@ object MediaStorageHelper {
         return working
     }
 
+    /**
+     * Multi-frame 108 MP Super-Resolution reconstruction:
+     * Decodes each burst JPEG one-by-one into native C++ heap (liboptica_mfsr.so) so Java heap
+     * never spikes, aligns sub-pixel local tiles, reconstructs 12032x9024 via Catmull-Rom drizzle
+     * + edge-directed deconvolution, then crops to requested aspect ratio cleanly.
+     */
+    fun reconstruct108MpFromBurst(
+        burstJpegs: List<ByteArray>,
+        rotationDegrees: Int,
+        targetAspectWidthOverHeight: Float?,
+        targetLongSide: Int = 12032,
+    ): Bitmap? {
+        if (burstJpegs.isEmpty()) return null
+
+        if (OpticaNativeEngine.isMfsrLoaded && burstJpegs.size >= 2) {
+            val handle = OpticaNativeEngine.createMfsrSession()
+            if (handle > 0L) {
+                var baseW = 0
+                var baseH = 0
+                try {
+                    for (bytes in burstJpegs) {
+                        val bmp = decodeOrientedBitmap(bytes, rotationDegrees, preferRgb565 = true) ?: continue
+                        if (baseW == 0) {
+                            baseW = bmp.width
+                            baseH = bmp.height
+                        }
+                        if (bmp.width == baseW && bmp.height == baseH) {
+                            OpticaNativeEngine.pushMfsrFrame(handle, bmp)
+                        }
+                        bmp.recycle()
+                    }
+                    if (baseW > 0 && baseH > 0) {
+                        val curLong = maxOf(baseW, baseH)
+                        val scale = targetLongSide.toFloat() / curLong.coerceAtLeast(1).toFloat()
+                        val outW = (baseW * scale).roundToInt().coerceAtLeast(1)
+                        val outH = (baseH * scale).roundToInt().coerceAtLeast(1)
+
+                        System.gc()
+                        val runtime = Runtime.getRuntime()
+                        val freeBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
+                        val neededArgbBytes = outW.toLong() * outH.toLong() * 4L
+                        val cfg = if (freeBytes > neededArgbBytes + 110L * 1024L * 1024L) {
+                            Bitmap.Config.ARGB_8888
+                        } else {
+                            Bitmap.Config.RGB_565
+                        }
+
+                        val outBmp = runCatching { Bitmap.createBitmap(outW, outH, cfg) }.getOrNull()
+                        if (outBmp != null && OpticaNativeEngine.executeMfsr(handle, outBmp)) {
+                            if (targetAspectWidthOverHeight != null && targetAspectWidthOverHeight > 0f) {
+                                val cropped = postProcessBitmapForRatioAndResolution(
+                                    bitmap = outBmp,
+                                    targetAspectWidthOverHeight = targetAspectWidthOverHeight,
+                                    upscaleTargetLongSide = null,
+                                )
+                                if (cropped !== outBmp) {
+                                    outBmp.recycle()
+                                    return cropped
+                                }
+                            }
+                            return outBmp
+                        }
+                        outBmp?.recycle()
+                    }
+                } finally {
+                    OpticaNativeEngine.releaseMfsrSession(handle)
+                }
+            }
+        }
+
+        // Single-frame Kotlin/Detail fallback if native MFSR unavailable
+        val single = decodeOrientedBitmap(burstJpegs.first(), rotationDegrees) ?: return null
+        val processed = postProcessBitmapForRatioAndResolution(
+            bitmap = single,
+            targetAspectWidthOverHeight = targetAspectWidthOverHeight,
+            upscaleTargetLongSide = targetLongSide,
+        )
+        if (processed !== single) {
+            single.recycle()
+        }
+        return processed
+    }
+
     private fun tryScaleBitmapWithCanvas(
         src: Bitmap,
         dstW: Int,
@@ -371,10 +454,14 @@ object MediaStorageHelper {
         }
     }
 
-    fun decodeOrientedBitmap(jpegBytes: ByteArray, rotationDegrees: Int): Bitmap? {
+    fun decodeOrientedBitmap(
+        jpegBytes: ByteArray,
+        rotationDegrees: Int,
+        preferRgb565: Boolean = false,
+    ): Bitmap? {
         val opts = BitmapFactory.Options().apply {
-            inMutable = true
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = !preferRgb565
+            inPreferredConfig = if (preferRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts) ?: return null
         val normRot = ((rotationDegrees % 360) + 360) % 360

@@ -95,6 +95,11 @@ fun CameraPreviewSurface(
     yuvFallbackBitmap: Bitmap? = null,
     portraitBokehBitmap: Bitmap? = null,
     transitionBitmap: Bitmap? = null,
+    transitionAnchorZoom: Float = 1.0f,
+    currentGlobalZoom: Float = 1.0f,
+    macroBridgeScale: Float = 1.0f,
+    transitionAlignDxNorm: Float = 0f,
+    transitionAlignDyNorm: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -196,6 +201,12 @@ fun CameraPreviewSurface(
             modifier = frameModifier
                 .clipToBounds()
                 .background(Color.Black)
+                .graphicsLayer {
+                    if (macroBridgeScale > 1.001f) {
+                        scaleX = macroBridgeScale
+                        scaleY = macroBridgeScale
+                    }
+                }
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
@@ -409,7 +420,7 @@ fun CameraPreviewSurface(
             }
             val transitionAlpha by animateFloatAsState(
                 targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 220),
+                animationSpec = tween(durationMillis = 170),
                 finishedListener = { finalAlpha ->
                     if (finalAlpha <= 0.01f && transitionBitmap == null) {
                         activeTransitionBmp = null
@@ -417,9 +428,17 @@ fun CameraPreviewSurface(
                 },
                 label = "lens_transition_alpha",
             )
+            // Keep transition snapshot dynamically zooming at 60fps while next lens warms up!
+            val targetZoomScale = if (transitionBitmap != null && transitionAnchorZoom > 0.05f) {
+                (currentGlobalZoom / transitionAnchorZoom).coerceIn(0.65f, 1.85f)
+            } else if (transitionBitmap != null) {
+                1.0f
+            } else {
+                1.02f
+            }
             val transitionScale by animateFloatAsState(
-                targetValue = if (transitionBitmap != null) 1.0f else 1.025f,
-                animationSpec = tween(durationMillis = 220),
+                targetValue = targetZoomScale,
+                animationSpec = tween(durationMillis = if (transitionBitmap != null) 45 else 170),
                 label = "lens_transition_scale",
             )
             val bmpToRender = transitionBitmap ?: activeTransitionBmp
@@ -435,6 +454,8 @@ fun CameraPreviewSurface(
                             alpha = transitionAlpha
                             scaleX = transitionScale
                             scaleY = transitionScale
+                            translationX = transitionAlignDxNorm * size.width * (1f - transitionAlpha)
+                            translationY = transitionAlignDyNorm * size.height * (1f - transitionAlpha)
                         },
                 )
             }

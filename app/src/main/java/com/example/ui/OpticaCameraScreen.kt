@@ -430,6 +430,11 @@ private fun OpticaViewfinderWorkspace(
             yuvFallbackBitmap = uiState.yuvFallbackBitmap,
             portraitBokehBitmap = uiState.portraitBokehBitmap,
             transitionBitmap = uiState.transitionBitmap,
+            transitionAnchorZoom = uiState.transitionAnchorZoom,
+            currentGlobalZoom = uiState.globalZoom,
+            macroBridgeScale = uiState.macroBridgeScale,
+            transitionAlignDxNorm = uiState.transitionAlignDxNorm,
+            transitionAlignDyNorm = uiState.transitionAlignDyNorm,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -472,7 +477,7 @@ private fun OpticaViewfinderWorkspace(
         }
 
         AnimatedVisibility(
-            visible = (showDelayedOpening && isOpening) || uiState.isClosingHal,
+            visible = ((showDelayedOpening && isOpening) || uiState.isClosingHal) && !uiState.isZoomHandoverActive,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center),

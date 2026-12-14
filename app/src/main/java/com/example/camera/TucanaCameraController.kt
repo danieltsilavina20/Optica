@@ -423,7 +423,7 @@ class TucanaCameraController(
 
         val closedPrevious = closeInternalLocked(onLog)
         if (closedPrevious) {
-            delay(if (tele5xProfile != null) 95L else 40L)
+            delay(if (tele5xProfile != null) 70L else 20L)
         }
 
         val previewSize = TucanaRoleClassifier.resolvePreviewSizeForSession(
@@ -600,6 +600,7 @@ class TucanaCameraController(
                 val maxImgs = when {
                     yuvOnlyPreview -> 3
                     options.cameraMode == OpticaCameraMode.NIGHT -> 5
+                    options.cameraMode == OpticaCameraMode.PRO_108MP -> 4
                     else -> 2
                 }
                 ImageReader.newInstance(
@@ -1060,6 +1061,26 @@ class TucanaCameraController(
             )
         }
 
+        val capturedLongSideCheck = activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 0
+        if (cameraMode == OpticaCameraMode.PRO_108MP &&
+            node.id == "0" &&
+            capturedLongSideCheck < 10000 &&
+            outputFormat == OpticaOutputFormat.JPEG &&
+            OpticaNativeEngine.isMfsrLoaded
+        ) {
+            return@withLock capture108MpMfsrBurstLocked(
+                device = device,
+                session = session,
+                reader = reader,
+                node = node,
+                chars = chars,
+                displayRotation = displayRotation,
+                aspectRatio = aspectRatio,
+                screenAspectPortrait = screenAspectPortrait,
+                onLog = onLog,
+            )
+        }
+
         return@withLock try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val wantsRaw = rawReader != null && outputFormat != OpticaOutputFormat.JPEG
@@ -1353,12 +1374,12 @@ class TucanaCameraController(
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
             val decodeRot = if (isYuvOriented) 0 else jpegOrientation
-            val frameCount = if (activeTeleProfile != null) 3 else 4
+            val frameCount = if (activeTeleProfile != null) 3 else 5
             val capturedBytesList = mutableListOf<ByteArray>()
 
             val aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
             val maxEv = (aeRange?.upper ?: 0).coerceAtMost(2)
-            val evSteps = intArrayOf(0, 0, maxEv.coerceAtMost(1), maxEv)
+            val evSteps = intArrayOf(0, 0, 0, maxEv.coerceAtMost(1), maxEv)
 
             // Capture all frames tightly in sequence BEFORE decoding to minimize hand-shake delta
             for (i in 0 until frameCount) {
@@ -1486,6 +1507,130 @@ class TucanaCameraController(
             onLog(logEntry(node.id, LogLevel.ERROR, "Échec mode Nuit: ${t.message}"))
             Result.failure(t)
         }
+    }
+
+    private suspend fun capture108MpMfsrBurstLocked(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        reader: ImageReader,
+        node: CameraNodeInfo,
+        chars: CameraCharacteristics,
+        displayRotation: Int,
+        aspectRatio: OpticaAspectRatio,
+        screenAspectPortrait: Float?,
+        onLog: (SessionLogEntry) -> Unit,
+    ): Result<CapturedPhoto> {
+        return try {
+            val jpegOrientation = computeJpegOrientation(chars, displayRotation)
+            val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
+            val decodeRot = if (isYuvOriented) 0 else jpegOrientation
+
+            if (node.hasFlash &&
+                activeFlashMode != OpticaFlashMode.OFF &&
+                activeFlashMode != OpticaFlashMode.TORCH
+            ) {
+                runAePrecaptureLocked(device, session, node, chars, onLog)
+            }
+
+            val burstBytes = mutableListOf<ByteArray>()
+            val frameCount = 4
+            for (i in 0 until frameCount) {
+                val frameDeferred = CompletableDeferred<ByteArray>()
+                pendingCaptureDeferred = frameDeferred
+                reader.setOnImageAvailableListener({ r ->
+                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                            encodeYuvImageToJpeg(img, jpegOrientation)
+                        } else {
+                            val buffer = img.planes[0].buffer
+                            ByteArray(buffer.remaining()).also { buffer.get(it) }
+                        }
+                        frameDeferred.complete(bytes)
+                    } catch (t: Throwable) {
+                        frameDeferred.completeExceptionally(t)
+                    } finally {
+                        img.close()
+                    }
+                }, cameraHandler)
+
+                val builder = buildSafeRequest(
+                    device = device,
+                    template = CameraDevice.TEMPLATE_STILL_CAPTURE,
+                    node = node,
+                    requestKeySet = activeSupportedRequestKeys,
+                    chars = chars,
+                    targets = listOf(reader.surface),
+                    tele5xProfile = null,
+                    zoomRatio = activeZoomRatio,
+                    flashMode = activeFlashMode,
+                    cameraMode = OpticaCameraMode.PRO_108MP,
+                    isStillCapture = true,
+                )
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                    captureBuilderSetOrientation(builder, jpegOrientation)
+                }
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                    builder.set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+                }
+                session.capture(builder.build(), null, cameraHandler)
+                val bytes = withTimeoutOrNull(3500L) { frameDeferred.await() }
+                pendingCaptureDeferred = null
+                if (bytes != null) {
+                    burstBytes.add(bytes)
+                }
+            }
+
+            if (burstBytes.isEmpty()) {
+                error("Aucune trame 108 MP capturée")
+            }
+
+            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
+            val reconstructed = MediaStorageHelper.reconstruct108MpFromBurst(
+                burstJpegs = burstBytes,
+                rotationDegrees = decodeRot,
+                targetAspectWidthOverHeight = targetAspectFloat,
+                targetLongSide = 12032,
+            ) ?: error("Échec reconstruction 108 MP")
+
+            val finalSizeLabel = "${reconstructed.width}×${reconstructed.height}"
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(reconstructed, quality = 96)
+            val thumbBitmap = createScaledThumbnail(reconstructed)
+            reconstructed.recycle()
+
+            val uri = MediaStorageHelper.saveJpegCapture(
+                context = context,
+                jpegBytes = finalBytes,
+                cameraId = node.id,
+                badge = node.shortBadge,
+                suffix = "108MP",
+            ).getOrThrow()
+
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.SUCCESS,
+                    "108 MP Super-Résolution (${burstBytes.size} trames, $finalSizeLabel, ${finalBytes.size / 1024} Ko)",
+                ),
+            )
+            Result.success(
+                CapturedPhoto(
+                    uri = uri,
+                    cameraId = node.id,
+                    resolutionLabel = finalSizeLabel,
+                    byteSize = finalBytes.size,
+                    thumbnail = thumbBitmap,
+                ),
+            )
+        } catch (t: Throwable) {
+            pendingCaptureDeferred = null
+            onLog(logEntry(node.id, LogLevel.ERROR, "Échec 108 MP MFSR: ${t.message}"))
+            Result.failure(t)
+        }
+    }
+
+    private fun captureBuilderSetOrientation(builder: CaptureRequest.Builder, orientation: Int) {
+        builder.set(CaptureRequest.JPEG_ORIENTATION, orientation)
     }
 
     @Suppress("DEPRECATION")
