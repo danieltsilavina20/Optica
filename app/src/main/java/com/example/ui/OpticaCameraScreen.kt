@@ -119,6 +119,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.camera.LivePortraitMaskFrame
 import com.example.camera.OpticaUiState
 import com.example.camera.OpticaViewModel
 import com.example.camera.PreviewSurfaceHandle
@@ -136,6 +137,7 @@ import com.example.ui.components.HyperOsZoomControl
 import com.example.ui.components.OpticaSettingsScreen
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 @Composable
@@ -243,6 +245,7 @@ fun OpticaCameraScreen(
         } else {
             OpticaViewfinderWorkspace(
                 uiState = uiState,
+                livePortraitMaskFlow = viewModel.livePortraitMask,
                 isDarkTheme = isDarkTheme,
                 onSurfaceAvailable = viewModel::attachSurface,
                 onSurfaceDestroyed = viewModel::detachSurface,
@@ -358,6 +361,7 @@ fun OpticaCameraScreen(
 @Composable
 private fun OpticaViewfinderWorkspace(
     uiState: OpticaUiState,
+    livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>,
     isDarkTheme: Boolean,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
@@ -428,7 +432,8 @@ private fun OpticaViewfinderWorkspace(
             onPinchZoomScale = { scale -> onPinchZoom(scale, snapshotProvider) },
             onRegisterSnapshotProvider = { provider -> snapshotProvider = provider },
             yuvFallbackBitmap = uiState.yuvFallbackBitmap,
-            portraitBokehBitmap = uiState.portraitBokehBitmap,
+            livePortraitMaskFlow = livePortraitMaskFlow,
+            portraitApertureFStop = uiState.portraitApertureFStop,
             transitionBitmap = uiState.transitionBitmap,
             transitionAnchorZoom = uiState.transitionAnchorZoom,
             currentGlobalZoom = uiState.globalZoom,

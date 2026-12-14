@@ -69,7 +69,6 @@ data class OpticaUiState(
     val showModesDrawer: Boolean = false,
     val userSettings: OpticaUserSettings = OpticaUserSettings(),
     val yuvFallbackBitmap: Bitmap? = null,
-    val portraitBokehBitmap: Bitmap? = null,
     val transitionBitmap: Bitmap? = null,
     val transitionAnchorZoom: Float = 1.0f,
     val isZoomHandoverActive: Boolean = false,
@@ -156,7 +155,7 @@ data class OpticaUiState(
         get() = selectedCameraId == "5" && tele5xProfile.usesSurfaceView && !tele5xProfile.yuvOnlyPreview
 
     val surfaceInstanceKey: String
-        get() = computeSurfaceKey(selectedCameraId, tele5xProfile)
+        get() = computeSurfaceKey(selectedCameraId, tele5xProfile, cameraMode)
 
     val canUseShutter: Boolean
         get() = when (sessionState) {
@@ -200,8 +199,13 @@ data class OpticaUiState(
         const val MACRO_ZOOM_VALUE = 0.4f
         private val REAR_LENS_DISPLAY_ORDER = listOf("4", "3", "0", "2", "5")
 
-        fun computeSurfaceKey(cameraId: String?, tele5xProfile: Tele5xProfile): String {
-            return if (cameraId == "5") "id5_${tele5xProfile.name}" else "std_texture"
+        fun computeSurfaceKey(
+            cameraId: String?,
+            tele5xProfile: Tele5xProfile,
+            cameraMode: OpticaCameraMode = OpticaCameraMode.PHOTO,
+        ): String {
+            if (cameraId == "5") return "id5_${tele5xProfile.name}"
+            return if (cameraMode == OpticaCameraMode.PORTRAIT) "portrait_gl" else "std_texture"
         }
 
         fun baseZoomForLens(cameraId: String): Float = when (cameraId) {
@@ -234,6 +238,9 @@ class OpticaViewModel(
         ),
     )
     val uiState: StateFlow<OpticaUiState> = _uiState.asStateFlow()
+
+    private val _livePortraitMask = MutableStateFlow<LivePortraitMaskFrame?>(null)
+    val livePortraitMask: StateFlow<LivePortraitMaskFrame?> = _livePortraitMask.asStateFlow()
 
     private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var currentDisplayRotation: Int = Surface.ROTATION_0
@@ -363,6 +370,7 @@ class OpticaViewModel(
         val existing = currentSurfaceHandle ?: return
         if (existing.token != token) return
         currentSurfaceHandle = null
+        _livePortraitMask.value = null
         if (existing.key != _uiState.value.surfaceInstanceKey) {
             return
         }
@@ -391,6 +399,7 @@ class OpticaViewModel(
 
     fun onAppPaused() {
         isForegroundResumed = false
+        _livePortraitMask.value = null
         recordingTimerJob?.cancel()
         openJob?.cancel()
         watchdogJob?.cancel()
@@ -435,12 +444,13 @@ class OpticaViewModel(
             controller.updateZoomRatio(1.0f)
             return
         }
+        val prevSurfaceKey = currentState.surfaceInstanceKey
         val snapshot = snapshotProvider?.invoke()
+        if (modeChanged) _livePortraitMask.value = null
         _uiState.update {
             it.copy(
                 cameraMode = nextMode,
                 globalZoom = targetZoom,
-                portraitBokehBitmap = if (modeChanged) null else it.portraitBokehBitmap,
                 showModesDrawer = false,
             )
         }
@@ -449,6 +459,7 @@ class OpticaViewModel(
             initialSensorZoom = 1.0f,
             transitionSnapshot = snapshot,
             forceReopenSameCamera = modeChanged,
+            previousSurfaceKey = prevSurfaceKey,
         )
     }
 
@@ -634,12 +645,13 @@ class OpticaViewModel(
             (state.cameraMode == OpticaCameraMode.PHOTO || state.cameraMode == OpticaCameraMode.NIGHT) &&
             (mode == OpticaCameraMode.PHOTO || mode == OpticaCameraMode.NIGHT)
 
+        val prevSurfaceKey = state.surfaceInstanceKey
+        _livePortraitMask.value = null
         _uiState.update {
             it.copy(
                 cameraMode = mode,
                 flashMode = nextFlash,
                 globalZoom = nextZoom,
-                portraitBokehBitmap = null,
                 isZoomRulerExpanded = false,
                 isZoomActive = false,
                 showModesDrawer = false,
@@ -656,6 +668,7 @@ class OpticaViewModel(
             initialSensorZoom = nextSensorZoom,
             transitionSnapshot = snapshot,
             forceReopenSameCamera = true,
+            previousSurfaceKey = prevSurfaceKey,
         )
     }
 
@@ -663,6 +676,9 @@ class OpticaViewModel(
         val state = _uiState.value
         if (state.sessionState is SessionVisualState.Recording) return
         val macroNode = state.rearLenses.firstOrNull { it.id == "4" } ?: return
+        val prevSurfaceKey = state.surfaceInstanceKey
+        val exitedPortrait = state.cameraMode == OpticaCameraMode.PORTRAIT
+        if (exitedPortrait) _livePortraitMask.value = null
         _uiState.update {
             it.copy(
                 cameraMode = if (it.cameraMode == OpticaCameraMode.PORTRAIT || it.cameraMode == OpticaCameraMode.PRO_108MP) {
@@ -680,6 +696,7 @@ class OpticaViewModel(
             initialSensorZoom = 1.0f,
             transitionSnapshot = snapshot,
             forceReopenSameCamera = state.cameraMode == OpticaCameraMode.PORTRAIT || state.cameraMode == OpticaCameraMode.PRO_108MP,
+            previousSurfaceKey = prevSurfaceKey,
         )
     }
 
@@ -693,6 +710,7 @@ class OpticaViewModel(
         transitionSnapshot: Bitmap?,
         forceReopenSameCamera: Boolean = false,
         isZoomHandover: Boolean = false,
+        previousSurfaceKey: String? = null,
     ) {
         if (!_uiState.value.hasCameraPermission) return
         val currentState = _uiState.value
@@ -704,8 +722,12 @@ class OpticaViewModel(
             return
         }
 
-        val oldKey = currentState.surfaceInstanceKey
-        val newKey = OpticaUiState.computeSurfaceKey(cameraId, currentState.tele5xProfile)
+        val oldKey = previousSurfaceKey ?: currentState.surfaceInstanceKey
+        val newKey = OpticaUiState.computeSurfaceKey(
+            cameraId = cameraId,
+            tele5xProfile = currentState.tele5xProfile,
+            cameraMode = currentState.cameraMode,
+        )
         val isRear = cameraId != "1" &&
             currentState.cameras.firstOrNull { it.id == cameraId }?.facing != CameraFacingKind.FRONT
 
@@ -715,12 +737,12 @@ class OpticaViewModel(
         pendingInitialSensorZoom = initialSensorZoom
 
         transitionClearJob?.cancel()
+        _livePortraitMask.value = null
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
                 lastRearCameraId = if (isRear) cameraId else it.lastRearCameraId,
                 yuvFallbackBitmap = null,
-                portraitBokehBitmap = null,
                 transitionBitmap = transitionSnapshot,
                 transitionAnchorZoom = currentState.globalZoom,
                 isZoomHandoverActive = isZoomHandover,
@@ -758,11 +780,11 @@ class OpticaViewModel(
         if (currentState.selectedCameraId != "5" || nextProfile == currentState.tele5xProfile) return
         openJob?.cancel()
         watchdogJob?.cancel()
+        _livePortraitMask.value = null
         _uiState.update {
             it.copy(
                 tele5xProfile = nextProfile,
                 yuvFallbackBitmap = null,
-                portraitBokehBitmap = null,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
@@ -794,11 +816,11 @@ class OpticaViewModel(
                 val shouldReset = resetToIdleOnFinish &&
                     controller.currentGeneration() == closedGen &&
                     openJob?.isActive != true
+                if (shouldReset) _livePortraitMask.value = null
                 _uiState.update { state ->
                     state.copy(
                         isClosingHal = false,
                         yuvFallbackBitmap = if (shouldReset) null else state.yuvFallbackBitmap,
-                        portraitBokehBitmap = if (shouldReset) null else state.portraitBokehBitmap,
                         sessionState = if (shouldReset) SessionVisualState.Idle else state.sessionState,
                         isPipelineStalled = if (shouldReset) false else state.isPipelineStalled,
                     )
@@ -835,12 +857,12 @@ class OpticaViewModel(
                 return@launch
             }
             closingBadgeJob?.cancel()
+            _livePortraitMask.value = null
             _uiState.update {
                 it.copy(
                     isClosingHal = false,
                     isPipelineStalled = false,
                     yuvFallbackBitmap = null,
-                    portraitBokehBitmap = null,
                 )
             }
             updateNodeStatus(cameraId, CameraTestStatus.OPENING, error = null)
@@ -855,13 +877,9 @@ class OpticaViewModel(
                     onPreviewBitmap = { bmp ->
                         _uiState.update { it.copy(yuvFallbackBitmap = bmp) }
                     },
-                    onPortraitBokehBitmap = { bmp ->
-                        _uiState.update { state ->
-                            if (state.cameraMode == OpticaCameraMode.PORTRAIT) {
-                                state.copy(portraitBokehBitmap = bmp)
-                            } else {
-                                state
-                            }
+                    onPortraitLiveMask = { maskFrame ->
+                        if (_uiState.value.cameraMode == OpticaCameraMode.PORTRAIT) {
+                            _livePortraitMask.value = maskFrame
                         }
                     },
                     onTelemetry = { telemetry ->

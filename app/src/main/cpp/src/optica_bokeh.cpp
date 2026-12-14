@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <jni.h>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -45,10 +49,18 @@ void build_continuous_depth_falloff(
     std::vector<float>& out_depth
 ) {
     const int n = w * h;
-    const float max_dist = std::max(16.0f, std::min(w, h) * 0.22f);
+    const float max_dist = std::max(14.0f, std::min(w, h) * 0.22f);
     std::vector<float> dist(n);
     for (int i = 0; i < n; ++i) {
-        dist[i] = (alpha[i] >= 0.48f) ? 0.0f : max_dist;
+        const float a = alpha[i];
+        // Continuous seed instead of hard 0.48 binary cliff -> eliminates stair-step rings
+        if (a >= 0.72f) {
+            dist[i] = 0.0f;
+        } else if (a > 0.20f) {
+            dist[i] = ((0.72f - a) / 0.52f) * (max_dist * 0.08f);
+        } else {
+            dist[i] = max_dist;
+        }
     }
 
     for (int y = 0; y < h; ++y) {
@@ -56,7 +68,7 @@ void build_continuous_depth_falloff(
         for (int x = 0; x < w; ++x) {
             const int idx = row + x;
             float d = dist[idx];
-            if (d == 0.0f) continue;
+            if (d <= 0.0f) continue;
             if (x > 0) d = std::min(d, dist[idx - 1] + 1.0f);
             if (y > 0) d = std::min(d, dist[idx - w] + 1.0f);
             if (x > 0 && y > 0) d = std::min(d, dist[idx - w - 1] + 1.414f);
@@ -68,7 +80,7 @@ void build_continuous_depth_falloff(
         for (int x = w - 1; x >= 0; --x) {
             const int idx = row + x;
             float d = dist[idx];
-            if (d == 0.0f) continue;
+            if (d <= 0.0f) continue;
             if (x < w - 1) d = std::min(d, dist[idx + 1] + 1.0f);
             if (y < h - 1) d = std::min(d, dist[idx + w] + 1.0f);
             if (x < w - 1 && y < h - 1) d = std::min(d, dist[idx + w + 1] + 1.414f);
@@ -76,20 +88,25 @@ void build_continuous_depth_falloff(
         }
     }
 
-    out_depth.resize(n);
+    std::vector<float> raw_depth(n);
     for (int y = 0; y < h; ++y) {
         const float y_norm = static_cast<float>(y) / static_cast<float>(std::max(1, h));
         const float ground_bias = std::clamp(
-            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.85f,
-            0.42f,
+            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.80f,
+            0.46f,
             1.0f
         );
         const int row = y * w;
         for (int x = 0; x < w; ++x) {
-            const float contour = optica::smoothstep(max_dist * 0.03f, max_dist * 0.90f, dist[row + x]);
-            out_depth[row + x] = optica::clamp01(contour * ground_bias);
+            const float contour = optica::smoothstep(max_dist * 0.02f, max_dist * 0.88f, dist[row + x]);
+            raw_depth[row + x] = optica::clamp01(contour * ground_bias);
         }
     }
+
+    out_depth.resize(n);
+    std::vector<float> tmp(n);
+    const int smooth_r = std::clamp(std::min(w, h) / 64, 2, 6);
+    optica_box_mean(raw_depth.data(), tmp.data(), out_depth.data(), w, h, smooth_r);
 }
 
 void bilinear_upscale_mask(
@@ -126,7 +143,7 @@ void bilinear_upscale_mask(
     });
 }
 
-// Background-only HDR optical disc gather: excludes foreground pixels so subject never bleeds into background!
+// Background-only HDR optical disc gather: excludes foreground pixels so subject never bleeds into background
 void render_foreground_excluded_bokeh(
     const uint8_t* rgba,
     int w,
@@ -157,15 +174,14 @@ void render_foreground_excluded_bokeh(
                 float g = srgb_lut[row[p + 1]];
                 float b = srgb_lut[row[p + 2]];
 
-                // Exclude foreground pixels from contributing color to the background bokeh disc
                 const float fg = fg_alpha[off + x];
-                const float bg_w = 1.0f - optica::smoothstep(0.22f, 0.72f, fg);
+                const float bg_w = 1.0f - optica::smoothstep(0.18f, 0.68f, fg);
                 bg_weight[off + x] = bg_w;
 
                 if (highlight_bloom && bg_w > 0.35f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.58f) {
-                        const float boost = 1.0f + (lum - 0.58f) * 2.15f;
+                    if (lum > 0.56f) {
+                        const float boost = 1.0f + (lum - 0.56f) * 2.30f;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -178,7 +194,6 @@ void render_foreground_excluded_bokeh(
         }
     });
 
-    // Edge-clean weighted background pre-pass suppresses coarse aliasing without bleeding foreground
     const int tap_count = static_cast<int>(taps.size());
     const int max_x = w - 1;
     const int max_y = h - 1;
@@ -194,11 +209,10 @@ void render_foreground_excluded_bokeh(
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                // Crisp foreground zone: untouched sensor sharpness (zero hazy overlap)
-                const float edge_soft = optica::smoothstep(0.26f, 0.80f, fg);
+                const float edge_soft = optica::smoothstep(0.24f, 0.78f, fg);
                 const float coc_norm = optica::clamp01((1.0f - edge_soft) * depth * strength);
 
-                if (coc_norm <= 0.02f) {
+                if (coc_norm <= 0.015f) {
                     if (overlay_mode) {
                         dst_row[x * 4] = 0;
                         dst_row[x * 4 + 1] = 0;
@@ -213,7 +227,6 @@ void render_foreground_excluded_bokeh(
                     continue;
                 }
 
-                // Variable CoC radius per pixel based on real depth!
                 const float local_r = std::max(1.0f, max_radius * coc_norm);
                 float sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f, sum_w = 0.0f;
 
@@ -223,17 +236,32 @@ void render_foreground_excluded_bokeh(
                     const int sidx = sy * w + sx;
                     const float w_bg = bg_weight[sidx];
                     if (w_bg > 0.02f) {
-                        // Subtle cat-eye / optical aperture apodization gives creamy center + clean orb rim
-                        const float tap_w = w_bg;
-                        sum_r += lin_r[sidx] * tap_w;
-                        sum_g += lin_g[sidx] * tap_w;
-                        sum_b += lin_b[sidx] * tap_w;
-                        sum_w += tap_w;
+                        sum_r += lin_r[sidx] * w_bg;
+                        sum_g += lin_g[sidx] * w_bg;
+                        sum_b += lin_b[sidx] * w_bg;
+                        sum_w += w_bg;
+                    }
+                }
+
+                // Concave gap fallback (neck/collar/hair gaps): try tight inner disc before falling back
+                if (sum_w <= 0.14f && local_r > 2.4f) {
+                    const float inner_r = local_r * 0.36f;
+                    for (int t = 0; t < tap_count; ++t) {
+                        const int sx = std::clamp(static_cast<int>(std::lround(x + taps[t].dx * inner_r)), 0, max_x);
+                        const int sy = std::clamp(static_cast<int>(std::lround(y + taps[t].dy * inner_r)), 0, max_y);
+                        const int sidx = sy * w + sx;
+                        const float w_bg = bg_weight[sidx];
+                        if (w_bg > 0.02f) {
+                            sum_r += lin_r[sidx] * w_bg;
+                            sum_g += lin_g[sidx] * w_bg;
+                            sum_b += lin_b[sidx] * w_bg;
+                            sum_w += w_bg;
+                        }
                     }
                 }
 
                 uint8_t br, bg_c, bb;
-                if (sum_w > 0.08f) {
+                if (sum_w > 0.06f) {
                     const float inv = 1.0f / sum_w;
                     const float ar = optica::clamp01(sum_r * inv);
                     const float ag = optica::clamp01(sum_g * inv);
@@ -248,13 +276,14 @@ void render_foreground_excluded_bokeh(
                 }
 
                 if (overlay_mode) {
+                    // Android ARGB_8888 is premultiplied alpha: always premultiply RGB!
                     const float blend = optica::clamp01((1.0f - edge_soft) * depth * strength);
-                    dst_row[x * 4] = br;
-                    dst_row[x * 4 + 1] = bg_c;
-                    dst_row[x * 4 + 2] = bb;
-                    dst_row[x * 4 + 3] = optica::clamp_u8(static_cast<int>(std::lround(blend * 245.0f)));
+                    const float a_f = blend * 0.96f;
+                    dst_row[x * 4] = optica::clamp_u8(static_cast<int>(std::lround(br * a_f)));
+                    dst_row[x * 4 + 1] = optica::clamp_u8(static_cast<int>(std::lround(bg_c * a_f)));
+                    dst_row[x * 4 + 2] = optica::clamp_u8(static_cast<int>(std::lround(bb * a_f)));
+                    dst_row[x * 4 + 3] = optica::clamp_u8(static_cast<int>(std::lround(a_f * 255.0f)));
                 } else {
-                    // Tight clean blend only right at fine hair/shoulder boundary
                     const float blend = optica::clamp01(1.0f - edge_soft);
                     const int sr = src_row[x * 4];
                     const int sg = src_row[x * 4 + 1];
@@ -269,9 +298,289 @@ void render_foreground_excluded_bokeh(
     });
 }
 
+struct BokehLiveSession {
+    int width = 0;
+    int height = 0;
+    std::vector<float> prev_alpha;
+    std::vector<float> prev_luma;
+    float presence_fade = 0.0f;
+    int missing_frames = 0;
+};
+
+std::mutex g_bokeh_mutex;
+jlong g_next_bokeh_id = 1;
+std::unordered_map<jlong, std::unique_ptr<BokehLiveSession>> g_bokeh_sessions;
+
+inline void yuv_to_rgba_pixel(int y_val, int u_val, int v_val, uint8_t* dst) {
+    const int y = std::max(0, y_val - 16);
+    const int u = u_val - 128;
+    const int v = v_val - 128;
+    const int c298 = 298 * y + 128;
+    const int r = (c298 + 409 * v) >> 8;
+    const int g = (c298 - 100 * u - 208 * v) >> 8;
+    const int b = (c298 + 516 * u) >> 8;
+    dst[0] = optica::clamp_u8(r);
+    dst[1] = optica::clamp_u8(g);
+    dst[2] = optica::clamp_u8(b);
+    dst[3] = 255;
+}
+
 } // namespace
 
 extern "C" {
+
+OPTICA_EXPORT JNIEXPORT jlong JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeCreateBokehSession(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+    const jlong id = g_next_bokeh_id++;
+    g_bokeh_sessions[id] = std::make_unique<BokehLiveSession>();
+    return id;
+}
+
+OPTICA_EXPORT JNIEXPORT void JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeReleaseBokehSession(
+    JNIEnv*,
+    jobject,
+    jlong handle
+) {
+    std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+    g_bokeh_sessions.erase(handle);
+}
+
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeConvertYuvToAnalysisBitmap(
+    JNIEnv* env,
+    jobject,
+    jobject y_buf,
+    jobject u_buf,
+    jobject v_buf,
+    jint y_row_stride,
+    jint uv_row_stride,
+    jint uv_pixel_stride,
+    jint src_w,
+    jint src_h,
+    jint rotation_degrees,
+    jboolean mirror_horizontally,
+    jobject dst_bitmap
+) {
+    if (!y_buf || !u_buf || !v_buf || !dst_bitmap || src_w <= 0 || src_h <= 0) return JNI_FALSE;
+
+    const auto* y_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(y_buf));
+    const auto* u_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(u_buf));
+    const auto* v_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(v_buf));
+    if (!y_ptr || !u_ptr || !v_ptr) return JNI_FALSE;
+
+    const jlong y_cap = env->GetDirectBufferCapacity(y_buf);
+    const jlong u_cap = env->GetDirectBufferCapacity(u_buf);
+    const jlong v_cap = env->GetDirectBufferCapacity(v_buf);
+    if (y_cap <= 0 || u_cap <= 0 || v_cap <= 0) return JNI_FALSE;
+
+    AndroidBitmapInfo dst_info{};
+    if (AndroidBitmap_getInfo(env, dst_bitmap, &dst_info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (dst_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+
+    void* dst_pix = nullptr;
+    if (AndroidBitmap_lockPixels(env, dst_bitmap, &dst_pix) != ANDROID_BITMAP_RESULT_SUCCESS || !dst_pix) {
+        return JNI_FALSE;
+    }
+
+    const int dw = static_cast<int>(dst_info.width);
+    const int dh = static_cast<int>(dst_info.height);
+    const int rot = ((rotation_degrees % 360) + 360) % 360;
+    const bool mirror = (mirror_horizontally == JNI_TRUE);
+    const int uv_h = src_h / 2;
+    const int uv_w = src_w / 2;
+    uint8_t* dst_base = static_cast<uint8_t*>(dst_pix);
+
+    optica::parallel_for(0, dh, [&](int dy0, int dy1) {
+        for (int dy = dy0; dy < dy1; ++dy) {
+            uint8_t* drow = dst_base + static_cast<size_t>(dy) * dst_info.stride;
+            const float ny = (dy + 0.5f) / static_cast<float>(dh);
+            for (int dx = 0; dx < dw; ++dx) {
+                float nx = (dx + 0.5f) / static_cast<float>(dw);
+                if (mirror) nx = 1.0f - nx;
+
+                float snx = nx, sny = ny;
+                if (rot == 90) {
+                    snx = ny;
+                    sny = 1.0f - nx;
+                } else if (rot == 180) {
+                    snx = 1.0f - nx;
+                    sny = 1.0f - ny;
+                } else if (rot == 270) {
+                    snx = 1.0f - ny;
+                    sny = nx;
+                }
+
+                const int sx = std::clamp(static_cast<int>(snx * src_w), 0, src_w - 1);
+                const int sy = std::clamp(static_cast<int>(sny * src_h), 0, src_h - 1);
+                const jlong y_idx = static_cast<jlong>(sy) * y_row_stride + sx;
+                const int uvx = std::clamp(sx / 2, 0, uv_w - 1);
+                const int uvy = std::clamp(sy / 2, 0, uv_h - 1);
+                const jlong uv_idx = static_cast<jlong>(uvy) * uv_row_stride + static_cast<jlong>(uvx) * uv_pixel_stride;
+
+                const int yv = (y_idx >= 0 && y_idx < y_cap) ? y_ptr[y_idx] : 16;
+                const int uv_u = (uv_idx >= 0 && uv_idx < u_cap) ? u_ptr[uv_idx] : 128;
+                const int uv_v = (uv_idx >= 0 && uv_idx < v_cap) ? v_ptr[uv_idx] : 128;
+                yuv_to_rgba_pixel(yv, uv_u, uv_v, drow + dx * 4);
+            }
+        }
+    });
+
+    AndroidBitmap_unlockPixels(env, dst_bitmap);
+    return JNI_TRUE;
+}
+
+OPTICA_EXPORT JNIEXPORT jfloat JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
+    JNIEnv* env,
+    jobject,
+    jlong session_handle,
+    jobject analysis_bitmap,
+    jfloatArray raw_mask_array,
+    jint mask_w,
+    jint mask_h,
+    jfloat focus_norm_y,
+    jint out_w,
+    jint out_h,
+    jbyteArray out_rgba_mask
+) {
+    if (!analysis_bitmap || !raw_mask_array || !out_rgba_mask || mask_w <= 0 || mask_h <= 0 || out_w <= 0 || out_h <= 0) {
+        return 0.0f;
+    }
+
+    const int n = out_w * out_h;
+    if (env->GetArrayLength(out_rgba_mask) < n * 4) return 0.0f;
+
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, analysis_bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return 0.0f;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return 0.0f;
+
+    const int raw_len = env->GetArrayLength(raw_mask_array);
+    if (raw_len < mask_w * mask_h) return 0.0f;
+
+    jfloat* raw_ptr = env->GetFloatArrayElements(raw_mask_array, nullptr);
+    if (!raw_ptr) return 0.0f;
+
+    // Step 1: Validate coherent human subject (reject noisy corner blobs / curtains)
+    int fg_hits = 0;
+    int strong_core = 0;
+    const int total_raw = mask_w * mask_h;
+    for (int i = 0; i < total_raw; ++i) {
+        const float v = raw_ptr[i];
+        if (v >= 0.56f) ++fg_hits;
+        if (v >= 0.78f) ++strong_core;
+    }
+    const float coverage = static_cast<float>(fg_hits) / static_cast<float>(std::max(1, total_raw));
+    const float core_ratio = static_cast<float>(strong_core) / static_cast<float>(std::max(1, total_raw));
+    const bool valid_target = (coverage >= 0.045f && coverage <= 0.85f && core_ratio >= 0.025f);
+
+    std::vector<float> coarse;
+    if (valid_target) {
+        coarse.resize(n);
+        bilinear_upscale_mask(raw_ptr, mask_w, mask_h, coarse.data(), out_w, out_h);
+    }
+    env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
+
+    if (!valid_target) {
+        std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+        auto it = g_bokeh_sessions.find(session_handle);
+        if (it != g_bokeh_sessions.end()) {
+            it->second->missing_frames++;
+            it->second->presence_fade = std::max(0.0f, it->second->presence_fade - 0.16f);
+            if (it->second->missing_frames >= 4) {
+                it->second->prev_alpha.clear();
+            }
+            return it->second->presence_fade;
+        }
+        return 0.0f;
+    }
+
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, analysis_bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        return 0.0f;
+    }
+
+    const int aw = static_cast<int>(info.width);
+    const int ah = static_cast<int>(info.height);
+    const uint8_t* src_base = static_cast<const uint8_t*>(pixels);
+
+    std::vector<float> guide(n);
+    optica::parallel_for(0, out_h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const int sy = std::clamp((y * ah) / out_h, 0, ah - 1);
+            const uint8_t* row = src_base + static_cast<size_t>(sy) * info.stride;
+            float* grow = guide.data() + y * out_w;
+            for (int x = 0; x < out_w; ++x) {
+                const int sx = std::clamp((x * aw) / out_w, 0, aw - 1);
+                const int p = sx * 4;
+                grow[x] = (77.0f * row[p] + 150.0f * row[p + 1] + 29.0f * row[p + 2]) / (256.0f * 255.0f);
+            }
+        }
+    });
+    AndroidBitmap_unlockPixels(env, analysis_bitmap);
+
+    // Step 2: Edge-snapping guided filter against live luminance
+    std::vector<float> refined(n);
+    const int guide_r = std::clamp(std::min(out_w, out_h) / 36, 4, 9);
+    optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0008f);
+
+    // Step 3: Motion-adaptive temporal anti-jitter (stops static edge vibration while tracking motion instantly)
+    float presence = 1.0f;
+    {
+        std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+        auto it = g_bokeh_sessions.find(session_handle);
+        if (it != g_bokeh_sessions.end()) {
+            BokehLiveSession& sess = *it->second;
+            sess.missing_frames = 0;
+            sess.presence_fade = std::min(1.0f, sess.presence_fade + 0.18f);
+            presence = sess.presence_fade;
+
+            if (sess.width == out_w && sess.height == out_h &&
+                sess.prev_alpha.size() == static_cast<size_t>(n) &&
+                sess.prev_luma.size() == static_cast<size_t>(n)
+            ) {
+                optica::parallel_for(0, n, [&](int i0, int i1) {
+                    for (int i = i0; i < i1; ++i) {
+                        const float dl = std::abs(guide[i] - sess.prev_luma[i]) * 255.0f;
+                        const float da = std::abs(refined[i] - sess.prev_alpha[i]);
+                        // High temporal inertia on static pixels, fast snap when subject/camera moves
+                        const float motion = std::clamp((dl - 6.0f) / 14.0f, 0.0f, 1.0f);
+                        const float mask_jump = std::clamp((da - 0.18f) / 0.35f, 0.0f, 1.0f);
+                        const float update_w = std::clamp(0.20f + 0.72f * std::max(motion, mask_jump), 0.20f, 0.92f);
+                        const float stabilized = sess.prev_alpha[i] * (1.0f - update_w) + refined[i] * update_w;
+                        refined[i] = optica::clamp01(stabilized);
+                    }
+                });
+            }
+            sess.width = out_w;
+            sess.height = out_h;
+            sess.prev_alpha = refined;
+            sess.prev_luma = std::move(guide);
+        }
+    }
+
+    // Step 4: Continuous optical depth falloff -> packed RG(BA) mask texture
+    std::vector<float> depth_map;
+    build_continuous_depth_falloff(refined.data(), out_w, out_h, focus_norm_y, depth_map);
+
+    std::vector<uint8_t> packed(static_cast<size_t>(n) * 4);
+    for (int i = 0; i < n; ++i) {
+        const int p = i * 4;
+        packed[p] = optica::clamp_u8(static_cast<int>(std::lround(refined[i] * 255.0f)));
+        packed[p + 1] = optica::clamp_u8(static_cast<int>(std::lround(depth_map[i] * 255.0f)));
+        packed[p + 2] = 0;
+        packed[p + 3] = 255;
+    }
+
+    env->SetByteArrayRegion(
+        out_rgba_mask,
+        0,
+        n * 4,
+        reinterpret_cast<const jbyte*>(packed.data())
+    );
+    return presence;
+}
 
 OPTICA_EXPORT JNIEXPORT jboolean JNICALL
 Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
@@ -336,7 +645,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     env->ReleaseFloatArrayElements(mask_array, mask_ptr, JNI_ABORT);
 
     const int guide_r = std::clamp(std::min(w, h) / 48, 4, 14);
-    optica_guided_filter(guide.data(), coarse.data(), refined.data(), w, h, guide_r, 0.0018f);
+    optica_guided_filter(guide.data(), coarse.data(), refined.data(), w, h, guide_r, 0.0012f);
 
     std::vector<float> depth_map;
     build_continuous_depth_falloff(refined.data(), w, h, focus_norm_y, depth_map);
@@ -347,7 +656,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     const float strength = aperture_strength(aperture_fstop) * (is_live ? (0.72f * gain) : 1.0f);
 
     static const auto kLiveTaps = make_fibonacci_disc(20);
-    static const auto kStillTaps = make_fibonacci_disc(44);
+    static const auto kStillTaps = make_fibonacci_disc(48);
 
     render_foreground_excluded_bokeh(
         s_bytes,

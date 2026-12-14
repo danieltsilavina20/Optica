@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.camera.FocusReticleState
+import com.example.camera.LivePortraitMaskFrame
 import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.PreviewSurfaceInput
 import com.example.camera.model.CameraFacingKind
@@ -64,6 +66,7 @@ import com.example.camera.model.CameraSize
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -93,7 +96,8 @@ fun CameraPreviewSurface(
     onPinchZoomScale: (Float) -> Unit = {},
     onRegisterSnapshotProvider: ((() -> Bitmap?) -> Unit) = {},
     yuvFallbackBitmap: Bitmap? = null,
-    portraitBokehBitmap: Bitmap? = null,
+    livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>? = null,
+    portraitApertureFStop: Float = 2.8f,
     transitionBitmap: Bitmap? = null,
     transitionAnchorZoom: Float = 1.0f,
     currentGlobalZoom: Float = 1.0f,
@@ -103,11 +107,13 @@ fun CameraPreviewSurface(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val displayRotation = currentDisplayRotation(context)
     val latestOnAvailable by rememberUpdatedState(onSurfaceAvailable)
     val latestOnDestroyed by rememberUpdatedState(onSurfaceDestroyed)
     val latestPreviewSize by rememberUpdatedState(previewSize)
     val latestDisplayRotation by rememberUpdatedState(displayRotation)
+    val latestPortraitAperture by rememberUpdatedState(portraitApertureFStop)
     val latestOnPinchZoom by rememberUpdatedState(onPinchZoomScale)
 
     var flashVisible by remember { mutableStateOf(false) }
@@ -158,7 +164,7 @@ fun CameraPreviewSurface(
     }
 
     LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode) {
-        if (useSurfaceView) return@LaunchedEffect
+        if (useSurfaceView || cameraMode == OpticaCameraMode.PORTRAIT) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -312,6 +318,86 @@ fun CameraPreviewSurface(
                             },
                         )
                     }
+                } else if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                    val glRenderer = remember(surfaceKey) {
+                        PortraitPreviewGLRenderer(
+                            mainHandler = mainHandler,
+                            onCameraSurfaceReady = { camSurfaceTexture, w, h ->
+                                latestOnAvailable(
+                                    PreviewSurfaceHandle(
+                                        token = viewToken,
+                                        key = surfaceKey,
+                                        input = PreviewSurfaceInput(
+                                            surface = null,
+                                            surfaceTexture = camSurfaceTexture,
+                                            isSurfaceView = false,
+                                            viewWidth = w,
+                                            viewHeight = h,
+                                        ),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    DisposableEffect(glRenderer) {
+                        onDispose { glRenderer.release() }
+                    }
+                    LaunchedEffect(glRenderer, previewSize, displayRotation, portraitApertureFStop) {
+                        glRenderer.updateCameraConfig(previewSize, displayRotation, portraitApertureFStop)
+                    }
+                    LaunchedEffect(glRenderer, livePortraitMaskFlow) {
+                        livePortraitMaskFlow?.collect { maskFrame ->
+                            glRenderer.updateLiveMask(maskFrame)
+                        }
+                    }
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                textureViewRef = this
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        glRenderer.start(
+                                            windowSurface = surface,
+                                            width = width,
+                                            height = height,
+                                            initialPreviewSize = latestPreviewSize,
+                                            initialDisplayRotation = latestDisplayRotation,
+                                            initialApertureFStop = latestPortraitAperture,
+                                        )
+                                    }
+
+                                    override fun onSurfaceTextureSizeChanged(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int,
+                                    ) {
+                                        glRenderer.updateViewSize(width, height)
+                                        glRenderer.updateCameraConfig(
+                                            latestPreviewSize,
+                                            latestDisplayRotation,
+                                            latestPortraitAperture,
+                                        )
+                                    }
+
+                                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                        glRenderer.release()
+                                        latestOnDestroyed(viewToken)
+                                        return true
+                                    }
+
+                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                }
+                            }
+                        },
+                        update = { tv ->
+                            textureViewRef = tv
+                        },
+                    )
                 } else {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -396,16 +482,6 @@ fun CameraPreviewSurface(
                 val imageBitmap = remember(yuvFallbackBitmap) { yuvFallbackBitmap.asImageBitmap() }
                 Image(
                     bitmap = imageBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            if (cameraMode == OpticaCameraMode.PORTRAIT && portraitBokehBitmap != null) {
-                val bokehImage = remember(portraitBokehBitmap) { portraitBokehBitmap.asImageBitmap() }
-                Image(
-                    bitmap = bokehImage,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

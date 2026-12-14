@@ -65,6 +65,76 @@ object OpticaNativeEngine {
         }.getOrDefault(false)
     }
 
+    fun createBokehSession(): Long = if (isBokehLoaded) {
+        runCatching { nativeCreateBokehSession() }.getOrDefault(-1L)
+    } else {
+        -1L
+    }
+
+    fun releaseBokehSession(handle: Long) {
+        if (isBokehLoaded && handle > 0L) {
+            runCatching { nativeReleaseBokehSession(handle) }
+        }
+    }
+
+    fun convertYuvToAnalysisBitmap(
+        yBuffer: java.nio.ByteBuffer,
+        uBuffer: java.nio.ByteBuffer,
+        vBuffer: java.nio.ByteBuffer,
+        yRowStride: Int,
+        uvRowStride: Int,
+        uvPixelStride: Int,
+        srcWidth: Int,
+        srcHeight: Int,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean,
+        dstBitmap: Bitmap,
+    ): Boolean {
+        if (!isBokehLoaded) return false
+        return runCatching {
+            nativeConvertYuvToAnalysisBitmap(
+                yBuffer,
+                uBuffer,
+                vBuffer,
+                yRowStride,
+                uvRowStride,
+                uvPixelStride,
+                srcWidth,
+                srcHeight,
+                rotationDegrees,
+                mirrorHorizontally,
+                dstBitmap,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun computePortraitLiveMask(
+        sessionHandle: Long,
+        analysisBitmap: Bitmap,
+        rawMaskArray: FloatArray,
+        maskWidth: Int,
+        maskHeight: Int,
+        focusNormY: Float,
+        outWidth: Int,
+        outHeight: Int,
+        outRgbaMask: ByteArray,
+    ): Float {
+        if (!isBokehLoaded || sessionHandle <= 0L) return -1f
+        return runCatching {
+            nativeComputePortraitLiveMask(
+                sessionHandle,
+                analysisBitmap,
+                rawMaskArray,
+                maskWidth,
+                maskHeight,
+                focusNormY,
+                outWidth,
+                outHeight,
+                outRgbaMask,
+            )
+        }.getOrDefault(-1f)
+    }
+
     fun renderOpticalPortrait(
         srcBitmap: Bitmap,
         dstBitmap: Bitmap,
@@ -156,6 +226,34 @@ object OpticaNativeEngine {
         detailStrength: Float,
         caSuppressStrength: Float,
     ): Boolean
+
+    private external fun nativeCreateBokehSession(): Long
+    private external fun nativeReleaseBokehSession(handle: Long)
+    private external fun nativeConvertYuvToAnalysisBitmap(
+        yBuf: java.nio.ByteBuffer,
+        uBuf: java.nio.ByteBuffer,
+        vBuf: java.nio.ByteBuffer,
+        yRowStride: Int,
+        uvRowStride: Int,
+        uvPixelStride: Int,
+        srcW: Int,
+        srcH: Int,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean,
+        dstBitmap: Bitmap,
+    ): Boolean
+
+    private external fun nativeComputePortraitLiveMask(
+        sessionHandle: Long,
+        analysisBitmap: Bitmap,
+        rawMaskArray: FloatArray,
+        maskW: Int,
+        maskH: Int,
+        focusNormY: Float,
+        outW: Int,
+        outH: Int,
+        outRgbaMask: ByteArray,
+    ): Float
 
     private external fun nativeRenderOpticalPortrait(
         srcBitmap: Bitmap,

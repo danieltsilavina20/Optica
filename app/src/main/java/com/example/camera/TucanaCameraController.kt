@@ -130,7 +130,7 @@ class TucanaCameraController(
     private var activeCaptureSize: CameraSize? = null
     private var activePreviewSize: CameraSize? = null
     private var activePreviewBitmapCallback: ((Bitmap?) -> Unit)? = null
-    private var activePortraitBitmapCallback: ((Bitmap?) -> Unit)? = null
+    private var activePortraitMaskCallback: ((LivePortraitMaskFrame?) -> Unit)? = null
     private var activeDisplayRotation: Int = Surface.ROTATION_0
     private var activeSessionOptions: CameraSessionOptions = CameraSessionOptions()
 
@@ -401,7 +401,7 @@ class TucanaCameraController(
         displayRotation: Int = Surface.ROTATION_0,
         options: CameraSessionOptions = CameraSessionOptions(),
         onPreviewBitmap: (Bitmap?) -> Unit = {},
-        onPortraitBokehBitmap: (Bitmap?) -> Unit = {},
+        onPortraitLiveMask: (LivePortraitMaskFrame?) -> Unit = {},
         onTelemetry: (LiveTelemetry) -> Unit,
         onSessionState: (SessionVisualState) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
@@ -576,7 +576,7 @@ class TucanaCameraController(
             activeCaptureSize = chosenCaptureSize
             activePreviewSize = previewSize
             activePreviewBitmapCallback = onPreviewBitmap
-            activePortraitBitmapCallback = onPortraitBokehBitmap
+            activePortraitMaskCallback = onPortraitLiveMask
             activeDisplayRotation = displayRotation
 
             val previewSurface: Surface?
@@ -659,12 +659,13 @@ class TucanaCameraController(
             }
             activeImageReader = imageReader
 
-            // Portrait live segmentation reader (YUV stream for crisp transparent-subject bokeh overlay)
+            // Portrait live segmentation reader (fast native YUV -> upright Bitmap -> guided RG mask for 60fps GL shader)
             var portraitAnalysisReader: ImageReader? = null
             if (options.cameraMode == OpticaCameraMode.PORTRAIT && tele5xProfile == null && !yuvOnlyPreview) {
                 val pSize = TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 640, CameraSize(640, 480))
                     ?: CameraSize(640, 480)
                 val lastPortraitTickMs = AtomicLong(0L)
+                var reusableAnalysisBmp: Bitmap? = null
                 portraitAnalysisReader = runCatching {
                     ImageReader.newInstance(pSize.width, pSize.height, ImageFormat.YUV_420_888, 2).apply {
                         setOnImageAvailableListener({ r ->
@@ -677,7 +678,7 @@ class TucanaCameraController(
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                if (now - lastPortraitTickMs.get() < 65L ||
+                                if (now - lastPortraitTickMs.get() < 28L ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
                                     return@setOnImageAvailableListener
@@ -685,36 +686,72 @@ class TucanaCameraController(
                                 lastPortraitTickMs.set(now)
                                 val w = img.width
                                 val h = img.height
-                                val nv21 = yuv420888ToNv21(img)
                                 val rot = computeJpegOrientation(chars, activeDisplayRotation)
                                 val isFront = node.facing == CameraFacingKind.FRONT
-                                val fStop = activePortraitAperture
-                                val (fx, fy) = activeFocusNorm
+                                val (_, fy) = activeFocusNorm
+
+                                val uprightW = if (rot == 90 || rot == 270) h else w
+                                val uprightH = if (rot == 90 || rot == 270) w else h
+                                val downScale = minOf(1f, 384f / maxOf(uprightW, uprightH).toFloat())
+                                val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
+                                val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
+
+                                var nativeConverted = false
+                                var fallbackNv21: ByteArray? = null
+                                if (OpticaNativeEngine.isBokehLoaded) {
+                                    val bmp = reusableAnalysisBmp?.takeIf {
+                                        !it.isRecycled && it.width == dstW && it.height == dstH
+                                    } ?: Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).also {
+                                        reusableAnalysisBmp?.recycle()
+                                        reusableAnalysisBmp = it
+                                    }
+                                    val yP = img.planes[0]
+                                    val uP = img.planes[1]
+                                    val vP = img.planes[2]
+                                    nativeConverted = OpticaNativeEngine.convertYuvToAnalysisBitmap(
+                                        yBuffer = yP.buffer,
+                                        uBuffer = uP.buffer,
+                                        vBuffer = vP.buffer,
+                                        yRowStride = yP.rowStride,
+                                        uvRowStride = uP.rowStride,
+                                        uvPixelStride = uP.pixelStride,
+                                        srcWidth = w,
+                                        srcHeight = h,
+                                        rotationDegrees = rot,
+                                        mirrorHorizontally = isFront,
+                                        dstBitmap = bmp,
+                                    )
+                                }
+                                if (!nativeConverted) {
+                                    fallbackNv21 = yuv420888ToNv21(img)
+                                }
+
                                 portraitScope.launch {
+                                    var tempBmp: Bitmap? = null
                                     try {
                                         if (generation.get() == currentGen) {
-                                            val previewBmp = decodeNv21PortraitAnalysisBitmap(nv21, w, h, rot, isFront)
-                                            if (previewBmp != null && generation.get() == currentGen) {
-                                                val bokehOverlay = portraitBokehProcessor.processLivePreviewOverlay(
-                                                    sourceBitmap = previewBmp,
-                                                    apertureFStop = fStop,
+                                            val analysisBmp = if (nativeConverted) {
+                                                reusableAnalysisBmp
+                                            } else {
+                                                fallbackNv21?.let { nv ->
+                                                    decodeNv21PortraitAnalysisBitmap(nv, w, h, rot, isFront)
+                                                }.also { tempBmp = it }
+                                            }
+                                            if (analysisBmp != null && !analysisBmp.isRecycled && generation.get() == currentGen) {
+                                                val maskFrame = portraitBokehProcessor.processLiveMaskFrame(
+                                                    sourceBitmap = analysisBmp,
                                                     afFocused = activeAfFocused,
-                                                    focusNormX = fx,
                                                     focusNormY = fy,
                                                 )
-                                                previewBmp.recycle()
                                                 if (generation.get() == currentGen &&
                                                     activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT
                                                 ) {
-                                                    activePortraitBitmapCallback?.invoke(bokehOverlay)
-                                                } else {
-                                                    bokehOverlay?.recycle()
+                                                    activePortraitMaskCallback?.invoke(maskFrame)
                                                 }
-                                            } else {
-                                                previewBmp?.recycle()
                                             }
                                         }
                                     } finally {
+                                        tempBmp?.recycle()
                                         isProcessingPortraitLive.set(false)
                                     }
                                 }
@@ -2159,8 +2196,8 @@ class TucanaCameraController(
 
         activePreviewBitmapCallback?.invoke(null)
         activePreviewBitmapCallback = null
-        activePortraitBitmapCallback?.invoke(null)
-        activePortraitBitmapCallback = null
+        activePortraitMaskCallback?.invoke(null)
+        activePortraitMaskCallback = null
         runCatching { activeSession?.close() }
         runCatching { activeDevice?.close() }
         runCatching { activeImageReader?.close() }
@@ -2202,8 +2239,8 @@ class TucanaCameraController(
             activePreviewBitmapCallback = null
             bitmapCb?.invoke(null)
 
-            val portraitCb = activePortraitBitmapCallback
-            activePortraitBitmapCallback = null
+            val portraitCb = activePortraitMaskCallback
+            activePortraitMaskCallback = null
             portraitCb?.invoke(null)
 
             val prevId = activeNode?.id ?: "-"
