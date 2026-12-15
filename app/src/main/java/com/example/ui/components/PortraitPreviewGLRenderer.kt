@@ -22,14 +22,18 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * Multi-pass Dual-Kawase OpenGL ES 2.0 live Portrait Bokeh renderer.
+ * 5-pass live-locked Optical Portrait Bokeh OpenGL ES 2.0 renderer.
  *
- * Key design (zero distortion / zero double-vision / zero grey halos):
- * - Pass 0: Renders live camera SurfaceTexture (upright + exact CenterCrop) into base FBO (1/2 res).
- * - Passes 1..3: Dual-Kawase 5-tap downsamples -> 1/4, 1/8, 1/16 res.
- * - Passes 4..6: Dual-Kawase 8-tap tent upsamples -> Mid Blur (1/4) & Deep Far Blur (1/4 via 1/8->1/16).
- * - Pass 7: Single-timestamp linear-light composite blending Sharp -> Mid -> Far using a
- *   hybrid focus field: strict confirmed human silhouette OR smooth AF focus plane on objects.
+ * Eliminates contour jitter, motion lag, mask pixelation, and grey fringes:
+ * - Pass 0 (baseFbo, 1/2 res): Live T_n camera frame upright + CenterCropped.
+ * - Pass 1 (maskSnapFbo, 1/2 res): Live GPU 13-tap joint-bilateral snap locks CPU mask prior
+ *   onto exact T_n contours with sub-pixel smoothness (zero lag, zero 320px pixelation).
+ * - Pass 2 (bgCleanFbo -> down1Fbo -> down2Fbo): Foreground-isolated background inpainting strips
+ *   100% of subject pixels before blurring (zero dark/grey halos along edges).
+ * - Pass 3 (upMidFbo, upFarFbo): Dense 32-tap Golden-Angle Optical Disc bokeh with cat's-eye
+ *   corner shaping and linear-light specular orb glow (zero stippling / "grésillement").
+ * - Pass 4 (screen): Linear-light 4-tier depth composite (Sharp -> Near -> Mid -> Far) driven by
+ *   true optical focus plane + perspective depth falloff + subtle subject micro-clarity.
  */
 class PortraitPreviewGLRenderer(
     private val mainHandler: Handler,
@@ -54,19 +58,21 @@ class PortraitPreviewGLRenderer(
     private var maskTexId: Int = 0
 
     private var baseFbo: FboTarget? = null
+    private var maskSnapFbo: FboTarget? = null
+    private var bgCleanFbo: FboTarget? = null
     private var down1Fbo: FboTarget? = null
     private var down2Fbo: FboTarget? = null
-    private var down3Fbo: FboTarget? = null
     private var upMidFbo: FboTarget? = null
-    private var up2Fbo: FboTarget? = null
     private var upFarFbo: FboTarget? = null
 
     private var baseProgram: Int = 0
+    private var maskSnapProgram: Int = 0
+    private var bgIsolateProgram: Int = 0
     private var downProgram: Int = 0
     private var opticalDiscProgram: Int = 0
     private var compositeProgram: Int = 0
 
-    // Cached attribute & uniform locations to avoid per-frame GL lookup overhead
+    // Base pass locations
     private var basePosLoc: Int = -1
     private var baseTexLoc: Int = -1
     private var baseCameraTexLoc: Int = -1
@@ -74,27 +80,45 @@ class PortraitPreviewGLRenderer(
     private var baseCropScaleOffsetLoc: Int = -1
     private var baseRotModeLoc: Int = -1
 
+    // Mask snap pass locations
+    private var snapPosLoc: Int = -1
+    private var snapTexLoc: Int = -1
+    private var snapBaseTexLoc: Int = -1
+    private var snapMaskTexLoc: Int = -1
+    private var snapCropScaleOffsetLoc: Int = -1
+    private var snapTexelStepLoc: Int = -1
+    private var snapPresenceAlphaLoc: Int = -1
+
+    // Background isolate pass locations
+    private var bgIsoPosLoc: Int = -1
+    private var bgIsoTexLoc: Int = -1
+    private var bgIsoBaseTexLoc: Int = -1
+    private var bgIsoMaskSnapTexLoc: Int = -1
+    private var bgIsoTexelStepLoc: Int = -1
+    private var bgIsoPresenceAlphaLoc: Int = -1
+
+    // Kawase prefilter downsample locations
     private var downPosLoc: Int = -1
     private var downTexLoc: Int = -1
     private var downUTexLoc: Int = -1
     private var downUHalfPixelLoc: Int = -1
     private var downUOffsetLoc: Int = -1
 
+    // Optical disc bokeh pass locations
     private var discPosLoc: Int = -1
     private var discTexLoc: Int = -1
     private var discUTexLoc: Int = -1
-    private var discUMaskTexLoc: Int = -1
-    private var discUCropScaleOffsetLoc: Int = -1
     private var discUTexelRadiusLoc: Int = -1
-    private var discUPresenceAlphaLoc: Int = -1
     private var discUBloomGainLoc: Int = -1
 
+    // Final composite pass locations
     private var compPosLoc: Int = -1
     private var compTexLoc: Int = -1
     private var compCameraTexLoc: Int = -1
+    private var compNearBlurTexLoc: Int = -1
     private var compMidBlurTexLoc: Int = -1
     private var compFarBlurTexLoc: Int = -1
-    private var compMaskTexLoc: Int = -1
+    private var compMaskSnapTexLoc: Int = -1
     private var compTexMatrixLoc: Int = -1
     private var compCropScaleOffsetLoc: Int = -1
     private var compRotModeLoc: Int = -1
@@ -299,7 +323,6 @@ class PortraitPreviewGLRenderer(
 
     private fun initGlResources() {
         val quadCoords = floatArrayOf(
-            // x, y, u, v
             -1f, -1f, 0f, 0f,
             1f, -1f, 1f, 0f,
             -1f, 1f, 0f, 1f,
@@ -351,6 +374,23 @@ class PortraitPreviewGLRenderer(
         baseCropScaleOffsetLoc = GLES20.glGetUniformLocation(baseProgram, "uCropScaleOffset")
         baseRotModeLoc = GLES20.glGetUniformLocation(baseProgram, "uRotMode")
 
+        maskSnapProgram = buildProgram(QUAD_VS, MASK_SNAP_FS)
+        snapPosLoc = GLES20.glGetAttribLocation(maskSnapProgram, "aPos")
+        snapTexLoc = GLES20.glGetAttribLocation(maskSnapProgram, "aTex")
+        snapBaseTexLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uBaseTex")
+        snapMaskTexLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uMaskTex")
+        snapCropScaleOffsetLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uCropScaleOffset")
+        snapTexelStepLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uTexelStep")
+        snapPresenceAlphaLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uPresenceAlpha")
+
+        bgIsolateProgram = buildProgram(QUAD_VS, BG_ISOLATE_FS)
+        bgIsoPosLoc = GLES20.glGetAttribLocation(bgIsolateProgram, "aPos")
+        bgIsoTexLoc = GLES20.glGetAttribLocation(bgIsolateProgram, "aTex")
+        bgIsoBaseTexLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uBaseTex")
+        bgIsoMaskSnapTexLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uMaskSnapTex")
+        bgIsoTexelStepLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uTexelStep")
+        bgIsoPresenceAlphaLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uPresenceAlpha")
+
         downProgram = buildProgram(QUAD_VS, KAWASE_DOWN_FS)
         downPosLoc = GLES20.glGetAttribLocation(downProgram, "aPos")
         downTexLoc = GLES20.glGetAttribLocation(downProgram, "aTex")
@@ -362,19 +402,17 @@ class PortraitPreviewGLRenderer(
         discPosLoc = GLES20.glGetAttribLocation(opticalDiscProgram, "aPos")
         discTexLoc = GLES20.glGetAttribLocation(opticalDiscProgram, "aTex")
         discUTexLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uTex")
-        discUMaskTexLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uMaskTex")
-        discUCropScaleOffsetLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uCropScaleOffset")
         discUTexelRadiusLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uTexelRadius")
-        discUPresenceAlphaLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uPresenceAlpha")
         discUBloomGainLoc = GLES20.glGetUniformLocation(opticalDiscProgram, "uBloomGain")
 
         compositeProgram = buildProgram(COMPOSITE_VS, COMPOSITE_FS)
         compPosLoc = GLES20.glGetAttribLocation(compositeProgram, "aPos")
         compTexLoc = GLES20.glGetAttribLocation(compositeProgram, "aTex")
         compCameraTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uCameraTex")
+        compNearBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uNearBlurTex")
         compMidBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMidBlurTex")
         compFarBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uFarBlurTex")
-        compMaskTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMaskTex")
+        compMaskSnapTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMaskSnapTex")
         compTexMatrixLoc = GLES20.glGetUniformLocation(compositeProgram, "uTexMatrix")
         compCropScaleOffsetLoc = GLES20.glGetUniformLocation(compositeProgram, "uCropScaleOffset")
         compRotModeLoc = GLES20.glGetUniformLocation(compositeProgram, "uRotMode")
@@ -401,15 +439,13 @@ class PortraitPreviewGLRenderer(
         val d1h = (bh / 2).coerceAtLeast(64)
         val d2w = (d1w / 2).coerceAtLeast(32)
         val d2h = (d1h / 2).coerceAtLeast(32)
-        val d3w = (d2w / 2).coerceAtLeast(16)
-        val d3h = (d2h / 2).coerceAtLeast(16)
 
         baseFbo = createFbo(bw, bh)
+        maskSnapFbo = createFbo(bw, bh)
+        bgCleanFbo = createFbo(d1w, d1h)
         down1Fbo = createFbo(d1w, d1h)
         down2Fbo = createFbo(d2w, d2h)
-        down3Fbo = createFbo(d3w, d3h)
         upMidFbo = createFbo(d1w, d1h)
-        up2Fbo = createFbo(d2w, d2h)
         upFarFbo = createFbo(d1w, d1h)
     }
 
@@ -440,18 +476,18 @@ class PortraitPreviewGLRenderer(
 
     private fun deleteAllPyramidFbos() {
         deleteFbo(baseFbo)
+        deleteFbo(maskSnapFbo)
+        deleteFbo(bgCleanFbo)
         deleteFbo(down1Fbo)
         deleteFbo(down2Fbo)
-        deleteFbo(down3Fbo)
         deleteFbo(upMidFbo)
-        deleteFbo(up2Fbo)
         deleteFbo(upFarFbo)
         baseFbo = null
+        maskSnapFbo = null
+        bgCleanFbo = null
         down1Fbo = null
         down2Fbo = null
-        down3Fbo = null
         upMidFbo = null
-        up2Fbo = null
         upFarFbo = null
     }
 
@@ -514,12 +550,6 @@ class PortraitPreviewGLRenderer(
     }
 
     private fun runKawasePass(
-        program: Int,
-        posLoc: Int,
-        texLoc: Int,
-        uTexLoc: Int,
-        uHalfPixelLoc: Int,
-        uOffsetLoc: Int,
         srcTexId: Int,
         srcW: Int,
         srcH: Int,
@@ -528,18 +558,18 @@ class PortraitPreviewGLRenderer(
     ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst.fboId)
         GLES20.glViewport(0, 0, dst.width, dst.height)
-        GLES20.glUseProgram(program)
-        bindQuad(posLoc, texLoc)
+        GLES20.glUseProgram(downProgram)
+        bindQuad(downPosLoc, downTexLoc)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTexId)
-        GLES20.glUniform1i(uTexLoc, 0)
+        GLES20.glUniform1i(downUTexLoc, 0)
         GLES20.glUniform2f(
-            uHalfPixelLoc,
+            downUHalfPixelLoc,
             0.5f / srcW.coerceAtLeast(1).toFloat(),
             0.5f / srcH.coerceAtLeast(1).toFloat(),
         )
-        GLES20.glUniform1f(uOffsetLoc, offset)
+        GLES20.glUniform1f(downUOffsetLoc, offset)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -549,8 +579,6 @@ class PortraitPreviewGLRenderer(
         srcH: Int,
         dst: FboTarget,
         radiusPx: Float,
-        cropParams: FloatArray,
-        effectivePresence: Float,
         bloomGain: Float,
     ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst.fboId)
@@ -562,23 +590,11 @@ class PortraitPreviewGLRenderer(
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTexId)
         GLES20.glUniform1i(discUTexLoc, 0)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
-        GLES20.glUniform1i(discUMaskTexLoc, 1)
-
-        GLES20.glUniform4f(
-            discUCropScaleOffsetLoc,
-            cropParams[0],
-            cropParams[1],
-            cropParams[2],
-            cropParams[3],
-        )
         GLES20.glUniform2f(
             discUTexelRadiusLoc,
             radiusPx / srcW.coerceAtLeast(1).toFloat(),
             radiusPx / srcH.coerceAtLeast(1).toFloat(),
         )
-        GLES20.glUniform1f(discUPresenceAlphaLoc, effectivePresence)
         GLES20.glUniform1f(discUBloomGainLoc, bloomGain)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
@@ -599,14 +615,14 @@ class PortraitPreviewGLRenderer(
 
         uploadPendingMaskIfNeeded()
 
-        // Smooth optical animation slews at 60 FPS
-        animPresence += (targetPresence - animPresence) * 0.22f
+        // Responsive optical animation slews at 60 FPS
+        animPresence += (targetPresence - animPresence) * 0.28f
         if (abs(targetPresence - animPresence) < 0.005f) animPresence = targetPresence
-        animFocusGain += (targetFocusGain - animFocusGain) * 0.16f
-        animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.18f
-        animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.25f
-        animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.28f
-        animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.28f
+        animFocusGain += (targetFocusGain - animFocusGain) * 0.22f
+        animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.22f
+        animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.28f
+        animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.34f
+        animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.34f
 
         val cropParams = computeCenterCropParams()
         val cropScaleX = cropParams[0]
@@ -620,22 +636,24 @@ class PortraitPreviewGLRenderer(
             else -> 0
         }
 
-        // Focus-driven optical live bokeh: aperture + AF lock + live focus distance dynamically shape DoF
         val normAperture = 1f - ((animApertureFStop.coerceIn(1.4f, 16f) - 1.4f) / 14.6f)
-        val curved = normAperture.pow(1.20f)
+        val curved = normAperture.pow(1.18f)
         val focusDofScale = 0.78f + 0.34f * animFocusDistanceNorm
-        val liveStrength = ((0.12f + curved * 0.78f) * animFocusGain * focusDofScale).coerceIn(0.06f, 0.92f)
+        val liveStrength = ((0.12f + curved * 0.80f) * animFocusGain * focusDofScale).coerceIn(0.06f, 0.94f)
         val focusTightness = (1.14f - (animFocusDistanceNorm - 0.5f) * 0.44f).coerceIn(0.84f, 1.18f)
         val viewAspect = viewWidth.toFloat() / viewHeight.toFloat().coerceAtLeast(1f)
         val effectivePresence = if (hasValidMask) animPresence else 0f
 
         val base = baseFbo
+        val mSnap = maskSnapFbo
+        val bgClean = bgCleanFbo
         val d1 = down1Fbo
+        val d2 = down2Fbo
         val uMid = upMidFbo
         val uFar = upFarFbo
 
-        if (base != null && d1 != null && uMid != null && uFar != null) {
-            // Pass 0: Crisp CenterCropped upright base into 1/2 res FBO
+        if (base != null && mSnap != null && bgClean != null && d1 != null && d2 != null && uMid != null && uFar != null) {
+            // Pass 0: Live T_n frame upright + CenterCrop into 1/2 res baseFbo
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, base.fboId)
             GLES20.glViewport(0, 0, base.width, base.height)
             GLES20.glUseProgram(baseProgram)
@@ -648,40 +666,73 @@ class PortraitPreviewGLRenderer(
             GLES20.glUniform1i(baseRotModeLoc, rotMode)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 1: Pre-filter base -> 1/4 res d1 to prevent specular aliasing on wide aperture discs
-            runKawasePass(
-                downProgram, downPosLoc, downTexLoc, downUTexLoc, downUHalfPixelLoc, downUOffsetLoc,
-                base.texId, base.width, base.height, d1, 1.05f,
+            // Pass 1: Live GPU 13-tap joint-bilateral mask edge snap onto live T_n pixels
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mSnap.fboId)
+            GLES20.glViewport(0, 0, mSnap.width, mSnap.height)
+            GLES20.glUseProgram(maskSnapProgram)
+            bindQuad(snapPosLoc, snapTexLoc)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
+            GLES20.glUniform1i(snapBaseTexLoc, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
+            GLES20.glUniform1i(snapMaskTexLoc, 1)
+            GLES20.glUniform4f(snapCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+            GLES20.glUniform2f(
+                snapTexelStepLoc,
+                1.0f / base.width.coerceAtLeast(1).toFloat(),
+                1.0f / base.height.coerceAtLeast(1).toFloat(),
             )
+            GLES20.glUniform1f(snapPresenceAlphaLoc, effectivePresence)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 2: Mid optical aperture disc blur (24-tap Golden-Angle disc with foreground exclusion)
-            val midRadiusPx = (6.0f + curved * 10.0f) * focusDofScale
-            runOpticalDiscPass(
-                srcTexId = base.texId,
-                srcW = base.width,
-                srcH = base.height,
-                dst = uMid,
-                radiusPx = midRadiusPx,
-                cropParams = cropParams,
-                effectivePresence = effectivePresence,
-                bloomGain = 1.45f,
+            // Pass 2a: Foreground-free background isolation & edge inpainting -> bgCleanFbo
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgClean.fboId)
+            GLES20.glViewport(0, 0, bgClean.width, bgClean.height)
+            GLES20.glUseProgram(bgIsolateProgram)
+            bindQuad(bgIsoPosLoc, bgIsoTexLoc)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
+            GLES20.glUniform1i(bgIsoBaseTexLoc, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap.texId)
+            GLES20.glUniform1i(bgIsoMaskSnapTexLoc, 1)
+            GLES20.glUniform2f(
+                bgIsoTexelStepLoc,
+                1.0f / bgClean.width.coerceAtLeast(1).toFloat(),
+                1.0f / bgClean.height.coerceAtLeast(1).toFloat(),
             )
+            GLES20.glUniform1f(bgIsoPresenceAlphaLoc, effectivePresence)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 3: Far optical aperture disc blur (24-tap Golden-Angle disc over pre-filtered d1 -> luminous prime orbs)
-            val farRadiusPx = (7.0f + curved * 13.5f) * focusDofScale
+            // Pass 2b: Smooth anti-aliased prefilter of isolated background -> down1Fbo (near) & down2Fbo
+            runKawasePass(bgClean.texId, bgClean.width, bgClean.height, d1, 0.85f)
+            runKawasePass(d1.texId, d1.width, d1.height, d2, 1.00f)
+
+            // Pass 3a: Mid 32-tap Golden-Angle optical disc over foreground-free down1Fbo
+            val midRadiusPx = (3.8f + curved * 5.6f) * focusDofScale
             runOpticalDiscPass(
                 srcTexId = d1.texId,
                 srcW = d1.width,
                 srcH = d1.height,
+                dst = uMid,
+                radiusPx = midRadiusPx,
+                bloomGain = 1.35f,
+            )
+
+            // Pass 3b: Far 32-tap Golden-Angle optical disc over d2 (dense sample overlap -> creamy zero-stipple orbs)
+            val farRadiusPx = (3.6f + curved * 5.6f) * focusDofScale
+            runOpticalDiscPass(
+                srcTexId = d2.texId,
+                srcW = d2.width,
+                srcH = d2.height,
                 dst = uFar,
                 radiusPx = farRadiusPx,
-                cropParams = cropParams,
-                effectivePresence = effectivePresence,
-                bloomGain = 2.15f,
+                bloomGain = 2.05f,
             )
         }
 
-        // Pass 4: Final single-frame linear-light optical composite + subject micro-clarity
+        // Pass 4: Single-frame linear-light 4-tier optical composite + subject micro-clarity
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         GLES20.glUseProgram(compositeProgram)
@@ -692,16 +743,20 @@ class PortraitPreviewGLRenderer(
         GLES20.glUniform1i(compCameraTexLoc, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uMid?.texId ?: 0)
-        GLES20.glUniform1i(compMidBlurTexLoc, 1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, d1?.texId ?: 0)
+        GLES20.glUniform1i(compNearBlurTexLoc, 1)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uFar?.texId ?: 0)
-        GLES20.glUniform1i(compFarBlurTexLoc, 2)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uMid?.texId ?: 0)
+        GLES20.glUniform1i(compMidBlurTexLoc, 2)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
-        GLES20.glUniform1i(compMaskTexLoc, 3)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uFar?.texId ?: 0)
+        GLES20.glUniform1i(compFarBlurTexLoc, 3)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap?.texId ?: 0)
+        GLES20.glUniform1i(compMaskSnapTexLoc, 4)
 
         GLES20.glUniformMatrix4fv(compTexMatrixLoc, 1, false, stMatrix, 0)
         GLES20.glUniform4f(compCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
@@ -787,12 +842,16 @@ class PortraitPreviewGLRenderer(
         if (cameraTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(cameraTexId), 0)
         if (maskTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(maskTexId), 0)
         if (baseProgram != 0) GLES20.glDeleteProgram(baseProgram)
+        if (maskSnapProgram != 0) GLES20.glDeleteProgram(maskSnapProgram)
+        if (bgIsolateProgram != 0) GLES20.glDeleteProgram(bgIsolateProgram)
         if (downProgram != 0) GLES20.glDeleteProgram(downProgram)
         if (opticalDiscProgram != 0) GLES20.glDeleteProgram(opticalDiscProgram)
         if (compositeProgram != 0) GLES20.glDeleteProgram(compositeProgram)
         cameraTexId = 0
         maskTexId = 0
         baseProgram = 0
+        maskSnapProgram = 0
+        bgIsolateProgram = 0
         downProgram = 0
         opticalDiscProgram = 0
         compositeProgram = 0
@@ -854,6 +913,139 @@ class PortraitPreviewGLRenderer(
             }
         """
 
+        // Pass 1: 13-tap joint-bilateral snap locks CPU mask prior directly onto live T_n contours
+        private const val MASK_SNAP_FS = """
+            precision mediump float;
+            uniform sampler2D uBaseTex;
+            uniform sampler2D uMaskTex;
+            uniform vec4 uCropScaleOffset;
+            uniform vec2 uTexelStep;
+            uniform float uPresenceAlpha;
+            varying vec2 vUv;
+
+            vec2 toMaskUv(vec2 uv) {
+                vec2 cropped = uv * uCropScaleOffset.xy + uCropScaleOffset.zw;
+                return vec2(cropped.x, 1.0 - cropped.y);
+            }
+
+            void main() {
+                if (uPresenceAlpha <= 0.01) {
+                    gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
+                    return;
+                }
+                vec3 c0 = texture2D(uBaseTex, vUv).rgb;
+                vec2 m0 = texture2D(uMaskTex, toMaskUv(vUv)).rg;
+                float sumA = m0.r * 1.4;
+                float sumD = m0.g * 1.4;
+                float sumW = 1.4;
+
+                // Inner cardinal ring (1.5 px)
+                vec2 s1 = uTexelStep * 1.5;
+                vec2 s2 = uTexelStep * 3.0;
+                for (int i = 0; i < 4; i++) {
+                    vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+                    vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
+                    vec3 dc1 = texture2D(uBaseTex, uv1).rgb - c0;
+                    float w1 = exp(-dot(dc1, dc1) * 28.0) * 0.85;
+                    vec2 m1 = texture2D(uMaskTex, toMaskUv(uv1)).rg;
+                    sumA += m1.r * w1;
+                    sumD += m1.g * w1;
+                    sumW += w1;
+
+                    vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
+                    vec3 dc2 = texture2D(uBaseTex, uv2).rgb - c0;
+                    float w2 = exp(-dot(dc2, dc2) * 28.0) * 0.45;
+                    vec2 m2 = texture2D(uMaskTex, toMaskUv(uv2)).rg;
+                    sumA += m2.r * w2;
+                    sumD += m2.g * w2;
+                    sumW += w2;
+                }
+
+                // Diagonal ring (2.1 px)
+                vec2 sd = uTexelStep * 2.1;
+                for (int j = 0; j < 4; j++) {
+                    vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
+                    vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
+                    vec3 dcd = texture2D(uBaseTex, uvd).rgb - c0;
+                    float wd = exp(-dot(dcd, dcd) * 28.0) * 0.65;
+                    vec2 md = texture2D(uMaskTex, toMaskUv(uvd)).rg;
+                    sumA += md.r * wd;
+                    sumD += md.g * wd;
+                    sumW += wd;
+                }
+
+                float snappedA = clamp(sumA / sumW, 0.0, 1.0);
+                float snappedD = clamp(sumD / sumW, 0.0, 1.0);
+                gl_FragColor = vec4(snappedA, snappedD, 0.0, 1.0);
+            }
+        """
+
+        // Pass 2a: Background isolation + edge inpainting strips 100% of foreground color before blur
+        private const val BG_ISOLATE_FS = """
+            precision mediump float;
+            uniform sampler2D uBaseTex;
+            uniform sampler2D uMaskSnapTex;
+            uniform vec2 uTexelStep;
+            uniform float uPresenceAlpha;
+            varying vec2 vUv;
+
+            void main() {
+                vec3 centerRgb = texture2D(uBaseTex, vUv).rgb;
+                if (uPresenceAlpha <= 0.01) {
+                    gl_FragColor = vec4(centerRgb, 1.0);
+                    return;
+                }
+                float centerFg = texture2D(uMaskSnapTex, vUv).r;
+                float centerBgW = 1.0 - smoothstep(0.08, 0.45, centerFg);
+                if (centerBgW >= 0.96) {
+                    gl_FragColor = vec4(centerRgb, 1.0);
+                    return;
+                }
+
+                vec3 sumRgb = centerRgb * centerBgW;
+                float sumW = centerBgW;
+
+                // 2 concentric 6-point rings (2.2 and 5.5 d1-texels) to inpaint pure background across edge
+                for (int i = 0; i < 6; i++) {
+                    float angle = float(i) * 1.04719755;
+                    vec2 dir = vec2(cos(angle), sin(angle));
+
+                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 2.2, vec2(0.001), vec2(0.999));
+                    float fg1 = texture2D(uMaskSnapTex, uv1).r;
+                    float w1 = (1.0 - smoothstep(0.08, 0.45, fg1)) * 1.0;
+                    if (w1 > 0.01) {
+                        sumRgb += texture2D(uBaseTex, uv1).rgb * w1;
+                        sumW += w1;
+                    }
+
+                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 5.5, vec2(0.001), vec2(0.999));
+                    float fg2 = texture2D(uMaskSnapTex, uv2).r;
+                    float w2 = (1.0 - smoothstep(0.08, 0.45, fg2)) * 0.72;
+                    if (w2 > 0.01) {
+                        sumRgb += texture2D(uBaseTex, uv2).rgb * w2;
+                        sumW += w2;
+                    }
+                }
+
+                // Wide outer ring (10.5 d1-texels) fallback if deep inside subject near shoulder/hair
+                if (sumW < 0.08) {
+                    for (int k = 0; k < 4; k++) {
+                        vec2 dir4 = (k == 0) ? vec2(1.0, 0.0) : (k == 1) ? vec2(-1.0, 0.0) : (k == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+                        vec2 uv3 = clamp(vUv + dir4 * uTexelStep * 10.5, vec2(0.001), vec2(0.999));
+                        float fg3 = texture2D(uMaskSnapTex, uv3).r;
+                        float w3 = 1.0 - smoothstep(0.08, 0.50, fg3);
+                        if (w3 > 0.01) {
+                            sumRgb += texture2D(uBaseTex, uv3).rgb * w3;
+                            sumW += w3;
+                        }
+                    }
+                }
+
+                vec3 outRgb = (sumW > 0.02) ? (sumRgb / sumW) : centerRgb;
+                gl_FragColor = vec4(outRgb, 1.0);
+            }
+        """
+
         private const val KAWASE_DOWN_FS = """
             precision mediump float;
             uniform sampler2D uTex;
@@ -872,75 +1064,49 @@ class PortraitPreviewGLRenderer(
             }
         """
 
+        // Pass 3: Dense 32-tap Golden-Angle optical disc over foreground-isolated texture (zero stipple / zero halo)
         private const val OPTICAL_DISC_FS = """
             precision mediump float;
             uniform sampler2D uTex;
-            uniform sampler2D uMaskTex;
-            uniform vec4 uCropScaleOffset;
             uniform vec2 uTexelRadius;
-            uniform float uPresenceAlpha;
             uniform float uBloomGain;
             varying vec2 vUv;
 
-            vec2 toMaskUv(vec2 uv) {
-                vec2 cropped = uv * uCropScaleOffset.xy + uCropScaleOffset.zw;
-                return vec2(cropped.x, 1.0 - cropped.y);
-            }
-
-            float sampleBgWeight(vec2 uv) {
-                if (uPresenceAlpha <= 0.01) return 1.0;
-                float fg = texture2D(uMaskTex, toMaskUv(uv)).r;
-                float bg = 1.0 - smoothstep(0.14, 0.62, fg);
-                return mix(1.0, bg, uPresenceAlpha);
-            }
-
             void main() {
-                // Optical Cat's-Eye mechanical vignetting compression toward frame corners
                 vec2 edgeVec = vUv - vec2(0.5);
                 float edgeR2 = dot(edgeVec, edgeVec);
                 float radialSq = smoothstep(0.04, 0.50, edgeR2);
                 vec2 radialDir = (edgeR2 > 0.0005) ? normalize(edgeVec) : vec2(1.0, 0.0);
-                float catSqueeze = 1.0 - 0.34 * radialSq;
+                float catSqueeze = 1.0 - 0.32 * radialSq;
 
                 vec3 sumLin = vec3(0.0);
                 float sumW = 0.0;
                 const float GOLDEN_ANGLE = 2.39996323;
 
-                for (int i = 0; i < 24; i++) {
+                for (int i = 0; i < 32; i++) {
                     float fi = float(i);
-                    float rNorm = sqrt((fi + 0.5) / 24.0);
+                    float rNorm = sqrt((fi + 0.5) / 32.0);
                     float theta = fi * GOLDEN_ANGLE;
                     vec2 offset = vec2(cos(theta), sin(theta)) * rNorm;
 
-                    // Compress tap along radial vector in frame corners for genuine prime-lens cat's-eye orbs
                     float radProj = dot(offset, radialDir);
                     vec2 shaped = offset - radialDir * radProj * (1.0 - catSqueeze);
 
                     vec2 suv = clamp(vUv + shaped * uTexelRadius, vec2(0.001), vec2(0.999));
-                    float bgW = sampleBgWeight(suv);
-                    if (bgW > 0.02) {
-                        vec3 c = texture2D(uTex, suv).rgb;
-                        vec3 lin = c * c;
-                        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                        if (lum > 0.36) {
-                            lin *= (1.0 + (lum - 0.36) * uBloomGain);
-                        }
-                        // Slight prime-lens outer rim emphasis gives crisp circular specular orbs
-                        float rimW = 0.88 + 0.24 * rNorm;
-                        float w = bgW * rimW;
-                        sumLin += lin * w;
-                        sumW += w;
+                    vec3 c = texture2D(uTex, suv).rgb;
+                    vec3 lin = c * c;
+                    float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+                    if (lum > 0.38) {
+                        lin *= (1.0 + (lum - 0.38) * uBloomGain);
                     }
+                    float rimW = 0.90 + 0.20 * rNorm;
+                    sumLin += lin * rimW;
+                    sumW += rimW;
                 }
 
-                if (sumW > 0.02) {
-                    vec3 avgLin = sumLin / sumW;
-                    // Tone compress high specular orbs smoothly back to [0..1] gamma-encoded storage
-                    vec3 mappedLin = avgLin / (1.0 + max(avgLin - 0.88, vec3(0.0)) * 0.45);
-                    gl_FragColor = vec4(sqrt(clamp(mappedLin, 0.0, 1.0)), 1.0);
-                } else {
-                    gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0);
-                }
+                vec3 avgLin = sumLin / max(sumW, 0.001);
+                vec3 mappedLin = avgLin / (1.0 + max(avgLin - vec3(1.0), vec3(0.0)) * 0.35);
+                gl_FragColor = vec4(sqrt(clamp(mappedLin, 0.0, 1.0)), 1.0);
             }
         """
 
@@ -952,7 +1118,6 @@ class PortraitPreviewGLRenderer(
             uniform int uRotMode;
             varying vec2 vCamUv;
             varying vec2 vScreenUv;
-            varying vec2 vMaskUv;
 
             vec2 rotateUv(vec2 uv, int mode) {
                 if (mode == 1) return vec2(uv.y, 1.0 - uv.x);
@@ -965,19 +1130,20 @@ class PortraitPreviewGLRenderer(
                 gl_Position = vec4(aPos, 0.0, 1.0);
                 vScreenUv = aTex;
                 vec2 cropped = aTex * uCropScaleOffset.xy + uCropScaleOffset.zw;
-                vMaskUv = vec2(cropped.x, 1.0 - cropped.y);
                 vec2 rotated = rotateUv(cropped, uRotMode);
                 vCamUv = (uTexMatrix * vec4(rotated, 0.0, 1.0)).xy;
             }
         """
 
+        // Pass 4: Linear-light 4-tier optical depth composite (Sharp -> Near -> Mid -> Far)
         private const val COMPOSITE_FS = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
             uniform samplerExternalOES uCameraTex;
+            uniform sampler2D uNearBlurTex;
             uniform sampler2D uMidBlurTex;
             uniform sampler2D uFarBlurTex;
-            uniform sampler2D uMaskTex;
+            uniform sampler2D uMaskSnapTex;
             uniform float uLiveStrength;
             uniform float uPresenceAlpha;
             uniform vec2 uFocusGl;
@@ -987,7 +1153,6 @@ class PortraitPreviewGLRenderer(
 
             varying vec2 vCamUv;
             varying vec2 vScreenUv;
-            varying vec2 vMaskUv;
 
             void main() {
                 vec3 sharp = texture2D(uCameraTex, vCamUv).rgb;
@@ -996,28 +1161,31 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
 
-                // Smooth optical AF focus field modulated dynamically by AF focus distance
+                // True optical AF focus plane modulated by tap-to-focus & AF lens distance
                 vec2 delta = (vScreenUv - uFocusGl) * vec2(uViewAspect, 0.78);
-                float aboveBias = clamp((vScreenUv.y - uFocusGl.y) * 0.42, -0.05, 0.18);
-                float afCoc = smoothstep(0.16 * uFocusTightness, 0.52 * uFocusTightness, length(delta) + aboveBias);
+                float aboveBias = clamp((vScreenUv.y - uFocusGl.y) * 0.40, -0.05, 0.18);
+                float afCoc = smoothstep(0.16 * uFocusTightness, 0.56 * uFocusTightness, length(delta) + aboveBias);
 
-                float combinedCoc = afCoc * 0.80;
+                float combinedCoc = afCoc * 0.76;
                 if (uPresenceAlpha > 0.01) {
-                    vec2 mask = texture2D(uMaskTex, vMaskUv).rg;
-                    float bgMix = 1.0 - smoothstep(0.20, 0.80, mask.r);
-                    float humanCoc = bgMix * (0.34 + 0.66 * mask.g);
+                    vec2 maskSnap = texture2D(uMaskSnapTex, vScreenUv).rg;
+                    // Smooth sub-pixel feather along live-snapped edge (eliminates cutout look)
+                    float bgMix = 1.0 - smoothstep(0.06, 0.94, maskSnap.r);
+                    float planeDist = smoothstep(0.0, 0.58, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.62, 0.84)));
+                    float depthRamp = clamp(maskSnap.g * 0.82 + planeDist * 0.24, 0.0, 1.0);
+                    float humanCoc = bgMix * smoothstep(0.02, 0.94, depthRamp);
                     combinedCoc = mix(combinedCoc, humanCoc, uPresenceAlpha);
                 }
 
                 float coc = clamp(combinedCoc * uLiveStrength, 0.0, 1.0);
-                if (coc <= 0.08) {
-                    // Subtle optical micro-clarity on focused subject / eyes without ringing
+                if (coc <= 0.06) {
+                    // Subtle optical micro-clarity on focused eyes/subject without ringing
                     vec3 n0 = texture2D(uCameraTex, vCamUv + vec2(uTexelStep.x, 0.0)).rgb;
                     vec3 n1 = texture2D(uCameraTex, vCamUv - vec2(uTexelStep.x, 0.0)).rgb;
                     vec3 n2 = texture2D(uCameraTex, vCamUv + vec2(0.0, uTexelStep.y)).rgb;
                     vec3 n3 = texture2D(uCameraTex, vCamUv - vec2(0.0, uTexelStep.y)).rgb;
                     vec3 detail = sharp - 0.25 * (n0 + n1 + n2 + n3);
-                    float clarityAmt = (1.0 - smoothstep(0.0, 0.08, coc)) * 0.16;
+                    float clarityAmt = (1.0 - smoothstep(0.0, 0.06, coc)) * 0.16;
                     vec3 crisp = clamp(sharp + clamp(detail, vec3(-0.06), vec3(0.06)) * clarityAmt, 0.0, 1.0);
                     if (coc <= 0.008) {
                         gl_FragColor = vec4(crisp, 1.0);
@@ -1026,19 +1194,22 @@ class PortraitPreviewGLRenderer(
                     sharp = crisp;
                 }
 
+                vec3 nearB = texture2D(uNearBlurTex, vScreenUv).rgb;
                 vec3 midB = texture2D(uMidBlurTex, vScreenUv).rgb;
                 vec3 farB = texture2D(uFarBlurTex, vScreenUv).rgb;
 
-                // Blend in linear light so specular highlights remain luminous without dark grey halos
                 vec3 linSharp = sharp * sharp;
+                vec3 linNear = nearB * nearB;
                 vec3 linMid = midB * midB;
                 vec3 linFar = farB * farB;
 
                 vec3 outLin;
-                if (coc < 0.42) {
-                    outLin = mix(linSharp, linMid, smoothstep(0.0, 0.42, coc));
+                if (coc < 0.18) {
+                    outLin = mix(linSharp, linNear, smoothstep(0.0, 0.18, coc));
+                } else if (coc < 0.52) {
+                    outLin = mix(linNear, linMid, smoothstep(0.18, 0.52, coc));
                 } else {
-                    outLin = mix(linMid, linFar, smoothstep(0.42, 1.0, coc));
+                    outLin = mix(linMid, linFar, smoothstep(0.52, 1.0, coc));
                 }
 
                 gl_FragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);

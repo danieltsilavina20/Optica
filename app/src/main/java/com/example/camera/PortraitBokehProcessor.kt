@@ -89,6 +89,9 @@ class PortraitBokehProcessor {
     private var kotlinPresenceFade: Float = 0f
     private var kotlinMissingFrames: Int = 0
     private var kotlinConfirmStreak: Int = 0
+    private var liveFrameCounter: Int = 0
+    private var cachedLiveFaces: List<Face> = emptyList()
+    private var cachedEyeFocusNorm: Pair<Float, Float>? = null
 
     private val srgbToLinearLut = FloatArray(256) { i ->
         (i / 255.0).pow(2.2).toFloat()
@@ -115,10 +118,21 @@ class PortraitBokehProcessor {
         focusDistanceNorm: Float = 0.5f,
     ): LivePortraitMaskFrame? {
         return runCatching {
-            val (segMask, faces) = coroutineScope {
-                val segDeferred = async { awaitSegmentation(streamSegmenter, sourceBitmap) }
-                val faceDeferred = async { runCatching { awaitFaces(liveFaceDetector, sourceBitmap) }.getOrDefault(emptyList()) }
-                segDeferred.await() to faceDeferred.await()
+            val shouldRunFaces = (liveFrameCounter % 4 == 0) || cachedLiveFaces.isEmpty()
+            liveFrameCounter++
+            val (segMask, faces) = if (shouldRunFaces) {
+                coroutineScope {
+                    val segDeferred = async { awaitSegmentation(streamSegmenter, sourceBitmap) }
+                    val faceDeferred = async {
+                        runCatching { awaitFaces(liveFaceDetector, sourceBitmap) }.getOrDefault(emptyList())
+                    }
+                    val seg = segDeferred.await()
+                    val detFaces = faceDeferred.await()
+                    cachedLiveFaces = detFaces
+                    seg to detFaces
+                }
+            } else {
+                awaitSegmentation(streamSegmenter, sourceBitmap) to cachedLiveFaces
             }
             val maskW = segMask.width
             val maskH = segMask.height
@@ -131,17 +145,21 @@ class PortraitBokehProcessor {
 
             val sw = sourceBitmap.width.coerceAtLeast(1)
             val sh = sourceBitmap.height.coerceAtLeast(1)
-            val eyeAnchor = extractDominantEyeFocusNorm(faces, sw, sh)
+            val eyeAnchor = if (shouldRunFaces || cachedEyeFocusNorm == null) {
+                extractDominantEyeFocusNorm(faces, sw, sh).also { cachedEyeFocusNorm = it }
+            } else {
+                cachedEyeFocusNorm
+            }
             if (faces.isNotEmpty()) {
-                reinforceFacesInMask(rawArray, maskW, maskH, faces, sw, sh, minAlpha = 0.90f)
+                reinforceFacesInMask(rawArray, maskW, maskH, faces, sw, sh, minAlpha = 0.92f)
             }
             val effectiveFocusX = eyeAnchor?.first ?: focusNormX
             val effectiveFocusY = eyeAnchor?.second ?: focusNormY
 
-            val maxMaskDim = 360f
+            val maxMaskDim = 320f
             val scale = minOf(1f, maxMaskDim / maxOf(sw, sh).toFloat())
-            val outW = (sw * scale).roundToInt().coerceIn(64, 360)
-            val outH = (sh * scale).roundToInt().coerceIn(64, 360)
+            val outW = (sw * scale).roundToInt().coerceIn(64, 320)
+            val outH = (sh * scale).roundToInt().coerceIn(64, 320)
             val rgbaOut = ByteArray(outW * outH * 4)
 
             if (OpticaNativeEngine.isBokehLoaded) {
@@ -272,15 +290,14 @@ class PortraitBokehProcessor {
 
         val guideLuma = computeLumaArray(pixels)
         val coarse = bilinearUpscaleMask(rawMask, maskW, maskH, outW, outH)
-        val guided = guidedFilter(
+        val refined = guidedFilter(
             guide = guideLuma,
             src = coarse,
             w = outW,
             h = outH,
-            radius = (min(outW, outH) / 30).coerceIn(5, 12),
-            eps = 0.0010f,
+            radius = (min(outW, outH) / 36).coerceIn(4, 8),
+            eps = 0.0018f,
         )
-        val refined = refineAlphaContoursColorBilateral(pixels, guided, outW, outH, radius = 2)
 
         val pMask = prevMask
         val pLuma = prevLuma
@@ -288,9 +305,9 @@ class PortraitBokehProcessor {
             for (i in refined.indices) {
                 val dl = kotlin.math.abs(guideLuma[i] - pLuma[i]) * 255f
                 val da = kotlin.math.abs(refined[i] - pMask[i])
-                val motion = ((dl - 5.5f) / 13f).coerceIn(0f, 1f)
-                val jump = ((da - 0.16f) / 0.34f).coerceIn(0f, 1f)
-                val w = (0.22f + 0.72f * maxOf(motion, jump)).coerceIn(0.22f, 0.94f)
+                val motion = ((dl - 2.0f) / 7.5f).coerceIn(0f, 1f)
+                val jump = ((da - 0.08f) / 0.22f).coerceIn(0f, 1f)
+                val w = (0.46f + 0.51f * maxOf(motion, jump)).coerceIn(0.46f, 0.97f)
                 refined[i] = (pMask[i] * (1f - w) + refined[i] * w).coerceIn(0f, 1f)
             }
         }
@@ -386,7 +403,7 @@ class PortraitBokehProcessor {
                 )
                 val colorPolished = refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
                 alphaMap = FloatArray(colorPolished.size) { i ->
-                    smoothStep(0.18f, 0.84f, colorPolished[i])
+                    smoothStep(0.06f, 0.94f, colorPolished[i])
                 }
                 if (faces.isNotEmpty()) {
                     reinforceFacesInMask(alphaMap, aW, aH, faces, aW, aH, minAlpha = 0.96f)
@@ -583,6 +600,9 @@ class PortraitBokehProcessor {
         kotlinPresenceFade = 0f
         kotlinMissingFrames = 0
         kotlinConfirmStreak = 0
+        liveFrameCounter = 0
+        cachedLiveFaces = emptyList()
+        cachedEyeFocusNorm = null
     }
 
     fun close() {
@@ -770,7 +790,7 @@ class PortraitBokehProcessor {
                     (alphaMap[my1 * maskW + mx0] * (1f - mfx) + alphaMap[my1 * maskW + mx1] * mfx) * mfy).coerceIn(0f, 1f)
 
                 val s = sharpRow[x]
-                if (fgAlpha >= 0.90f) {
+                if (fgAlpha >= 0.97f) {
                     outRow[x] = s
                     continue
                 }
@@ -1250,8 +1270,8 @@ class PortraitBokehProcessor {
             for (x in r until w - r) {
                 val idx = rowOff + x
                 val ca = inAlpha[idx]
-                if (ca <= 0.08f || ca >= 0.92f) {
-                    out[idx] = if (ca >= 0.92f) 1f else 0f
+                if (ca <= 0.03f || ca >= 0.97f) {
+                    out[idx] = if (ca >= 0.97f) 1f else 0f
                     continue
                 }
                 val cc = pixels[idx]
@@ -1276,7 +1296,7 @@ class PortraitBokehProcessor {
                         sumW += wk
                     }
                 }
-                out[idx] = smoothStep(0.14f, 0.86f, sumA / sumW.coerceAtLeast(0.001f))
+                out[idx] = smoothStep(0.05f, 0.95f, sumA / sumW.coerceAtLeast(0.001f))
             }
         }
         return out

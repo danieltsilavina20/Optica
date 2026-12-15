@@ -7,7 +7,6 @@ import com.example.camera.PortraitBokehProcessor
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
-import com.example.camera.model.AiCamSubject
 import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
@@ -110,35 +109,54 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `ai cam classifies portrait person animal night landscape and macro offline`() {
-        val personPortrait = AiCamAnalyzer.classifyDetection(
+    fun `ai cam classifies pure pro scenes and prioritizes human silhouette over noisy pet labels`() {
+        val facePortrait = AiCamAnalyzer.classifyDetection(
             labels = listOf("Person" to 0.88f, "Smile" to 0.72f),
             faceCount = 1,
             eyeFocusNorm = 0.48f to 0.36f,
+            hasHumanSilhouette = true,
+            silhouetteConfidence = 0.90f,
             iso = 120,
             exposureTimeNs = 12_000_000L,
             focusDiopters = 1.1f,
             minFocusDistance = 10f,
             activeLensId = "0",
         )
-        assertEquals(AiCamScene.PORTRAIT, personPortrait.scene)
-        assertEquals(AiCamSubject.PERSON, personPortrait.subject)
-        assertEquals(AiCamStrategy.PORTRAIT_PRO, personPortrait.strategy)
-        assertEquals("Portrait · Personne", personPortrait.badgeLabel)
+        assertEquals(AiCamScene.PORTRAIT, facePortrait.scene)
+        assertEquals(AiCamStrategy.PORTRAIT_PRO, facePortrait.strategy)
+        assertEquals("Portrait", facePortrait.badgeLabel)
 
-        val catBokeh = AiCamAnalyzer.classifyDetection(
-            labels = listOf("Cat" to 0.86f, "Whiskers" to 0.70f),
+        // Human silhouette must ALWAYS resolve as PORTRAIT even if ImageLabeler emits "Dog" or "Pet"
+        val profileHumanWithSpuriousDogLabel = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Dog" to 0.89f, "Pet" to 0.82f),
             faceCount = 0,
             eyeFocusNorm = null,
-            iso = 200,
+            hasHumanSilhouette = true,
+            silhouetteConfidence = 0.86f,
+            iso = 250,
             exposureTimeNs = 16_000_000L,
-            focusDiopters = 1.6f,
+            focusDiopters = 1.4f,
             minFocusDistance = 10f,
             activeLensId = "0",
         )
-        assertEquals(AiCamSubject.CAT, catBokeh.subject)
-        assertEquals(AiCamStrategy.ANIMAL_BOKEH, catBokeh.strategy)
-        assertEquals("Chat", catBokeh.badgeLabel)
+        assertEquals(AiCamScene.PORTRAIT, profileHumanWithSpuriousDogLabel.scene)
+        assertEquals(AiCamStrategy.PORTRAIT_PRO, profileHumanWithSpuriousDogLabel.strategy)
+
+        val nightPortrait = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Person" to 0.80f, "Night" to 0.65f),
+            faceCount = 1,
+            eyeFocusNorm = 0.50f to 0.34f,
+            hasHumanSilhouette = true,
+            silhouetteConfidence = 0.88f,
+            iso = 1900,
+            exposureTimeNs = 45_000_000L,
+            focusDiopters = 1.2f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.PORTRAIT_NIGHT, nightPortrait.scene)
+        assertEquals(AiCamStrategy.PORTRAIT_NIGHT_STACK, nightPortrait.strategy)
+        assertEquals("Portrait Nuit", nightPortrait.badgeLabel)
 
         val nightScene = AiCamAnalyzer.classifyDetection(
             labels = listOf("Building" to 0.65f, "Night" to 0.82f),
@@ -152,6 +170,20 @@ class OpticaComputationalTest {
         )
         assertEquals(AiCamScene.NIGHT, nightScene.scene)
         assertEquals(AiCamStrategy.NIGHT_STACK, nightScene.strategy)
+
+        val sunsetScene = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Sunset" to 0.86f, "Sky" to 0.91f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 80,
+            exposureTimeNs = 4_000_000L,
+            focusDiopters = 0.1f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.SUNSET, sunsetScene.scene)
+        assertEquals(AiCamStrategy.SUNSET_FILMIC, sunsetScene.strategy)
+        assertEquals("Coucher de soleil", sunsetScene.badgeLabel)
 
         val landscapeScene = AiCamAnalyzer.classifyDetection(
             labels = listOf("Mountain" to 0.90f, "Sky" to 0.85f),
@@ -167,6 +199,32 @@ class OpticaComputationalTest {
         assertEquals(AiCamStrategy.HDR_PLUS_SCENE, landscapeScene.strategy)
         assertEquals("Paysage", landscapeScene.badgeLabel)
 
+        val foodScene = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Food" to 0.84f, "Dish" to 0.78f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 160,
+            exposureTimeNs = 10_000_000L,
+            focusDiopters = 2.2f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.FOOD, foodScene.scene)
+        assertEquals(AiCamStrategy.FOOD_BOKEH, foodScene.strategy)
+
+        val documentScene = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Document" to 0.82f, "Paper" to 0.74f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 120,
+            exposureTimeNs = 8_000_000L,
+            focusDiopters = 2.4f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.DOCUMENT, documentScene.scene)
+        assertEquals(AiCamStrategy.DOCUMENT_CRISP, documentScene.strategy)
+
         val macroFlower = AiCamAnalyzer.classifyDetection(
             labels = listOf("Flower" to 0.84f, "Petal" to 0.75f),
             faceCount = 0,
@@ -178,27 +236,25 @@ class OpticaComputationalTest {
             activeLensId = "4",
         )
         assertEquals(AiCamScene.MACRO, macroFlower.scene)
-        assertEquals(AiCamSubject.FLOWER, macroFlower.subject)
         assertEquals(AiCamStrategy.MACRO_PRO, macroFlower.strategy)
-        assertEquals("Macro · Fleur", macroFlower.badgeLabel)
+        assertEquals("Macro", macroFlower.badgeLabel)
     }
 
     @Test
     fun `ai cam analyzer applies temporal hysteresis before switching scene`() {
         val analyzer = AiCamAnalyzer()
-        val dogCandidate = AiCamDetectionState(
-            scene = AiCamScene.STANDARD,
-            subject = AiCamSubject.DOG,
-            strategy = AiCamStrategy.ANIMAL_BOKEH,
-            confidence = 0.85f,
+        val landscapeCandidate = AiCamDetectionState(
+            scene = AiCamScene.LANDSCAPE,
+            strategy = AiCamStrategy.HDR_PLUS_SCENE,
+            confidence = 0.88f,
         )
-        // First hit should stay at initial STANDARD/NONE to avoid jitter
-        val first = analyzer.stabilize(dogCandidate)
-        assertEquals(AiCamSubject.NONE, first.subject)
+        // First hit should stay at initial STANDARD to avoid jitter
+        val first = analyzer.stabilize(landscapeCandidate)
+        assertEquals(AiCamScene.STANDARD, first.scene)
 
         // Second consecutive high-confidence hit commits the switch
-        val second = analyzer.stabilize(dogCandidate)
-        assertEquals(AiCamSubject.DOG, second.subject)
-        assertEquals(AiCamStrategy.ANIMAL_BOKEH, second.strategy)
+        val second = analyzer.stabilize(landscapeCandidate)
+        assertEquals(AiCamScene.LANDSCAPE, second.scene)
+        assertEquals(AiCamStrategy.HDR_PLUS_SCENE, second.strategy)
     }
 }

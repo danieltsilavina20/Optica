@@ -72,9 +72,9 @@ void refine_alpha_contours_rgb(
             for (int x = r; x < w - r; ++x) {
                 const int idx = row_off + x;
                 const float ca = in_alpha[idx];
-                // Only refine transition halo pixels; preserve solid core & clean sky
-                if (ca <= 0.08f || ca >= 0.92f) {
-                    out_alpha[idx] = (ca >= 0.92f) ? 1.0f : (ca <= 0.08f ? 0.0f : ca);
+                // Preserve clean core and exterior while smoothly feathering hair/skin contours
+                if (ca <= 0.03f || ca >= 0.97f) {
+                    out_alpha[idx] = (ca >= 0.97f) ? 1.0f : 0.0f;
                     continue;
                 }
 
@@ -109,7 +109,7 @@ void refine_alpha_contours_rgb(
                 }
 
                 const float smoothed = sum_a / std::max(0.001f, sum_w);
-                out_alpha[idx] = optica::smoothstep(0.14f, 0.86f, smoothed);
+                out_alpha[idx] = optica::smoothstep(0.05f, 0.95f, smoothed);
             }
         }
     });
@@ -123,15 +123,15 @@ void build_continuous_depth_falloff(
     std::vector<float>& out_depth
 ) {
     const int n = w * h;
-    const float max_dist = std::max(14.0f, std::min(w, h) * 0.20f);
+    const float max_dist = std::max(18.0f, std::min(w, h) * 0.26f);
     std::vector<float> dist(n);
     for (int i = 0; i < n; ++i) {
         const float a = alpha[i];
         // Continuous seed instead of hard binary cliff -> eliminates stair-step rings
-        if (a >= 0.74f) {
+        if (a >= 0.78f) {
             dist[i] = 0.0f;
-        } else if (a > 0.16f) {
-            dist[i] = ((0.74f - a) / 0.58f) * (max_dist * 0.09f);
+        } else if (a > 0.12f) {
+            dist[i] = ((0.78f - a) / 0.66f) * (max_dist * 0.08f);
         } else {
             dist[i] = max_dist;
         }
@@ -167,19 +167,19 @@ void build_continuous_depth_falloff(
         const float y_norm = static_cast<float>(y) / static_cast<float>(std::max(1, h));
         const float ground_bias = std::clamp(
             1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.78f,
-            0.48f,
+            0.44f,
             1.0f
         );
         const int row = y * w;
         for (int x = 0; x < w; ++x) {
-            const float contour = optica::smoothstep(max_dist * 0.015f, max_dist * 0.82f, dist[row + x]);
+            const float contour = optica::smoothstep(max_dist * 0.02f, max_dist * 0.92f, dist[row + x]);
             raw_depth[row + x] = optica::clamp01(contour * ground_bias);
         }
     }
 
     out_depth.resize(n);
     std::vector<float> tmp(n);
-    const int smooth_r = std::clamp(std::min(w, h) / 64, 2, 6);
+    const int smooth_r = std::clamp(std::min(w, h) / 56, 2, 6);
     optica_box_mean(raw_depth.data(), tmp.data(), out_depth.data(), w, h, smooth_r);
 }
 
@@ -249,7 +249,7 @@ void render_foreground_excluded_bokeh(
                 float b = srgb_lut[row[p + 2]];
 
                 const float fg = fg_alpha[off + x];
-                const float bg_w = 1.0f - optica::smoothstep(0.14f, 0.62f, fg);
+                const float bg_w = 1.0f - optica::smoothstep(0.10f, 0.58f, fg);
                 bg_weight[off + x] = bg_w;
 
                 if (highlight_bloom && bg_w > 0.24f) {
@@ -286,7 +286,7 @@ void render_foreground_excluded_bokeh(
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                const float edge_soft = optica::smoothstep(0.18f, 0.74f, fg);
+                const float edge_soft = optica::smoothstep(0.10f, 0.82f, fg);
                 const float coc_norm = optica::clamp01((1.0f - edge_soft) * depth * strength);
 
                 if (coc_norm <= 0.015f) {
@@ -658,14 +658,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
         }
     });
 
-    // Step 2: Guided luma snapping + joint RGB contour refinement (removes hair/shoulder halos)
-    std::vector<float> guided(n), refined(n);
-    const int guide_r = std::clamp(std::min(out_w, out_h) / 30, 5, 12);
-    optica_guided_filter(guide.data(), coarse.data(), guided.data(), out_w, out_h, guide_r, 0.0010f);
-    refine_alpha_contours_rgb(src_base, aw, ah, static_cast<int>(info.stride), guided.data(), refined.data(), out_w, out_h, 3);
+    // Step 2: Fast smooth guided spatial prior (live GPU pass snaps exact T_n contours without staircase clipping)
+    std::vector<float> refined(n);
+    const int guide_r = std::clamp(std::min(out_w, out_h) / 36, 4, 8);
+    optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0018f);
     AndroidBitmap_unlockPixels(env, analysis_bitmap);
 
-    // Step 3: Motion-adaptive temporal anti-jitter
+    // Step 3: Snappy motion-adaptive temporal anti-jitter (never lags when moving, calms static noise)
     float presence = 1.0f;
     {
         std::lock_guard<std::mutex> lock(g_bokeh_mutex);
@@ -682,9 +681,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
                     for (int i = i0; i < i1; ++i) {
                         const float dl = std::abs(guide[i] - sess.prev_luma[i]) * 255.0f;
                         const float da = std::abs(refined[i] - sess.prev_alpha[i]);
-                        const float motion = std::clamp((dl - 5.5f) / 13.0f, 0.0f, 1.0f);
-                        const float mask_jump = std::clamp((da - 0.16f) / 0.34f, 0.0f, 1.0f);
-                        const float update_w = std::clamp(0.22f + 0.72f * std::max(motion, mask_jump), 0.22f, 0.94f);
+                        const float motion = std::clamp((dl - 2.0f) / 7.5f, 0.0f, 1.0f);
+                        const float mask_jump = std::clamp((da - 0.08f) / 0.22f, 0.0f, 1.0f);
+                        const float update_w = std::clamp(0.46f + 0.51f * std::max(motion, mask_jump), 0.46f, 0.97f);
                         const float stabilized = sess.prev_alpha[i] * (1.0f - update_w) + refined[i] * update_w;
                         refined[i] = optica::clamp01(stabilized);
                     }

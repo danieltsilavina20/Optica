@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
-import com.example.camera.model.AiCamSubject
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -14,6 +13,10 @@ import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.label.ImageLabeler
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.SegmentationMask
+import com.google.mlkit.vision.segmentation.Segmenter
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,11 +25,15 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * 100% Offline AI Cam Scene & Subject Analyzer.
+ * 100% Offline Pro-Grade AI Cam Scene Analyzer.
  *
- * Combines bundled ML Kit Image Labeling + ML Kit Face/Eye Detection with real-time
- * Camera2 AE/AF telemetry (ISO, exposure time, focus distance, active sensor lens)
- * and temporal hysteresis to pick the optimal computational photography pipeline.
+ * Combines bundled ML Kit Selfie Segmentation + Face/Eye Detection + Image Labeling
+ * with real-time Camera2 AE/AF telemetry (ISO, exposure time, focus distance, active lens)
+ * and temporal hysteresis to select the optimal computational photography pipeline.
+ *
+ * Human presence (via FaceDetector OR SelfieSegmenter silhouette) always takes strict
+ * priority over noisy generic labels, classifying cleanly into pure photographic scenes
+ * without pet/animal guesswork.
  */
 class AiCamAnalyzer {
 
@@ -41,14 +48,21 @@ class AiCamAnalyzer {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-            .setMinFaceSize(0.08f)
+            .setMinFaceSize(0.05f)
             .build()
         FaceDetection.getClient(options)
     }
 
+    private val selfieSegmenter: Segmenter by lazy {
+        val options = SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+            .enableRawSizeMask()
+            .build()
+        Segmentation.getClient(options)
+    }
+
     private var currentStable = AiCamDetectionState()
     private var candidateScene: AiCamScene? = null
-    private var candidateSubject: AiCamSubject? = null
     private var candidateStreak: Int = 0
 
     suspend fun analyzeFrame(
@@ -61,16 +75,20 @@ class AiCamAnalyzer {
     ): AiCamDetectionState {
         val raw = runCatching {
             val image = InputImage.fromBitmap(bitmap, 0)
-            val (labels, faces) = coroutineScope {
+            val (labels, faces, segMask) = coroutineScope {
                 val labelDeferred = async { runCatching { awaitLabels(image) }.getOrDefault(emptyList()) }
                 val faceDeferred = async { runCatching { awaitFaces(image) }.getOrDefault(emptyList()) }
-                labelDeferred.await() to faceDeferred.await()
+                val segDeferred = async { runCatching { awaitSegmentation(image) }.getOrNull() }
+                Triple(labelDeferred.await(), faceDeferred.await(), segDeferred.await())
             }
+            val (hasSilhouette, silhouetteConf) = segMask?.let { validateHumanSilhouette(it) } ?: (false to 0f)
             val eyeNorm = extractEyeFocusNorm(faces, bitmap.width, bitmap.height)
             classifyDetection(
                 labels = labels,
                 faceCount = faces.size,
                 eyeFocusNorm = eyeNorm,
+                hasHumanSilhouette = hasSilhouette,
+                silhouetteConfidence = silhouetteConf,
                 iso = iso,
                 exposureTimeNs = exposureTimeNs,
                 focusDiopters = focusDiopters,
@@ -84,33 +102,34 @@ class AiCamAnalyzer {
     }
 
     fun stabilize(raw: AiCamDetectionState): AiCamDetectionState {
-        // Always update continuous eye coordinates immediately while keeping scene/subject stable
-        if (raw.scene == currentStable.scene && raw.subject == currentStable.subject) {
+        if (raw.scene == currentStable.scene) {
             candidateScene = null
-            candidateSubject = null
             candidateStreak = 0
             currentStable = raw
             return currentStable
         }
 
         val requiredStreak = when {
-            raw.scene == AiCamScene.NIGHT -> 2
-            raw.confidence >= 0.80f -> 2
+            raw.scene == AiCamScene.NIGHT || raw.scene == AiCamScene.PORTRAIT_NIGHT -> 2
+            raw.scene == AiCamScene.PORTRAIT && raw.confidence >= 0.80f -> 2
+            raw.confidence >= 0.84f -> 2
             else -> 3
         }
 
-        if (raw.scene == candidateScene && raw.subject == candidateSubject) {
+        if (raw.scene == candidateScene) {
             candidateStreak++
         } else {
             candidateScene = raw.scene
-            candidateSubject = raw.subject
             candidateStreak = 1
         }
 
         if (candidateStreak >= requiredStreak) {
             currentStable = raw
             candidateStreak = 0
-        } else if (raw.eyeFocusNorm != null && currentStable.subject == AiCamSubject.PERSON) {
+        } else if (
+            raw.eyeFocusNorm != null &&
+            (currentStable.scene == AiCamScene.PORTRAIT || currentStable.scene == AiCamScene.PORTRAIT_NIGHT)
+        ) {
             currentStable = currentStable.copy(eyeFocusNorm = raw.eyeFocusNorm)
         }
         return currentStable
@@ -119,13 +138,13 @@ class AiCamAnalyzer {
     fun reset() {
         currentStable = AiCamDetectionState()
         candidateScene = null
-        candidateSubject = null
         candidateStreak = 0
     }
 
     fun close() {
         runCatching { labeler.close() }
         runCatching { faceDetector.close() }
+        runCatching { selfieSegmenter.close() }
         reset()
     }
 
@@ -153,6 +172,36 @@ class AiCamAnalyzer {
                 }
         }
 
+    private suspend fun awaitSegmentation(image: InputImage): SegmentationMask =
+        suspendCancellableCoroutine { cont ->
+            selfieSegmenter.process(image)
+                .addOnSuccessListener { mask ->
+                    if (cont.isActive) cont.resume(mask)
+                }
+                .addOnFailureListener { ex ->
+                    if (cont.isActive) cont.resumeWithException(ex)
+                }
+        }
+
+    private fun validateHumanSilhouette(mask: SegmentationMask): Pair<Boolean, Float> {
+        val buf = mask.buffer
+        buf.rewind()
+        val n = (mask.width * mask.height).coerceAtLeast(1)
+        var fgHits = 0
+        var strongCore = 0
+        for (i in 0 until n) {
+            val v = if (buf.hasRemaining()) buf.float else 0f
+            if (v >= 0.54f) fgHits++
+            if (v >= 0.86f) strongCore++
+        }
+        val coverage = fgHits.toFloat() / n
+        val core = strongCore.toFloat() / n
+        val purity = strongCore.toFloat() / fgHits.coerceAtLeast(1)
+        val valid = coverage in 0.05f..0.85f && core >= 0.03f && purity >= 0.38f
+        val conf = if (valid) (0.74f + purity * 0.22f).coerceIn(0.75f, 0.96f) else 0f
+        return valid to conf
+    }
+
     private fun extractEyeFocusNorm(
         faces: List<Face>,
         imgW: Int,
@@ -175,31 +224,36 @@ class AiCamAnalyzer {
     }
 
     companion object {
-        private val NIGHT_LABELS = setOf("night", "darkness", "midnight", "fireworks", "neon")
-        private val CAT_LABELS = setOf("cat", "kitten", "felidae", "feline")
-        private val DOG_LABELS = setOf("dog", "puppy", "canidae", "canine", "hound")
-        private val BIRD_LABELS = setOf("bird", "owl", "eagle", "sparrow", "pigeon", "duck", "parrot", "duckling", "beak")
-        private val ANIMAL_LABELS = setOf(
-            "animal", "pet", "wildlife", "mammal", "horse", "cow", "sheep", "goat",
-            "rabbit", "bunny", "fox", "deer", "squirrel", "bear", "monkey", "fish",
-            "butterfly", "insect", "bee", "dragonfly", "turtle", "reptile",
+        private val NIGHT_LABELS = setOf(
+            "night", "darkness", "midnight", "fireworks", "neon", "moonlight", "nightscape",
         )
-        private val PERSON_LABELS = setOf("person", "human", "face", "smile", "selfie", "portrait", "man", "woman", "child", "baby")
-        private val FLOWER_LABELS = setOf("flower", "petal", "blossom", "rose", "tulip", "daisy", "sunflower", "lily", "orchid")
+        private val SUNSET_LABELS = setOf(
+            "sunset", "sunrise", "dusk", "dawn", "twilight", "afterglow", "horizon",
+        )
+        private val PERSON_LABELS = setOf(
+            "person", "human", "face", "smile", "selfie", "portrait", "man", "woman", "child", "baby", "people",
+        )
+        private val MACRO_LABELS = setOf(
+            "flower", "petal", "blossom", "rose", "tulip", "daisy", "sunflower",
+            "lily", "orchid", "leaf", "dew", "macro", "closeup",
+        )
         private val FOOD_LABELS = setOf(
             "food", "dish", "cuisine", "meal", "fruit", "vegetable", "dessert", "cake",
             "pizza", "burger", "pasta", "bread", "coffee", "espresso", "tea", "drink",
-            "salad", "soup", "breakfast", "lunch", "dinner", "chocolate", "pastry",
+            "salad", "soup", "breakfast", "lunch", "dinner", "chocolate", "pastry", "plate", "restaurant",
         )
-        private val VEHICLE_LABELS = setOf("car", "vehicle", "automobile", "motorcycle", "bicycle", "bike", "truck", "bus", "train", "airplane")
+        private val DOCUMENT_LABELS = setOf(
+            "document", "paper", "text", "book", "page", "receipt", "newspaper",
+            "magazine", "handwriting", "whiteboard", "poster", "menu",
+        )
         private val ARCHITECTURE_LABELS = setOf(
             "building", "architecture", "skyscraper", "bridge", "city", "cityscape",
-            "tower", "castle", "church", "temple", "facade", "street", "house", "roof",
+            "tower", "castle", "church", "temple", "facade", "street", "house", "roof", "monument", "urban",
         )
         private val LANDSCAPE_LABELS = setOf(
-            "landscape", "mountain", "sky", "cloud", "sunset", "sunrise", "nature",
-            "beach", "sea", "ocean", "forest", "tree", "lake", "river", "waterfall",
-            "valley", "hill", "field", "meadow", "horizon", "countryside",
+            "landscape", "mountain", "sky", "cloud", "nature", "beach", "sea", "ocean",
+            "forest", "tree", "lake", "river", "waterfall", "valley", "hill", "field",
+            "meadow", "countryside", "scenery",
         )
 
         private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
@@ -211,6 +265,8 @@ class AiCamAnalyzer {
             labels: List<Pair<String, Float>>,
             faceCount: Int,
             eyeFocusNorm: Pair<Float, Float>?,
+            hasHumanSilhouette: Boolean = false,
+            silhouetteConfidence: Float = 0f,
             iso: Int?,
             exposureTimeNs: Long?,
             focusDiopters: Float?,
@@ -227,92 +283,64 @@ class AiCamAnalyzer {
                     lbl in keys || tokens.any { it in keys }
                 }.maxOfOrNull { it.third } ?: 0f
 
-            val catConf = maxConf(CAT_LABELS)
-            val dogConf = maxConf(DOG_LABELS)
-            val birdConf = maxConf(BIRD_LABELS)
-            val animalConf = maxConf(ANIMAL_LABELS)
             val personConf = maxConf(PERSON_LABELS)
-            val flowerConf = maxConf(FLOWER_LABELS)
+            val macroConf = maxConf(MACRO_LABELS)
             val foodConf = maxConf(FOOD_LABELS)
-            val vehicleConf = maxConf(VEHICLE_LABELS)
+            val documentConf = maxConf(DOCUMENT_LABELS)
             val archConf = maxConf(ARCHITECTURE_LABELS)
             val landscapeConf = maxConf(LANDSCAPE_LABELS)
+            val sunsetConf = maxConf(SUNSET_LABELS)
             val nightLabelConf = maxConf(NIGHT_LABELS)
 
             val isoVal = iso ?: 0
             val expMs = (exposureTimeNs ?: 0L) / 1_000_000L
             val isLowLight = (isoVal >= 1000 && expMs >= 33L) || isoVal >= 1650 || nightLabelConf >= 0.58f
             val isExtremeNight = (isoVal >= 2200 && expMs >= 50L) || nightLabelConf >= 0.72f
-            val isCloseMacro = activeLensId == "4" ||
-                (minFocusDistance >= 3.5f && focusDiopters != null && focusDiopters >= 3.2f)
+            val isCloseFocus = minFocusDistance >= 3.5f && focusDiopters != null && focusDiopters >= 3.2f
+            val isCloseMacro = activeLensId == "4" || isCloseFocus
+            val hasHumanPresence = faceCount > 0 || hasHumanSilhouette || personConf >= 0.65f
 
-            // 1. Determine primary subject
-            val (subject, subjectConf) = when {
-                faceCount > 0 -> AiCamSubject.PERSON to maxOf(0.92f, personConf)
-                catConf >= 0.48f && catConf >= dogConf -> AiCamSubject.CAT to catConf
-                dogConf >= 0.48f -> AiCamSubject.DOG to dogConf
-                birdConf >= 0.48f -> AiCamSubject.BIRD to birdConf
-                animalConf >= 0.50f -> AiCamSubject.ANIMAL to animalConf
-                personConf >= 0.62f -> AiCamSubject.PERSON to personConf
-                flowerConf >= 0.50f -> AiCamSubject.FLOWER to flowerConf
-                vehicleConf >= 0.55f -> AiCamSubject.VEHICLE to vehicleConf
-                foodConf >= 0.52f -> AiCamSubject.OBJECT to foodConf
-                else -> {
-                    val topGeneric = normalized.firstOrNull { (lbl, tokens, c) ->
-                        c >= 0.65f &&
-                            lbl !in LANDSCAPE_LABELS && tokens.none { it in LANDSCAPE_LABELS } &&
-                            lbl !in ARCHITECTURE_LABELS && tokens.none { it in ARCHITECTURE_LABELS } &&
-                            lbl !in NIGHT_LABELS && tokens.none { it in NIGHT_LABELS }
-                    }
-                    if (topGeneric != null) {
-                        AiCamSubject.OBJECT to topGeneric.third
-                    } else {
-                        AiCamSubject.NONE to 0f
-                    }
-                }
-            }
-
-            // 2. Determine primary scene
             val (scene, sceneConf) = when {
-                isExtremeNight -> AiCamScene.NIGHT to maxOf(0.88f, nightLabelConf)
-                faceCount > 0 || (subject == AiCamSubject.PERSON && personConf >= 0.62f) ->
-                    AiCamScene.PORTRAIT to maxOf(0.90f, personConf)
-                isLowLight && subject != AiCamSubject.CAT && subject != AiCamSubject.DOG ->
-                    AiCamScene.NIGHT to maxOf(0.82f, nightLabelConf)
-                isCloseMacro || (flowerConf >= 0.55f && isCloseMacro) ->
-                    AiCamScene.MACRO to maxOf(0.80f, flowerConf)
-                foodConf >= 0.52f ->
+                hasHumanPresence && isLowLight ->
+                    AiCamScene.PORTRAIT_NIGHT to maxOf(0.88f, silhouetteConfidence, personConf, nightLabelConf)
+                hasHumanPresence ->
+                    AiCamScene.PORTRAIT to maxOf(if (faceCount > 0) 0.94f else 0.84f, silhouetteConfidence, personConf)
+                isExtremeNight ->
+                    AiCamScene.NIGHT to maxOf(0.88f, nightLabelConf)
+                sunsetConf >= 0.54f ->
+                    AiCamScene.SUNSET to sunsetConf
+                isCloseMacro || (macroConf >= 0.58f && (focusDiopters ?: 0f) >= 2.0f) ->
+                    AiCamScene.MACRO to maxOf(0.82f, macroConf)
+                documentConf >= 0.58f && (focusDiopters == null || focusDiopters >= 1.2f || isCloseFocus) ->
+                    AiCamScene.DOCUMENT to documentConf
+                foodConf >= 0.54f ->
                     AiCamScene.FOOD to foodConf
+                isLowLight ->
+                    AiCamScene.NIGHT to maxOf(0.82f, nightLabelConf)
                 archConf >= 0.54f && archConf >= landscapeConf ->
                     AiCamScene.ARCHITECTURE to archConf
-                landscapeConf >= 0.50f ->
+                landscapeConf >= 0.52f ->
                     AiCamScene.LANDSCAPE to landscapeConf
-                isLowLight ->
-                    AiCamScene.NIGHT to 0.80f
-                else -> AiCamScene.STANDARD to maxOf(subjectConf, 0.5f)
+                else ->
+                    AiCamScene.STANDARD to 0.60f
             }
 
-            // 3. Determine optimal processing strategy
-            val strategy = when {
-                scene == AiCamScene.NIGHT -> AiCamStrategy.NIGHT_STACK
-                scene == AiCamScene.PORTRAIT -> AiCamStrategy.PORTRAIT_PRO
-                subject == AiCamSubject.CAT ||
-                    subject == AiCamSubject.DOG ||
-                    subject == AiCamSubject.BIRD ||
-                    subject == AiCamSubject.ANIMAL -> AiCamStrategy.ANIMAL_BOKEH
-                scene == AiCamScene.MACRO ||
-                    scene == AiCamScene.FOOD ||
-                    subject == AiCamSubject.FLOWER -> AiCamStrategy.MACRO_PRO
-                scene == AiCamScene.LANDSCAPE ||
-                    scene == AiCamScene.ARCHITECTURE -> AiCamStrategy.HDR_PLUS_SCENE
-                else -> AiCamStrategy.BALANCED_HDR
+            val strategy = when (scene) {
+                AiCamScene.PORTRAIT -> AiCamStrategy.PORTRAIT_PRO
+                AiCamScene.PORTRAIT_NIGHT -> AiCamStrategy.PORTRAIT_NIGHT_STACK
+                AiCamScene.NIGHT -> AiCamStrategy.NIGHT_STACK
+                AiCamScene.SUNSET -> AiCamStrategy.SUNSET_FILMIC
+                AiCamScene.LANDSCAPE, AiCamScene.ARCHITECTURE -> AiCamStrategy.HDR_PLUS_SCENE
+                AiCamScene.MACRO -> AiCamStrategy.MACRO_PRO
+                AiCamScene.FOOD -> AiCamStrategy.FOOD_BOKEH
+                AiCamScene.DOCUMENT -> AiCamStrategy.DOCUMENT_CRISP
+                AiCamScene.STANDARD -> AiCamStrategy.BALANCED_HDR
             }
 
             return AiCamDetectionState(
                 scene = scene,
-                subject = subject,
                 strategy = strategy,
-                confidence = maxOf(subjectConf, sceneConf).coerceIn(0f, 1f),
+                confidence = sceneConf.coerceIn(0f, 1f),
                 eyeFocusNorm = if (faceCount > 0) eyeFocusNorm else null,
             )
         }

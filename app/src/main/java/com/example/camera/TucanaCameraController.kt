@@ -34,7 +34,6 @@ import android.view.Surface
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
-import com.example.camera.model.AiCamSubject
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
@@ -725,7 +724,7 @@ class TucanaCameraController(
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 160L else 28L
+                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 140L else 18L
                                 if (now - lastPortraitTickMs.get() < minIntervalMs ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
@@ -740,7 +739,8 @@ class TucanaCameraController(
 
                                 val uprightW = if (rot == 90 || rot == 270) h else w
                                 val uprightH = if (rot == 90 || rot == 270) w else h
-                                val downScale = minOf(1f, 448f / maxOf(uprightW, uprightH).toFloat())
+                                val targetAnalysisDim = if (modeNow == OpticaCameraMode.PORTRAIT) 320f else 384f
+                                val downScale = minOf(1f, targetAnalysisDim / maxOf(uprightW, uprightH).toFloat())
                                 val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
                                 val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
 
@@ -1606,7 +1606,31 @@ class TucanaCameraController(
             )
         }
 
-        if ((strategy == AiCamStrategy.HDR_PLUS_SCENE || strategy == AiCamStrategy.PORTRAIT_PRO) &&
+        if (strategy == AiCamStrategy.PORTRAIT_NIGHT_STACK) {
+            onAiStage("IA · ${det.badgeLabel} (multi-trames)")
+            return captureNightBurstLocked(
+                device = device,
+                session = session,
+                reader = reader,
+                node = node,
+                chars = chars,
+                displayRotation = displayRotation,
+                aspectRatio = aspectRatio,
+                screenAspectPortrait = screenAspectPortrait,
+                onNightProgress = { p ->
+                    onNightProgress(p)
+                    onAiStage("IA · ${det.badgeLabel} ${(p * 100).roundToInt()}%")
+                },
+                onLog = onLog,
+                suffixOverride = "AI_Portrait_Nuit",
+                applyPortraitBokeh = true,
+                portraitApertureFStop = 2.4f,
+            )
+        }
+
+        if ((strategy == AiCamStrategy.HDR_PLUS_SCENE ||
+                strategy == AiCamStrategy.SUNSET_FILMIC ||
+                strategy == AiCamStrategy.PORTRAIT_PRO) &&
             bracketSteps.size >= 2
         ) {
             val isPortrait = strategy == AiCamStrategy.PORTRAIT_PRO
@@ -1627,11 +1651,11 @@ class TucanaCameraController(
                 onHdrStage = { s -> onAiStage("$stagePrefix · $s") },
                 onPortraitStage = { s -> onAiStage("$stagePrefix · $s") },
                 onLog = onLog,
-                suffixOverride = if (isPortrait) "AI_Portrait" else "AI_${det.scene.label}",
+                suffixOverride = if (isPortrait) "AI_Portrait" else "AI_${det.scene.label.replace(' ', '_')}",
             )
         }
 
-        // Single-frame fast shutter + AI computational pipeline (ANIMAL_BOKEH / MACRO_PRO / BALANCED_HDR / fallback)
+        // Single-frame fast shutter + AI computational pipeline (MACRO_PRO / FOOD_BOKEH / DOCUMENT_CRISP / BALANCED_HDR / fallback)
         return try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
@@ -1708,10 +1732,10 @@ class TucanaCameraController(
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
-                AiCamStrategy.ANIMAL_BOKEH -> {
+                AiCamStrategy.FOOD_BOKEH -> {
                     portraitBokehProcessor.processSubjectStillBokeh(
                         fullResBitmap = hdrBmp,
-                        apertureFStop = 2.5f,
+                        apertureFStop = 2.6f,
                         focusNormX = fx,
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
@@ -1728,8 +1752,12 @@ class TucanaCameraController(
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
+                AiCamStrategy.DOCUMENT_CRISP -> {
+                    OpticaNativeEngine.enhanceDetail(hdrBmp, detailStrength = 0.30f, caSuppressStrength = 0.55f)
+                    hdrBmp
+                }
                 else -> {
-                    OpticaNativeEngine.enhanceDetail(hdrBmp, detailStrength = 0.16f, caSuppressStrength = 0.44f)
+                    OpticaNativeEngine.enhanceDetail(hdrBmp, detailStrength = 0.18f, caSuppressStrength = 0.45f)
                     hdrBmp
                 }
             }
@@ -1750,10 +1778,10 @@ class TucanaCameraController(
             val sizeLabel = "${processed.width}×${processed.height}"
             processed.recycle()
 
-            val suffix = when {
-                det.subject != AiCamSubject.NONE -> "AI_${det.subject.label}"
-                det.scene != AiCamScene.STANDARD -> "AI_${det.scene.label}"
-                else -> "AI"
+            val suffix = if (det.scene != AiCamScene.STANDARD) {
+                "AI_${det.scene.label.replace(' ', '_')}"
+            } else {
+                "AI_Pro"
             }
             val uri = MediaStorageHelper.saveJpegCapture(
                 context = context,
@@ -1974,6 +2002,8 @@ class TucanaCameraController(
         onNightProgress: (Float) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
         suffixOverride: String = "Nuit",
+        applyPortraitBokeh: Boolean = false,
+        portraitApertureFStop: Float = 2.4f,
     ): Result<CapturedPhoto> {
         return try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
@@ -2069,9 +2099,25 @@ class TucanaCameraController(
             }
 
             onNightProgress(0.88f)
-            val merged = NightStackProcessor.mergeNightFrames(bitmaps)
+            var merged = NightStackProcessor.mergeNightFrames(bitmaps)
                 ?: error("Aucune trame Nuit capturée")
             bitmaps.forEach { it.recycle() }
+
+            if (applyPortraitBokeh) {
+                onNightProgress(0.93f)
+                val (fx, fy) = activeFocusDisplayNorm
+                val portraitNight = portraitBokehProcessor.processStillPortrait(
+                    fullResBitmap = merged,
+                    apertureFStop = portraitApertureFStop,
+                    focusNormX = fx,
+                    focusNormY = fy,
+                    focusDistanceGain = activeFocusDofGain,
+                )
+                if (portraitNight !== merged) {
+                    merged.recycle()
+                    merged = portraitNight
+                }
+            }
 
             val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
             val finalBmp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
