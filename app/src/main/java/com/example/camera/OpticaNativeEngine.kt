@@ -65,6 +65,33 @@ object OpticaNativeEngine {
         }.getOrDefault(false)
     }
 
+    fun applySingleFrameHdr(bitmap: Bitmap): Boolean {
+        if (!isDetailLoaded) return false
+        return runCatching { nativeApplySingleFrameHdrBitmap(bitmap) }.getOrDefault(false)
+    }
+
+    fun createHdrSession(): Long = if (isDetailLoaded) {
+        runCatching { nativeCreateHdrSession() }.getOrDefault(-1L)
+    } else {
+        -1L
+    }
+
+    fun pushHdrFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean {
+        if (!isDetailLoaded || handle <= 0L) return false
+        return runCatching { nativePushHdrFrame(handle, bitmap, evOffset) }.getOrDefault(false)
+    }
+
+    fun executeHdrMerge(handle: Long, outBitmap: Bitmap): Boolean {
+        if (!isDetailLoaded || handle <= 0L) return false
+        return runCatching { nativeExecuteHdrMerge(handle, outBitmap) }.getOrDefault(false)
+    }
+
+    fun releaseHdrSession(handle: Long) {
+        if (isDetailLoaded && handle > 0L) {
+            runCatching { nativeReleaseHdrSession(handle) }
+        }
+    }
+
     fun createBokehSession(): Long = if (isBokehLoaded) {
         runCatching { nativeCreateBokehSession() }.getOrDefault(-1L)
     } else {
@@ -226,6 +253,12 @@ object OpticaNativeEngine {
         detailStrength: Float,
         caSuppressStrength: Float,
     ): Boolean
+
+    private external fun nativeApplySingleFrameHdrBitmap(bitmap: Bitmap): Boolean
+    private external fun nativeCreateHdrSession(): Long
+    private external fun nativePushHdrFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean
+    private external fun nativeExecuteHdrMerge(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeReleaseHdrSession(handle: Long)
 
     private external fun nativeCreateBokehSession(): Long
     private external fun nativeReleaseBokehSession(handle: Long)

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.camera.model.OpticaAspectRatio
+import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
@@ -37,6 +38,7 @@ class OpticaPreferencesRepository(private val context: Context) {
                 videoResolution = enumOrDefault(prefs[KEY_VIDEO_RES], OpticaVideoResolution.FHD_1080P),
                 showGrid = prefs[KEY_SHOW_GRID] ?: false,
                 portraitApertureFStop = (prefs[KEY_PORTRAIT_FSTOP] ?: 2.8f).coerceIn(1.4f, 16f),
+                hdrMode = enumOrDefault(prefs[KEY_HDR_MODE], OpticaHdrMode.HDR),
             )
         }
 
@@ -68,6 +70,10 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_PORTRAIT_FSTOP] = fStop.coerceIn(1.4f, 16f) }
     }
 
+    suspend fun setHdrMode(mode: OpticaHdrMode) {
+        context.opticaDataStore.edit { it[KEY_HDR_MODE] = mode.name }
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, fallback: T): T {
         if (raw.isNullOrBlank()) return fallback
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
@@ -81,5 +87,6 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_VIDEO_RES = stringPreferencesKey("video_resolution")
         private val KEY_SHOW_GRID = booleanPreferencesKey("show_grid")
         private val KEY_PORTRAIT_FSTOP = floatPreferencesKey("portrait_fstop")
+        private val KEY_HDR_MODE = stringPreferencesKey("hdr_mode")
     }
 }

@@ -17,6 +17,7 @@ import com.example.camera.model.LogLevel
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaFlashMode
+import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
@@ -97,6 +98,23 @@ data class OpticaUiState(
 
     val portraitApertureFStop: Float
         get() = userSettings.portraitApertureFStop
+
+    val hdrMode: OpticaHdrMode
+        get() = userSettings.hdrMode
+
+    val liveAfFocused: Boolean
+        get() {
+            val cam = selectedCamera
+            if (cam != null && cam.minFocusDistance <= 0.05f) return true
+            return telemetry.afState == "NET" || telemetry.afState == "AF LOCK"
+        }
+
+    val liveFocusDistanceNorm: Float
+        get() = PortraitBokehProcessor.computeFocusDofResponse(
+            focusDiopters = telemetry.focusDistanceDiopters,
+            minFocusDistance = selectedCamera?.minFocusDistance ?: 0f,
+            afFocused = liveAfFocused,
+        ).first
 
     val selectedCamera: CameraNodeInfo?
         get() = cameras.firstOrNull { it.id == selectedCameraId }
@@ -1162,9 +1180,13 @@ class OpticaViewModel(
         stateSnapshot: OpticaUiState,
     ) {
         viewModelScope.launch {
-            val initialVisual = when (stateSnapshot.cameraMode) {
-                OpticaCameraMode.NIGHT -> SessionVisualState.NightProcessing(selected.id, 0.08f)
-                OpticaCameraMode.PORTRAIT -> SessionVisualState.PortraitProcessing(selected.id, "Capture Portrait…")
+            val initialVisual = when {
+                stateSnapshot.cameraMode == OpticaCameraMode.NIGHT ->
+                    SessionVisualState.NightProcessing(selected.id, 0.08f)
+                stateSnapshot.cameraMode == OpticaCameraMode.PORTRAIT ->
+                    SessionVisualState.PortraitProcessing(selected.id, "Capture Portrait…")
+                stateSnapshot.cameraMode == OpticaCameraMode.PHOTO && stateSnapshot.hdrMode == OpticaHdrMode.HDR_PLUS ->
+                    SessionVisualState.HdrProcessing(selected.id, "Capture HDR+…")
                 else -> SessionVisualState.Capturing(selected.id)
             }
             _uiState.update { it.copy(sessionState = initialVisual) }
@@ -1177,6 +1199,7 @@ class OpticaViewModel(
                     screenAspectPortrait = screenAspectPortrait,
                     outputFormat = stateSnapshot.userSettings.outputFormat,
                     portraitApertureFStop = stateSnapshot.userSettings.portraitApertureFStop,
+                    hdrMode = stateSnapshot.hdrMode,
                     onNightProgress = { p ->
                         _uiState.update { st ->
                             if (st.sessionState is SessionVisualState.NightProcessing) {
@@ -1195,6 +1218,17 @@ class OpticaViewModel(
                             }
                         }
                     },
+                    onHdrStage = { label ->
+                        _uiState.update { st ->
+                            when (st.sessionState) {
+                                is SessionVisualState.HdrProcessing ->
+                                    st.copy(sessionState = SessionVisualState.HdrProcessing(selected.id, label))
+                                is SessionVisualState.PortraitProcessing ->
+                                    st.copy(sessionState = SessionVisualState.PortraitProcessing(selected.id, label))
+                                else -> st
+                            }
+                        }
+                    },
                     onLog = { entry -> appendLog(entry) },
                 )
             }
@@ -1203,6 +1237,7 @@ class OpticaViewModel(
             _uiState.update { state ->
                 val restoredState = if (previewSize != null &&
                     (state.sessionState is SessionVisualState.Capturing ||
+                        state.sessionState is SessionVisualState.HdrProcessing ||
                         state.sessionState is SessionVisualState.PortraitProcessing ||
                         state.sessionState is SessionVisualState.NightProcessing)
                 ) {
@@ -1296,6 +1331,17 @@ class OpticaViewModel(
             OpticaAspectRatio.FULL_SCREEN -> OpticaAspectRatio.RATIO_4_3
         }
         setAspectRatio(next)
+    }
+
+    fun cycleHdrMode() {
+        val next = when (_uiState.value.hdrMode) {
+            OpticaHdrMode.OFF -> OpticaHdrMode.HDR
+            OpticaHdrMode.HDR -> OpticaHdrMode.HDR_PLUS
+            OpticaHdrMode.HDR_PLUS -> OpticaHdrMode.OFF
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setHdrMode(next)
+        }
     }
 
     fun setAspectRatio(ratio: OpticaAspectRatio) {

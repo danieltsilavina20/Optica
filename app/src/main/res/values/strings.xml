@@ -12,6 +12,7 @@
     <string name="inspector_open_cd">Options et diagnostic matériel</string>
     <string name="settings_open_cd">Paramètres de l\'appareil photo</string>
     <string name="flash_mode_cd">Changer le mode flash</string>
+    <string name="hdr_mode_cd">Changer le mode HDR</string>
     <string name="aspect_ratio_cd">Changer le format d\'image</string>
     <string name="grid_toggle_cd">Afficher ou masquer la grille</string>
     <string name="gallery_open_cd">Ouvrir le dernier cliché ou la galerie</string>

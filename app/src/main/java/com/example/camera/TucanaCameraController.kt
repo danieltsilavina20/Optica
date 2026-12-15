@@ -40,6 +40,7 @@ import com.example.camera.model.LogLevel
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaFlashMode
+import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaVideoResolution
@@ -151,6 +152,12 @@ class TucanaCameraController(
 
     @Volatile
     private var activeAfFocused: Boolean = false
+
+    @Volatile
+    private var activeFocusDistanceNorm: Float = 0.5f
+
+    @Volatile
+    private var activeFocusDofGain: Float = 1.0f
 
     private val native108MpRejectedIds = mutableSetOf<String>()
 
@@ -419,6 +426,8 @@ class TucanaCameraController(
         activeFlashMode = if (node.hasFlash) options.flashMode else OpticaFlashMode.OFF
         activePortraitAperture = options.portraitApertureFStop
         activeAfFocused = node.minFocusDistance <= 0f
+        activeFocusDistanceNorm = 0.5f
+        activeFocusDofGain = 1.0f
         activeFocusDisplayNorm = 0.5f to 0.45f
         portraitBokehProcessor.resetTemporalState()
 
@@ -605,7 +614,7 @@ class TucanaCameraController(
                     yuvOnlyPreview -> 3
                     options.cameraMode == OpticaCameraMode.NIGHT -> 5
                     options.cameraMode == OpticaCameraMode.PRO_108MP -> 4
-                    else -> 2
+                    else -> 3
                 }
                 ImageReader.newInstance(
                     chosenCaptureSize.width,
@@ -696,7 +705,7 @@ class TucanaCameraController(
 
                                 val uprightW = if (rot == 90 || rot == 270) h else w
                                 val uprightH = if (rot == 90 || rot == 270) w else h
-                                val downScale = minOf(1f, 384f / maxOf(uprightW, uprightH).toFloat())
+                                val downScale = minOf(1f, 448f / maxOf(uprightW, uprightH).toFloat())
                                 val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
                                 val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
 
@@ -747,6 +756,7 @@ class TucanaCameraController(
                                                     afFocused = activeAfFocused,
                                                     focusNormX = fx,
                                                     focusNormY = fy,
+                                                    focusDistanceNorm = activeFocusDistanceNorm,
                                                 )
                                                 if (generation.get() == currentGen &&
                                                     activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT
@@ -936,6 +946,14 @@ class TucanaCameraController(
                         activeAfFocused = afInt == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
                             afInt == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
                     }
+                    val focusDiopters = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                    val (distNorm, dofGain) = PortraitBokehProcessor.computeFocusDofResponse(
+                        focusDiopters = focusDiopters,
+                        minFocusDistance = node.minFocusDistance,
+                        afFocused = activeAfFocused,
+                    )
+                    activeFocusDistanceNorm = distNorm
+                    activeFocusDofGain = dofGain
                     val total = completedFramesCount.incrementAndGet()
                     fpsWindowFrameCount++
                     val now = SystemClock.elapsedRealtime()
@@ -1074,8 +1092,10 @@ class TucanaCameraController(
         screenAspectPortrait: Float?,
         outputFormat: OpticaOutputFormat,
         portraitApertureFStop: Float,
+        hdrMode: OpticaHdrMode = OpticaHdrMode.OFF,
         onNightProgress: (Float) -> Unit = {},
         onPortraitStage: (String) -> Unit = {},
+        onHdrStage: (String) -> Unit = {},
         onLog: (SessionLogEntry) -> Unit,
     ): Result<CapturedPhoto> = cameraMutex.withLock {
         val device = activeDevice
@@ -1125,6 +1145,39 @@ class TucanaCameraController(
                 screenAspectPortrait = screenAspectPortrait,
                 onLog = onLog,
             )
+        }
+
+        if (hdrMode == OpticaHdrMode.HDR_PLUS &&
+            (cameraMode == OpticaCameraMode.PHOTO || cameraMode == OpticaCameraMode.PORTRAIT) &&
+            outputFormat == OpticaOutputFormat.JPEG &&
+            activeTeleProfile?.yuvOnlyPreview != true &&
+            activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION.name)
+        ) {
+            val aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val aeStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: (1f / 3f)
+            val bracketSteps = if (aeRange != null) {
+                HdrProcessor.computeBracketEvSteps(aeRange.lower, aeRange.upper, aeStep)
+            } else {
+                emptyList()
+            }
+            if (bracketSteps.size >= 2) {
+                return@withLock captureHdrPlusBracketLocked(
+                    device = device,
+                    session = session,
+                    reader = reader,
+                    node = node,
+                    chars = chars,
+                    displayRotation = displayRotation,
+                    cameraMode = cameraMode,
+                    aspectRatio = aspectRatio,
+                    screenAspectPortrait = screenAspectPortrait,
+                    portraitApertureFStop = portraitApertureFStop,
+                    bracketSteps = bracketSteps,
+                    onHdrStage = onHdrStage,
+                    onPortraitStage = onPortraitStage,
+                    onLog = onLog,
+                )
+            }
         }
 
         return@withLock try {
@@ -1309,24 +1362,37 @@ class TucanaCameraController(
             val finalSizeLabel: String
             val thumbBitmap: Bitmap?
 
+            val applyHdrSingle = (hdrMode == OpticaHdrMode.HDR || hdrMode == OpticaHdrMode.HDR_PLUS) &&
+                (cameraMode == OpticaCameraMode.PHOTO || cameraMode == OpticaCameraMode.PORTRAIT)
             val needsBitmapPostProcess = cameraMode == OpticaCameraMode.PORTRAIT ||
+                applyHdrSingle ||
                 (cameraMode == OpticaCameraMode.PRO_108MP && !alreadyNative108Mp) ||
                 (targetAspectFloat != null && !alreadyNative108Mp)
 
             if (needsBitmapPostProcess) {
                 val oriented = MediaStorageHelper.decodeOrientedBitmap(rawJpegBytes, decodeRotation)
                 if (oriented != null) {
+                    var baseProcessed = if (applyHdrSingle) {
+                        onHdrStage("Optimisation HDR…")
+                        HdrProcessor.applySingleFrameHdr(oriented).also {
+                            if (it !== oriented) oriented.recycle()
+                        }
+                    } else {
+                        oriented
+                    }
+
                     var processed = if (cameraMode == OpticaCameraMode.PORTRAIT) {
                         val (fx, fy) = activeFocusDisplayNorm
                         portraitBokehProcessor.processStillPortrait(
-                            fullResBitmap = oriented,
+                            fullResBitmap = baseProcessed,
                             apertureFStop = portraitApertureFStop,
                             focusNormX = fx,
                             focusNormY = fy,
+                            focusDistanceGain = activeFocusDofGain,
                             onStage = onPortraitStage,
-                        ).also { if (it !== oriented) oriented.recycle() }
+                        ).also { if (it !== baseProcessed) baseProcessed.recycle() }
                     } else {
-                        oriented
+                        baseProcessed
                     }
 
                     val upscale108Target = if (cameraMode == OpticaCameraMode.PRO_108MP && node.id == "0") {
@@ -1358,9 +1424,11 @@ class TucanaCameraController(
                 thumbBitmap = decodeThumbnailBitmap(finalBytes, decodeRotation)
             }
 
-            val suffix = when (cameraMode) {
-                OpticaCameraMode.PORTRAIT -> "Portrait"
-                OpticaCameraMode.PRO_108MP -> "108MP"
+            val suffix = when {
+                cameraMode == OpticaCameraMode.PORTRAIT && applyHdrSingle -> "Portrait_HDR"
+                cameraMode == OpticaCameraMode.PORTRAIT -> "Portrait"
+                cameraMode == OpticaCameraMode.PRO_108MP -> "108MP"
+                applyHdrSingle -> "HDR"
                 else -> null
             }
 
@@ -1403,6 +1471,187 @@ class TucanaCameraController(
 
     @Volatile
     private var lastSavedDngUri: android.net.Uri? = null
+
+    private suspend fun captureHdrPlusBracketLocked(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        reader: ImageReader,
+        node: CameraNodeInfo,
+        chars: CameraCharacteristics,
+        displayRotation: Int,
+        cameraMode: OpticaCameraMode,
+        aspectRatio: OpticaAspectRatio,
+        screenAspectPortrait: Float?,
+        portraitApertureFStop: Float,
+        bracketSteps: List<Pair<Int, Float>>,
+        onHdrStage: (String) -> Unit,
+        onPortraitStage: (String) -> Unit,
+        onLog: (SessionLogEntry) -> Unit,
+    ): Result<CapturedPhoto> {
+        return try {
+            val jpegOrientation = computeJpegOrientation(chars, displayRotation)
+            val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
+            val decodeRot = if (isYuvOriented) 0 else jpegOrientation
+
+            if (node.hasFlash &&
+                activeFlashMode != OpticaFlashMode.OFF &&
+                activeFlashMode != OpticaFlashMode.TORCH
+            ) {
+                runAePrecaptureLocked(device, session, node, chars, onLog)
+            }
+
+            onHdrStage("Capture HDR+ (3 vues)…")
+            val capturedBytes = mutableListOf<Pair<ByteArray, Float>>()
+            for ((stepInt, evFloat) in bracketSteps) {
+                val frameDeferred = CompletableDeferred<ByteArray>()
+                pendingCaptureDeferred = frameDeferred
+
+                reader.setOnImageAvailableListener({ r ->
+                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                            encodeYuvImageToJpeg(img, jpegOrientation)
+                        } else {
+                            val buffer = img.planes[0].buffer
+                            ByteArray(buffer.remaining()).also { buffer.get(it) }
+                        }
+                        frameDeferred.complete(bytes)
+                    } catch (t: Throwable) {
+                        frameDeferred.completeExceptionally(t)
+                    } finally {
+                        img.close()
+                    }
+                }, cameraHandler)
+
+                val builder = buildSafeRequest(
+                    device = device,
+                    template = if (activeTeleProfile != null) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE,
+                    node = node,
+                    requestKeySet = activeSupportedRequestKeys,
+                    chars = chars,
+                    targets = if (activeTeleProfile != null) {
+                        listOfNotNull(activePreviewSurface, reader.surface).distinct()
+                    } else {
+                        listOf(reader.surface)
+                    },
+                    tele5xProfile = activeTeleProfile,
+                    zoomRatio = activeZoomRatio,
+                    flashMode = if (stepInt == 0) activeFlashMode else OpticaFlashMode.OFF,
+                    cameraMode = cameraMode,
+                    isStillCapture = true,
+                )
+                if (activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION.name)) {
+                    builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, stepInt)
+                }
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                    builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
+                }
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                    builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                }
+
+                session.capture(builder.build(), null, cameraHandler)
+                val bytes = withTimeoutOrNull(3200L) { frameDeferred.await() }
+                pendingCaptureDeferred = null
+                if (bytes != null) {
+                    capturedBytes.add(bytes to evFloat)
+                }
+            }
+
+            if (capturedBytes.isEmpty()) {
+                error("Aucune trame HDR+ capturée")
+            }
+
+            onHdrStage("Fusion HDR+…")
+            val decodedFrames = mutableListOf<Pair<Bitmap, Float>>()
+            val maxHdrSide = 4096
+            for ((bytes, ev) in capturedBytes) {
+                val bmp = MediaStorageHelper.decodeOrientedBitmap(bytes, decodeRot) ?: continue
+                val curMax = maxOf(bmp.width, bmp.height)
+                val workBmp = if (curMax > maxHdrSide) {
+                    val s = maxHdrSide.toFloat() / curMax.toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * s).roundToInt().coerceAtLeast(1),
+                        (bmp.height * s).roundToInt().coerceAtLeast(1),
+                        true,
+                    )
+                    bmp.recycle()
+                    scaled
+                } else {
+                    bmp
+                }
+                decodedFrames.add(workBmp to ev)
+            }
+
+            var hdrBitmap = HdrProcessor.mergeHdrPlusFrames(decodedFrames)
+                ?: error("Échec fusion HDR+")
+            decodedFrames.forEach { (bmp, _) ->
+                if (bmp !== hdrBitmap) bmp.recycle()
+            }
+
+            if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                val (fx, fy) = activeFocusDisplayNorm
+                val portraitHdr = portraitBokehProcessor.processStillPortrait(
+                    fullResBitmap = hdrBitmap,
+                    apertureFStop = portraitApertureFStop,
+                    focusNormX = fx,
+                    focusNormY = fy,
+                    focusDistanceGain = activeFocusDofGain,
+                    onStage = onPortraitStage,
+                )
+                if (portraitHdr !== hdrBitmap) {
+                    hdrBitmap.recycle()
+                    hdrBitmap = portraitHdr
+                }
+            }
+
+            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
+            val finalBmp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                bitmap = hdrBitmap,
+                targetAspectWidthOverHeight = targetAspectFloat,
+                upscaleTargetLongSide = null,
+            )
+            if (finalBmp !== hdrBitmap) {
+                hdrBitmap.recycle()
+            }
+
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 95)
+            val thumb = createScaledThumbnail(finalBmp)
+            val sizeLabel = "${finalBmp.width}×${finalBmp.height}"
+            finalBmp.recycle()
+
+            val suffix = if (cameraMode == OpticaCameraMode.PORTRAIT) "Portrait_HDR+" else "HDR+"
+            val uri = MediaStorageHelper.saveJpegCapture(
+                context = context,
+                jpegBytes = finalBytes,
+                cameraId = node.id,
+                badge = node.shortBadge,
+                suffix = suffix,
+            ).getOrThrow()
+
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.SUCCESS,
+                    "${cameraMode.label} HDR+ fusionné (${decodedFrames.size} trames, $sizeLabel, ${finalBytes.size / 1024} Ko)",
+                ),
+            )
+            Result.success(
+                CapturedPhoto(
+                    uri = uri,
+                    cameraId = node.id,
+                    resolutionLabel = sizeLabel,
+                    byteSize = finalBytes.size,
+                    thumbnail = thumb,
+                ),
+            )
+        } catch (t: Throwable) {
+            pendingCaptureDeferred = null
+            onLog(logEntry(node.id, LogLevel.ERROR, "Échec capture HDR+: ${t.message}"))
+            Result.failure(t)
+        }
+    }
 
     private suspend fun captureNightBurstLocked(
         device: CameraDevice,

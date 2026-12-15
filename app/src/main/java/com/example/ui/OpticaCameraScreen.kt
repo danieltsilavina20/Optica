@@ -129,6 +129,7 @@ import com.example.camera.model.CapturedPhoto
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaFlashMode
+import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.SessionVisualState
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
@@ -277,6 +278,7 @@ fun OpticaCameraScreen(
                 },
                 onTapToFocus = viewModel::onTapToFocus,
                 onCycleFlash = viewModel::cycleFlashMode,
+                onCycleHdr = viewModel::cycleHdrMode,
                 onCycleRatio = viewModel::cycleAspectRatio,
                 onToggleGrid = viewModel::toggleGrid,
                 onApertureChange = viewModel::setPortraitAperture,
@@ -377,6 +379,7 @@ private fun OpticaViewfinderWorkspace(
     onShutterClick: (Float?) -> Unit,
     onTapToFocus: (Float, Float, Float, Float, Float, Float) -> Unit,
     onCycleFlash: () -> Unit,
+    onCycleHdr: () -> Unit,
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,
     onApertureChange: (Float) -> Unit,
@@ -434,6 +437,8 @@ private fun OpticaViewfinderWorkspace(
             yuvFallbackBitmap = uiState.yuvFallbackBitmap,
             livePortraitMaskFlow = livePortraitMaskFlow,
             portraitApertureFStop = uiState.portraitApertureFStop,
+            liveFocusDistanceNorm = uiState.liveFocusDistanceNorm,
+            liveAfFocused = uiState.liveAfFocused,
             transitionBitmap = uiState.transitionBitmap,
             transitionAnchorZoom = uiState.transitionAnchorZoom,
             currentGlobalZoom = uiState.globalZoom,
@@ -443,24 +448,34 @@ private fun OpticaViewfinderWorkspace(
             modifier = Modifier.fillMaxSize(),
         )
 
+        val session = uiState.sessionState
+        val isCapturingNow = session is SessionVisualState.Capturing ||
+            session is SessionVisualState.HdrProcessing ||
+            session is SessionVisualState.PortraitProcessing ||
+            session is SessionVisualState.NightProcessing
+
         // Layer 1: Transparent / gradient floating Top Bar over live viewfinder (no white bar)
         MiuiTranslucentTopBar(
             isEdgeToEdge = isEdgeToEdgePreview,
             flashMode = uiState.flashMode,
             hasFlash = selected?.hasFlash == true,
+            hdrMode = uiState.hdrMode,
+            showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
+                uiState.cameraMode == OpticaCameraMode.PORTRAIT,
             isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
             aspectRatio = uiState.aspectRatio,
             showGrid = uiState.showGrid,
-            isRecording = uiState.sessionState is SessionVisualState.Recording,
+            isRecording = session is SessionVisualState.Recording,
+            isCapturing = isCapturingNow,
             onCycleFlash = onCycleFlash,
+            onCycleHdr = onCycleHdr,
             onCycleRatio = onCycleRatio,
             onToggleGrid = onToggleGrid,
             onOpenSettings = onOpenSettings,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Layer 2: Status / Recording / Portrait / Night / Error overlays
-        val session = uiState.sessionState
+        // Layer 2: Status / Recording / Portrait / HDR+ / Night / Error overlays
         if (session is SessionVisualState.Recording) {
             RecordingTimerPill(
                 elapsedSec = session.elapsedSec,
@@ -475,6 +490,11 @@ private fun OpticaViewfinderWorkspace(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else if (session is SessionVisualState.PortraitProcessing) {
+            PortraitProcessingPill(
+                stepLabel = session.stepLabel,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (session is SessionVisualState.HdrProcessing) {
             PortraitProcessingPill(
                 stepLabel = session.stepLabel,
                 modifier = Modifier.align(Alignment.Center),
@@ -632,9 +652,7 @@ private fun OpticaViewfinderWorkspace(
                 isMacroSelected = uiState.selectedCameraId == "4",
                 lastCapturedPhoto = uiState.lastCapturedPhoto,
                 canUseShutter = uiState.canUseShutter,
-                isCapturing = session is SessionVisualState.Capturing ||
-                    session is SessionVisualState.PortraitProcessing ||
-                    session is SessionVisualState.NightProcessing,
+                isCapturing = isCapturingNow,
                 isRecording = session is SessionVisualState.Recording,
                 hasFrontCamera = uiState.hasFrontCamera,
                 isFrontSelected = uiState.isFrontCameraSelected,
@@ -721,11 +739,15 @@ private fun MiuiTranslucentTopBar(
     isEdgeToEdge: Boolean,
     flashMode: OpticaFlashMode,
     hasFlash: Boolean,
+    hdrMode: OpticaHdrMode,
+    showHdrControl: Boolean,
     isVideoMode: Boolean,
     aspectRatio: OpticaAspectRatio,
     showGrid: Boolean,
     isRecording: Boolean,
+    isCapturing: Boolean,
     onCycleFlash: () -> Unit,
+    onCycleHdr: () -> Unit,
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -761,7 +783,7 @@ private fun MiuiTranslucentTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -804,28 +826,84 @@ private fun MiuiTranslucentTopBar(
                 }
             }
 
-            // Aspect ratio pill
-            if (!isVideoMode) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.34f),
-                    shape = CircleShape,
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable(enabled = !isRecording) { onCycleRatio() }
-                        .testTag("ratio_button"),
-                ) {
-                    Text(
-                        text = aspectRatio.label,
-                        color = Color.White,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+            // Center controls: HDR (OFF / HDR / HDR+) & Aspect Ratio
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (showHdrControl) {
+                    val hdrBg = when (hdrMode) {
+                        OpticaHdrMode.OFF -> Color.Black.copy(alpha = 0.28f)
+                        OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.18f)
+                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    }
+                    val hdrBorder = when (hdrMode) {
+                        OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.20f)
+                        OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.65f)
+                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
+                    }
+                    val hdrTint = when (hdrMode) {
+                        OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.50f)
+                        OpticaHdrMode.HDR -> Color.White
+                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        color = hdrBg,
+                        shape = CircleShape,
+                        border = BorderStroke(0.9.dp, hdrBorder),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(enabled = !isRecording && !isCapturing) { onCycleHdr() }
+                            .testTag("hdr_button"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HdrStrong,
+                                contentDescription = stringResource(R.string.hdr_mode_cd),
+                                tint = hdrTint,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = when (hdrMode) {
+                                    OpticaHdrMode.OFF -> "OFF"
+                                    OpticaHdrMode.HDR -> "HDR"
+                                    OpticaHdrMode.HDR_PLUS -> "HDR+"
+                                },
+                                color = hdrTint,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
-            } else {
-                Spacer(modifier = Modifier.size(48.dp))
+
+                if (!isVideoMode) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.34f),
+                        shape = CircleShape,
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(enabled = !isRecording) { onCycleRatio() }
+                            .testTag("ratio_button"),
+                    ) {
+                        Text(
+                            text = aspectRatio.label,
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (!showHdrControl) {
+                    Spacer(modifier = Modifier.size(48.dp))
+                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -30,15 +30,89 @@ std::vector<DiscTap> make_fibonacci_disc(int count) {
 float aperture_strength(float f_stop) {
     const float clamped = std::clamp(f_stop, 1.4f, 16.0f);
     const float norm = 1.0f - (clamped - 1.4f) / 14.6f;
-    return std::clamp(0.18f + 0.80f * (norm * norm * 0.55f + norm * 0.45f), 0.14f, 0.98f);
+    return std::clamp(0.22f + 0.78f * (norm * norm * 0.52f + norm * 0.48f), 0.16f, 0.99f);
 }
 
 float aperture_to_radius(float f_stop, int width) {
     const float clamped = std::clamp(f_stop, 1.4f, 16.0f);
     const float norm = 1.0f - (clamped - 1.4f) / 14.6f;
-    const float curved = norm * norm * 0.65f + norm * 0.35f;
-    const float frac = 0.0022f + curved * 0.0135f;
-    return std::clamp(width * frac, 2.0f, 34.0f);
+    const float curved = norm * norm * 0.62f + norm * 0.38f;
+    const float frac = 0.0026f + curved * 0.0175f;
+    return std::clamp(width * frac, 2.5f, 44.0f);
+}
+
+// Color + luma joint-bilateral contour polish inside transition band [0.10, 0.90]:
+// snaps hair/skin/clothing edges cleanly onto RGB boundaries and erases background spill.
+void refine_alpha_contours_rgb(
+    const uint8_t* rgba,
+    int aw,
+    int ah,
+    int stride_bytes,
+    const float* in_alpha,
+    float* out_alpha,
+    int w,
+    int h,
+    int radius
+) {
+    const int n = w * h;
+    std::copy(in_alpha, in_alpha + n, out_alpha);
+    if (w < 16 || h < 16 || aw < 16 || ah < 16) return;
+
+    // Precompute spatial weights for (2r+1)x(2r+1) with step 1 (r<=3)
+    const int r = std::clamp(radius, 2, 3);
+    constexpr float inv_color_var = 1.0f / (2.0f * 24.0f * 24.0f);
+    constexpr float inv_spatial_var = 1.0f / (2.0f * 2.2f * 2.2f);
+
+    optica::parallel_for(r, h - r, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const int sy = std::clamp((y * ah) / h, 0, ah - 1);
+            const uint8_t* srow = rgba + static_cast<size_t>(sy) * stride_bytes;
+            const int row_off = y * w;
+
+            for (int x = r; x < w - r; ++x) {
+                const int idx = row_off + x;
+                const float ca = in_alpha[idx];
+                // Only refine transition halo pixels; preserve solid core & clean sky
+                if (ca <= 0.08f || ca >= 0.92f) {
+                    out_alpha[idx] = (ca >= 0.92f) ? 1.0f : (ca <= 0.08f ? 0.0f : ca);
+                    continue;
+                }
+
+                const int sx = std::clamp((x * aw) / w, 0, aw - 1);
+                const int cp = sx * 4;
+                const int cr = srow[cp];
+                const int cg = srow[cp + 1];
+                const int cb = srow[cp + 2];
+
+                float sum_a = ca * 1.25f;
+                float sum_w = 1.25f;
+
+                for (int ky = -r; ky <= r; ++ky) {
+                    const int ny = y + ky;
+                    const int nsy = std::clamp((ny * ah) / h, 0, ah - 1);
+                    const uint8_t* nrow = rgba + static_cast<size_t>(nsy) * stride_bytes;
+                    const int nrow_off = ny * w;
+                    for (int kx = -r; kx <= r; ++kx) {
+                        if (kx == 0 && ky == 0) continue;
+                        const int nx = x + kx;
+                        const int nsx = std::clamp((nx * aw) / w, 0, aw - 1);
+                        const int np = nsx * 4;
+                        const int dr = nrow[np] - cr;
+                        const int dg = nrow[np + 1] - cg;
+                        const int db = nrow[np + 2] - cb;
+                        const float color_d2 = static_cast<float>(dr * dr + dg * dg + db * db) * 0.333f;
+                        const float spat_d2 = static_cast<float>(kx * kx + ky * ky);
+                        const float w_k = std::exp(-color_d2 * inv_color_var - spat_d2 * inv_spatial_var);
+                        sum_a += in_alpha[nrow_off + nx] * w_k;
+                        sum_w += w_k;
+                    }
+                }
+
+                const float smoothed = sum_a / std::max(0.001f, sum_w);
+                out_alpha[idx] = optica::smoothstep(0.14f, 0.86f, smoothed);
+            }
+        }
+    });
 }
 
 void build_continuous_depth_falloff(
@@ -49,15 +123,15 @@ void build_continuous_depth_falloff(
     std::vector<float>& out_depth
 ) {
     const int n = w * h;
-    const float max_dist = std::max(14.0f, std::min(w, h) * 0.22f);
+    const float max_dist = std::max(14.0f, std::min(w, h) * 0.20f);
     std::vector<float> dist(n);
     for (int i = 0; i < n; ++i) {
         const float a = alpha[i];
-        // Continuous seed instead of hard 0.48 binary cliff -> eliminates stair-step rings
-        if (a >= 0.72f) {
+        // Continuous seed instead of hard binary cliff -> eliminates stair-step rings
+        if (a >= 0.74f) {
             dist[i] = 0.0f;
-        } else if (a > 0.20f) {
-            dist[i] = ((0.72f - a) / 0.52f) * (max_dist * 0.08f);
+        } else if (a > 0.16f) {
+            dist[i] = ((0.74f - a) / 0.58f) * (max_dist * 0.09f);
         } else {
             dist[i] = max_dist;
         }
@@ -92,13 +166,13 @@ void build_continuous_depth_falloff(
     for (int y = 0; y < h; ++y) {
         const float y_norm = static_cast<float>(y) / static_cast<float>(std::max(1, h));
         const float ground_bias = std::clamp(
-            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.80f,
-            0.46f,
+            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.78f,
+            0.48f,
             1.0f
         );
         const int row = y * w;
         for (int x = 0; x < w; ++x) {
-            const float contour = optica::smoothstep(max_dist * 0.02f, max_dist * 0.88f, dist[row + x]);
+            const float contour = optica::smoothstep(max_dist * 0.015f, max_dist * 0.82f, dist[row + x]);
             raw_depth[row + x] = optica::clamp01(contour * ground_bias);
         }
     }
@@ -175,13 +249,13 @@ void render_foreground_excluded_bokeh(
                 float b = srgb_lut[row[p + 2]];
 
                 const float fg = fg_alpha[off + x];
-                const float bg_w = 1.0f - optica::smoothstep(0.18f, 0.68f, fg);
+                const float bg_w = 1.0f - optica::smoothstep(0.16f, 0.64f, fg);
                 bg_weight[off + x] = bg_w;
 
-                if (highlight_bloom && bg_w > 0.35f) {
+                if (highlight_bloom && bg_w > 0.30f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.56f) {
-                        const float boost = 1.0f + (lum - 0.56f) * 2.30f;
+                    if (lum > 0.50f) {
+                        const float boost = 1.0f + (lum - 0.50f) * 2.55f;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -209,7 +283,7 @@ void render_foreground_excluded_bokeh(
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                const float edge_soft = optica::smoothstep(0.24f, 0.78f, fg);
+                const float edge_soft = optica::smoothstep(0.20f, 0.76f, fg);
                 const float coc_norm = optica::clamp01((1.0f - edge_soft) * depth * strength);
 
                 if (coc_norm <= 0.015f) {
@@ -236,10 +310,13 @@ void render_foreground_excluded_bokeh(
                     const int sidx = sy * w + sx;
                     const float w_bg = bg_weight[sidx];
                     if (w_bg > 0.02f) {
-                        sum_r += lin_r[sidx] * w_bg;
-                        sum_g += lin_g[sidx] * w_bg;
-                        sum_b += lin_b[sidx] * w_bg;
-                        sum_w += w_bg;
+                        // Gentle outer aperture rim softening prevents polygonal ringing while keeping specular discs crisp
+                        const float r2 = taps[t].dx * taps[t].dx + taps[t].dy * taps[t].dy;
+                        const float ap_w = w_bg * (1.06f - 0.14f * r2);
+                        sum_r += lin_r[sidx] * ap_w;
+                        sum_g += lin_g[sidx] * ap_w;
+                        sum_b += lin_b[sidx] * ap_w;
+                        sum_w += ap_w;
                     }
                 }
 
@@ -276,7 +353,7 @@ void render_foreground_excluded_bokeh(
                 }
 
                 if (overlay_mode) {
-                    // Android ARGB_8888 is premultiplied alpha: always premultiply RGB!
+                    // Android ARGB_8888 is premultipled alpha
                     const float blend = optica::clamp01((1.0f - edge_soft) * depth * strength);
                     const float a_f = blend * 0.96f;
                     dst_row[x * 4] = optica::clamp_u8(static_cast<int>(std::lround(br * a_f)));
@@ -463,7 +540,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     jfloat* raw_ptr = env->GetFloatArrayElements(raw_mask_array, nullptr);
     if (!raw_ptr) return 0.0f;
 
-    // Step 1: Validate coherent human subject (reject blurry/non-human blobs on objects, blankets, curtains)
+    // Step 1: Validate coherent human subject (allows smaller/farther people while rejecting uncertain object blobs)
     int fg_hits = 0;
     int strong_core = 0;
     const int total_raw = mask_w * mask_h;
@@ -475,8 +552,8 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     const float coverage = static_cast<float>(fg_hits) / static_cast<float>(std::max(1, total_raw));
     const float core_ratio = static_cast<float>(strong_core) / static_cast<float>(std::max(1, total_raw));
     const float core_purity = static_cast<float>(strong_core) / static_cast<float>(std::max(1, fg_hits));
-    const bool valid_target = (coverage >= 0.055f && coverage <= 0.82f &&
-                               core_ratio >= 0.032f && core_purity >= 0.34f);
+    const bool valid_target = (coverage >= 0.045f && coverage <= 0.84f &&
+                               core_ratio >= 0.026f && core_purity >= 0.36f);
 
     bool should_render_human = false;
     {
@@ -499,10 +576,10 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
             } else {
                 sess.missing_frames = 0;
                 sess.confirm_streak = std::min(12, sess.confirm_streak + 1);
-                if (sess.confirm_streak >= 3) {
-                    sess.presence_fade = std::min(1.0f, sess.presence_fade + 0.16f);
+                if (sess.confirm_streak >= 2) {
+                    sess.presence_fade = std::min(1.0f, sess.presence_fade + 0.18f);
                 }
-                should_render_human = (sess.confirm_streak >= 3 || sess.presence_fade > 0.01f);
+                should_render_human = (sess.confirm_streak >= 2 || sess.presence_fade > 0.01f);
             }
         } else {
             should_render_human = valid_target;
@@ -542,12 +619,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
             }
         }
     });
-    AndroidBitmap_unlockPixels(env, analysis_bitmap);
 
-    // Step 2: Smooth edge-snapping guided filter against live luminance
-    std::vector<float> refined(n);
-    const int guide_r = std::clamp(std::min(out_w, out_h) / 30, 5, 11);
-    optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0012f);
+    // Step 2: Guided luma snapping + joint RGB contour refinement (removes hair/shoulder halos)
+    std::vector<float> guided(n), refined(n);
+    const int guide_r = std::clamp(std::min(out_w, out_h) / 30, 5, 12);
+    optica_guided_filter(guide.data(), coarse.data(), guided.data(), out_w, out_h, guide_r, 0.0010f);
+    refine_alpha_contours_rgb(src_base, aw, ah, static_cast<int>(info.stride), guided.data(), refined.data(), out_w, out_h, 3);
+    AndroidBitmap_unlockPixels(env, analysis_bitmap);
 
     // Step 3: Motion-adaptive temporal anti-jitter
     float presence = 1.0f;
@@ -566,10 +644,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
                     for (int i = i0; i < i1; ++i) {
                         const float dl = std::abs(guide[i] - sess.prev_luma[i]) * 255.0f;
                         const float da = std::abs(refined[i] - sess.prev_alpha[i]);
-                        // High temporal inertia on static pixels, fast snap when subject/camera moves
-                        const float motion = std::clamp((dl - 6.0f) / 14.0f, 0.0f, 1.0f);
-                        const float mask_jump = std::clamp((da - 0.18f) / 0.35f, 0.0f, 1.0f);
-                        const float update_w = std::clamp(0.20f + 0.72f * std::max(motion, mask_jump), 0.20f, 0.92f);
+                        const float motion = std::clamp((dl - 5.5f) / 13.0f, 0.0f, 1.0f);
+                        const float mask_jump = std::clamp((da - 0.16f) / 0.34f, 0.0f, 1.0f);
+                        const float update_w = std::clamp(0.22f + 0.72f * std::max(motion, mask_jump), 0.22f, 0.94f);
                         const float stabilized = sess.prev_alpha[i] * (1.0f - update_w) + refined[i] * update_w;
                         refined[i] = optica::clamp01(stabilized);
                     }
@@ -651,7 +728,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     }
 
     const uint8_t* s_bytes = static_cast<const uint8_t*>(src_pix);
-    std::vector<float> guide(n), coarse(n), refined(n);
+    std::vector<float> guide(n), coarse(n), guided(n), refined(n);
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             const uint8_t* row = s_bytes + y * src_info.stride;
@@ -667,18 +744,29 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     env->ReleaseFloatArrayElements(mask_array, mask_ptr, JNI_ABORT);
 
     const int guide_r = std::clamp(std::min(w, h) / 48, 4, 14);
-    optica_guided_filter(guide.data(), coarse.data(), refined.data(), w, h, guide_r, 0.0012f);
+    optica_guided_filter(guide.data(), coarse.data(), guided.data(), w, h, guide_r, 0.0010f);
+    refine_alpha_contours_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h, 3);
 
     std::vector<float> depth_map;
     build_continuous_depth_falloff(refined.data(), w, h, focus_norm_y, depth_map);
 
     const bool is_live = (live_overlay_mode == JNI_TRUE);
-    const float gain = is_live ? std::clamp(focus_gain, 0.2f, 1.0f) : 1.0f;
-    const float base_r = aperture_to_radius(aperture_fstop, w) * (is_live ? (0.52f + 0.30f * gain) : 1.0f);
-    const float strength = aperture_strength(aperture_fstop) * (is_live ? (0.72f * gain) : 1.0f);
+    const float dof_gain = is_live
+        ? std::clamp(focus_gain, 0.25f, 1.22f)
+        : std::clamp(focus_gain, 0.72f, 1.30f);
+    const float base_r = std::clamp(
+        aperture_to_radius(aperture_fstop, w) * (is_live ? (0.55f + 0.35f * dof_gain) : dof_gain),
+        2.5f,
+        50.0f
+    );
+    const float strength = std::clamp(
+        aperture_strength(aperture_fstop) * (is_live ? (0.78f * dof_gain) : (0.94f + 0.12f * (dof_gain - 1.0f))),
+        0.15f,
+        1.0f
+    );
 
-    static const auto kLiveTaps = make_fibonacci_disc(20);
-    static const auto kStillTaps = make_fibonacci_disc(48);
+    static const auto kLiveTaps = make_fibonacci_disc(24);
+    static const auto kStillTaps = make_fibonacci_disc(64);
 
     render_foreground_excluded_bokeh(
         s_bytes,
@@ -689,7 +777,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
         depth_map.data(),
         base_r,
         strength,
-        aperture_fstop <= 4.2f,
+        aperture_fstop <= 4.8f,
         is_live ? kLiveTaps : kStillTaps,
         static_cast<uint8_t*>(dst_pix),
         static_cast<int>(dst_info.stride),

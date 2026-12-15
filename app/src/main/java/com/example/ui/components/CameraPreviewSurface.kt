@@ -98,6 +98,8 @@ fun CameraPreviewSurface(
     yuvFallbackBitmap: Bitmap? = null,
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>? = null,
     portraitApertureFStop: Float = 2.8f,
+    liveFocusDistanceNorm: Float = 0.5f,
+    liveAfFocused: Boolean = true,
     transitionBitmap: Bitmap? = null,
     transitionAnchorZoom: Float = 1.0f,
     currentGlobalZoom: Float = 1.0f,
@@ -352,6 +354,9 @@ fun CameraPreviewSurface(
                     }
                     LaunchedEffect(glRenderer, previewSize, displayRotation, portraitApertureFStop) {
                         glRenderer.updateCameraConfig(previewSize, displayRotation, portraitApertureFStop)
+                    }
+                    LaunchedEffect(glRenderer, liveFocusDistanceNorm, liveAfFocused) {
+                        glRenderer.updateFocusTelemetry(liveAfFocused, liveFocusDistanceNorm)
                     }
                     LaunchedEffect(glRenderer, livePortraitMaskFlow) {
                         livePortraitMaskFlow?.collect { maskFrame ->

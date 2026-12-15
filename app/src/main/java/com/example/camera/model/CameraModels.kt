@@ -46,6 +46,12 @@ enum class OpticaFlashMode(val label: String) {
     TORCH("Torche"),
 }
 
+enum class OpticaHdrMode(val label: String, val badgeLabel: String) {
+    OFF("Désactivé", "HDR OFF"),
+    HDR("HDR", "HDR"),
+    HDR_PLUS("HDR+", "HDR+"),
+}
+
 enum class OpticaThemePreference(val label: String) {
     SYSTEM("Système"),
     LIGHT("Clair"),
@@ -85,6 +91,7 @@ data class OpticaUserSettings(
     val videoResolution: OpticaVideoResolution = OpticaVideoResolution.FHD_1080P,
     val showGrid: Boolean = false,
     val portraitApertureFStop: Float = 2.8f,
+    val hdrMode: OpticaHdrMode = OpticaHdrMode.HDR,
 )
 
 enum class TeleCaptureStreamMode {
@@ -318,6 +325,7 @@ sealed interface SessionVisualState {
     data class Opening(val cameraId: String) : SessionVisualState
     data class Streaming(val cameraId: String, val previewSize: CameraSize) : SessionVisualState
     data class Capturing(val cameraId: String) : SessionVisualState
+    data class HdrProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
     data class PortraitProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
     data class NightProcessing(val cameraId: String, val progress: Float) : SessionVisualState
     data class Recording(val cameraId: String, val previewSize: CameraSize, val elapsedSec: Long) : SessionVisualState

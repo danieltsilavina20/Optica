@@ -65,6 +65,42 @@ class PortraitPreviewGLRenderer(
     private var downProgram: Int = 0
     private var upProgram: Int = 0
     private var compositeProgram: Int = 0
+
+    // Cached attribute & uniform locations to avoid per-frame GL lookup overhead
+    private var basePosLoc: Int = -1
+    private var baseTexLoc: Int = -1
+    private var baseCameraTexLoc: Int = -1
+    private var baseTexMatrixLoc: Int = -1
+    private var baseCropScaleOffsetLoc: Int = -1
+    private var baseRotModeLoc: Int = -1
+
+    private var downPosLoc: Int = -1
+    private var downTexLoc: Int = -1
+    private var downUTexLoc: Int = -1
+    private var downUHalfPixelLoc: Int = -1
+    private var downUOffsetLoc: Int = -1
+
+    private var upPosLoc: Int = -1
+    private var upTexLoc: Int = -1
+    private var upUTexLoc: Int = -1
+    private var upUHalfPixelLoc: Int = -1
+    private var upUOffsetLoc: Int = -1
+
+    private var compPosLoc: Int = -1
+    private var compTexLoc: Int = -1
+    private var compCameraTexLoc: Int = -1
+    private var compMidBlurTexLoc: Int = -1
+    private var compFarBlurTexLoc: Int = -1
+    private var compMaskTexLoc: Int = -1
+    private var compTexMatrixLoc: Int = -1
+    private var compCropScaleOffsetLoc: Int = -1
+    private var compRotModeLoc: Int = -1
+    private var compLiveStrengthLoc: Int = -1
+    private var compPresenceAlphaLoc: Int = -1
+    private var compFocusGlLoc: Int = -1
+    private var compViewAspectLoc: Int = -1
+    private var compFocusTightnessLoc: Int = -1
+
     private lateinit var quadBuffer: FloatBuffer
 
     private var viewWidth: Int = 0
@@ -82,8 +118,10 @@ class PortraitPreviewGLRenderer(
 
     private var targetPresence: Float = 0f
     private var animPresence: Float = 0f
-    private var targetFocusGain: Float = 0.55f
-    private var animFocusGain: Float = 0.55f
+    private var targetFocusGain: Float = 0.65f
+    private var animFocusGain: Float = 0.65f
+    private var targetFocusDistanceNorm: Float = 0.5f
+    private var animFocusDistanceNorm: Float = 0.5f
     private var animApertureFStop: Float = 2.8f
     private var targetFocusNormX: Float = 0.5f
     private var targetFocusNormY: Float = 0.45f
@@ -164,8 +202,17 @@ class PortraitPreviewGLRenderer(
             targetFocusNormX = normX.coerceIn(0.08f, 0.92f)
             targetFocusNormY = normY.coerceIn(0.08f, 0.92f)
             if (afFocused != null) {
-                targetFocusGain = if (afFocused) 1.0f else 0.52f
+                targetFocusGain = if (afFocused) 1.0f else 0.56f
             }
+            if (hasFirstCameraFrame) drawFrame()
+        }
+    }
+
+    fun updateFocusTelemetry(afFocused: Boolean, focusDistanceNorm: Float) {
+        renderHandler?.post {
+            if (released) return@post
+            targetFocusGain = if (afFocused) 1.0f else 0.56f
+            targetFocusDistanceNorm = focusDistanceNorm.coerceIn(0f, 1f)
             if (hasFirstCameraFrame) drawFrame()
         }
     }
@@ -294,9 +341,43 @@ class PortraitPreviewGLRenderer(
         }
 
         baseProgram = buildProgram(BASE_VS, BASE_FS)
+        basePosLoc = GLES20.glGetAttribLocation(baseProgram, "aPos")
+        baseTexLoc = GLES20.glGetAttribLocation(baseProgram, "aTex")
+        baseCameraTexLoc = GLES20.glGetUniformLocation(baseProgram, "uCameraTex")
+        baseTexMatrixLoc = GLES20.glGetUniformLocation(baseProgram, "uTexMatrix")
+        baseCropScaleOffsetLoc = GLES20.glGetUniformLocation(baseProgram, "uCropScaleOffset")
+        baseRotModeLoc = GLES20.glGetUniformLocation(baseProgram, "uRotMode")
+
         downProgram = buildProgram(QUAD_VS, KAWASE_DOWN_FS)
+        downPosLoc = GLES20.glGetAttribLocation(downProgram, "aPos")
+        downTexLoc = GLES20.glGetAttribLocation(downProgram, "aTex")
+        downUTexLoc = GLES20.glGetUniformLocation(downProgram, "uTex")
+        downUHalfPixelLoc = GLES20.glGetUniformLocation(downProgram, "uHalfPixel")
+        downUOffsetLoc = GLES20.glGetUniformLocation(downProgram, "uOffset")
+
         upProgram = buildProgram(QUAD_VS, KAWASE_UP_FS)
+        upPosLoc = GLES20.glGetAttribLocation(upProgram, "aPos")
+        upTexLoc = GLES20.glGetAttribLocation(upProgram, "aTex")
+        upUTexLoc = GLES20.glGetUniformLocation(upProgram, "uTex")
+        upUHalfPixelLoc = GLES20.glGetUniformLocation(upProgram, "uHalfPixel")
+        upUOffsetLoc = GLES20.glGetUniformLocation(upProgram, "uOffset")
+
         compositeProgram = buildProgram(COMPOSITE_VS, COMPOSITE_FS)
+        compPosLoc = GLES20.glGetAttribLocation(compositeProgram, "aPos")
+        compTexLoc = GLES20.glGetAttribLocation(compositeProgram, "aTex")
+        compCameraTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uCameraTex")
+        compMidBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMidBlurTex")
+        compFarBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uFarBlurTex")
+        compMaskTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMaskTex")
+        compTexMatrixLoc = GLES20.glGetUniformLocation(compositeProgram, "uTexMatrix")
+        compCropScaleOffsetLoc = GLES20.glGetUniformLocation(compositeProgram, "uCropScaleOffset")
+        compRotModeLoc = GLES20.glGetUniformLocation(compositeProgram, "uRotMode")
+        compLiveStrengthLoc = GLES20.glGetUniformLocation(compositeProgram, "uLiveStrength")
+        compPresenceAlphaLoc = GLES20.glGetUniformLocation(compositeProgram, "uPresenceAlpha")
+        compFocusGlLoc = GLES20.glGetUniformLocation(compositeProgram, "uFocusGl")
+        compViewAspectLoc = GLES20.glGetUniformLocation(compositeProgram, "uViewAspect")
+        compFocusTightnessLoc = GLES20.glGetUniformLocation(compositeProgram, "uFocusTightness")
+
         ensurePyramidFbos(viewWidth, viewHeight)
     }
 
@@ -371,7 +452,8 @@ class PortraitPreviewGLRenderer(
         val frame = pendingMaskFrame ?: return
         pendingMaskFrame = null
         targetPresence = frame.presenceAlpha.coerceIn(0f, 1f)
-        targetFocusGain = if (frame.afFocused) 1.0f else 0.52f
+        targetFocusGain = if (frame.afFocused) 1.0f else 0.56f
+        targetFocusDistanceNorm = frame.focusDistanceNorm.coerceIn(0f, 1f)
         targetFocusNormX = frame.focusNormX.coerceIn(0.08f, 0.92f)
         targetFocusNormY = frame.focusNormY.coerceIn(0.08f, 0.92f)
 
@@ -424,21 +506,33 @@ class PortraitPreviewGLRenderer(
         }
     }
 
-    private fun runKawasePass(program: Int, srcTexId: Int, srcW: Int, srcH: Int, dst: FboTarget, offset: Float) {
+    private fun runKawasePass(
+        program: Int,
+        posLoc: Int,
+        texLoc: Int,
+        uTexLoc: Int,
+        uHalfPixelLoc: Int,
+        uOffsetLoc: Int,
+        srcTexId: Int,
+        srcW: Int,
+        srcH: Int,
+        dst: FboTarget,
+        offset: Float,
+    ) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst.fboId)
         GLES20.glViewport(0, 0, dst.width, dst.height)
         GLES20.glUseProgram(program)
-        bindQuad(program)
+        bindQuad(posLoc, texLoc)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTexId)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTex"), 0)
+        GLES20.glUniform1i(uTexLoc, 0)
         GLES20.glUniform2f(
-            GLES20.glGetUniformLocation(program, "uHalfPixel"),
+            uHalfPixelLoc,
             0.5f / srcW.coerceAtLeast(1).toFloat(),
             0.5f / srcH.coerceAtLeast(1).toFloat(),
         )
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uOffset"), offset)
+        GLES20.glUniform1f(uOffsetLoc, offset)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -462,6 +556,7 @@ class PortraitPreviewGLRenderer(
         animPresence += (targetPresence - animPresence) * 0.22f
         if (abs(targetPresence - animPresence) < 0.005f) animPresence = targetPresence
         animFocusGain += (targetFocusGain - animFocusGain) * 0.16f
+        animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.18f
         animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.25f
         animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.28f
         animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.28f
@@ -487,77 +582,68 @@ class PortraitPreviewGLRenderer(
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, base.fboId)
             GLES20.glViewport(0, 0, base.width, base.height)
             GLES20.glUseProgram(baseProgram)
-            bindQuad(baseProgram)
+            bindQuad(basePosLoc, baseTexLoc)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(baseProgram, "uCameraTex"), 0)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(baseProgram, "uTexMatrix"), 1, false, stMatrix, 0)
-            GLES20.glUniform4f(
-                GLES20.glGetUniformLocation(baseProgram, "uCropScaleOffset"),
-                cropScaleX,
-                cropScaleY,
-                cropOffX,
-                cropOffY,
-            )
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(baseProgram, "uRotMode"), rotMode)
+            GLES20.glUniform1i(baseCameraTexLoc, 0)
+            GLES20.glUniformMatrix4fv(baseTexMatrixLoc, 1, false, stMatrix, 0)
+            GLES20.glUniform4f(baseCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+            GLES20.glUniform1i(baseRotModeLoc, rotMode)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Passes 1..3: Dual-Kawase downsample chain (1/4 -> 1/8 -> 1/16)
-            runKawasePass(downProgram, base.texId, base.width, base.height, d1, 1.25f)
-            runKawasePass(downProgram, d1.texId, d1.width, d1.height, d2, 1.50f)
-            runKawasePass(downProgram, d2.texId, d2.width, d2.height, d3, 1.75f)
+            // Passes 1..3: Dual-Kawase downsample chain (1/4 -> 1/8 -> 1/16) with richer optical spread
+            runKawasePass(downProgram, downPosLoc, downTexLoc, downUTexLoc, downUHalfPixelLoc, downUOffsetLoc, base.texId, base.width, base.height, d1, 1.38f)
+            runKawasePass(downProgram, downPosLoc, downTexLoc, downUTexLoc, downUHalfPixelLoc, downUOffsetLoc, d1.texId, d1.width, d1.height, d2, 1.68f)
+            runKawasePass(downProgram, downPosLoc, downTexLoc, downUTexLoc, downUHalfPixelLoc, downUOffsetLoc, d2.texId, d2.width, d2.height, d3, 1.98f)
 
             // Pass 4: Mid optical blur level (1/8 -> 1/4)
-            runKawasePass(upProgram, d2.texId, d2.width, d2.height, uMid, 1.35f)
+            runKawasePass(upProgram, upPosLoc, upTexLoc, upUTexLoc, upUHalfPixelLoc, upUOffsetLoc, d2.texId, d2.width, d2.height, uMid, 1.55f)
 
             // Passes 5..6: Creamy deep Far optical blur level (1/16 -> 1/8 -> 1/4)
-            runKawasePass(upProgram, d3.texId, d3.width, d3.height, u2, 1.55f)
-            runKawasePass(upProgram, u2.texId, u2.width, u2.height, uFar, 1.45f)
+            runKawasePass(upProgram, upPosLoc, upTexLoc, upUTexLoc, upUHalfPixelLoc, upUOffsetLoc, d3.texId, d3.width, d3.height, u2, 1.80f)
+            runKawasePass(upProgram, upPosLoc, upTexLoc, upUTexLoc, upUHalfPixelLoc, upUOffsetLoc, u2.texId, u2.width, u2.height, uFar, 1.65f)
         }
 
         // Pass 7: Final single-frame linear-light hybrid composite to window surface
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, viewWidth, viewHeight)
         GLES20.glUseProgram(compositeProgram)
-        bindQuad(compositeProgram)
+        bindQuad(compPosLoc, compTexLoc)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram, "uCameraTex"), 0)
+        GLES20.glUniform1i(compCameraTexLoc, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uMid?.texId ?: 0)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram, "uMidBlurTex"), 1)
+        GLES20.glUniform1i(compMidBlurTexLoc, 1)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, uFar?.texId ?: 0)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram, "uFarBlurTex"), 2)
+        GLES20.glUniform1i(compFarBlurTexLoc, 2)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram, "uMaskTex"), 3)
+        GLES20.glUniform1i(compMaskTexLoc, 3)
 
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(compositeProgram, "uTexMatrix"), 1, false, stMatrix, 0)
-        GLES20.glUniform4f(
-            GLES20.glGetUniformLocation(compositeProgram, "uCropScaleOffset"),
-            cropScaleX,
-            cropScaleY,
-            cropOffX,
-            cropOffY,
-        )
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(compositeProgram, "uRotMode"), rotMode)
+        GLES20.glUniformMatrix4fv(compTexMatrixLoc, 1, false, stMatrix, 0)
+        GLES20.glUniform4f(compCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+        GLES20.glUniform1i(compRotModeLoc, rotMode)
 
-        // Subtle & natural live preview blur (full 48-tap bokeh engages on capture)
+        // Focus-driven optical live bokeh: aperture + AF lock + live focus distance dynamically shape DoF
         val normAperture = 1f - ((animApertureFStop.coerceIn(1.4f, 16f) - 1.4f) / 14.6f)
-        val curved = normAperture.pow(1.35f)
-        val liveStrength = ((0.08f + curved * 0.64f) * animFocusGain).coerceIn(0.05f, 0.74f)
+        val curved = normAperture.pow(1.22f)
+        val focusDofScale = 0.78f + 0.34f * animFocusDistanceNorm
+        val liveStrength = ((0.10f + curved * 0.76f) * animFocusGain * focusDofScale).coerceIn(0.06f, 0.90f)
+        val focusTightness = (1.14f - (animFocusDistanceNorm - 0.5f) * 0.44f).coerceIn(0.84f, 1.18f)
         val viewAspect = viewWidth.toFloat() / viewHeight.toFloat().coerceAtLeast(1f)
         val effectivePresence = if (hasValidMask) animPresence else 0f
 
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(compositeProgram, "uLiveStrength"), liveStrength)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(compositeProgram, "uPresenceAlpha"), effectivePresence)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(compositeProgram, "uFocusGl"), animFocusNormX, 1f - animFocusNormY)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(compositeProgram, "uViewAspect"), viewAspect.coerceIn(0.35f, 2.5f))
+        GLES20.glUniform1f(compLiveStrengthLoc, liveStrength)
+        GLES20.glUniform1f(compPresenceAlphaLoc, effectivePresence)
+        GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
+        GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
+        GLES20.glUniform1f(compFocusTightnessLoc, focusTightness)
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)
@@ -592,9 +678,7 @@ class PortraitPreviewGLRenderer(
         )
     }
 
-    private fun bindQuad(program: Int) {
-        val posLoc = GLES20.glGetAttribLocation(program, "aPos")
-        val texLoc = GLES20.glGetAttribLocation(program, "aTex")
+    private fun bindQuad(posLoc: Int, texLoc: Int) {
         quadBuffer.position(0)
         GLES20.glEnableVertexAttribArray(posLoc)
         GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 16, quadBuffer)
@@ -774,6 +858,7 @@ class PortraitPreviewGLRenderer(
             uniform float uPresenceAlpha;
             uniform vec2 uFocusGl;
             uniform float uViewAspect;
+            uniform float uFocusTightness;
 
             varying vec2 vCamUv;
             varying vec2 vScreenUv;
@@ -786,16 +871,16 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
 
-                // Smooth optical AF focus field (handles non-human scenes & objects without cutout seams)
+                // Smooth optical AF focus field modulated dynamically by AF focus distance
                 vec2 delta = (vScreenUv - uFocusGl) * vec2(uViewAspect, 0.78);
                 float aboveBias = clamp((vScreenUv.y - uFocusGl.y) * 0.42, -0.05, 0.18);
-                float afCoc = smoothstep(0.18, 0.56, length(delta) + aboveBias);
+                float afCoc = smoothstep(0.16 * uFocusTightness, 0.52 * uFocusTightness, length(delta) + aboveBias);
 
-                float combinedCoc = afCoc * 0.72;
+                float combinedCoc = afCoc * 0.80;
                 if (uPresenceAlpha > 0.01) {
                     vec2 mask = texture2D(uMaskTex, vMaskUv).rg;
-                    float bgMix = 1.0 - smoothstep(0.24, 0.84, mask.r);
-                    float humanCoc = bgMix * (0.28 + 0.72 * mask.g);
+                    float bgMix = 1.0 - smoothstep(0.22, 0.82, mask.r);
+                    float humanCoc = bgMix * (0.34 + 0.66 * mask.g);
                     combinedCoc = mix(combinedCoc, humanCoc, uPresenceAlpha);
                 }
 
@@ -814,13 +899,19 @@ class PortraitPreviewGLRenderer(
                 vec3 linFar = farB * farB;
 
                 vec3 outLin;
-                if (coc < 0.45) {
-                    outLin = mix(linSharp, linMid, smoothstep(0.0, 0.45, coc));
+                if (coc < 0.42) {
+                    outLin = mix(linSharp, linMid, smoothstep(0.0, 0.42, coc));
                 } else {
-                    outLin = mix(linMid, linFar, smoothstep(0.45, 1.0, coc));
+                    outLin = mix(linMid, linFar, smoothstep(0.42, 1.0, coc));
                 }
 
-                gl_FragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
+                // Subtle creamy specular highlight bloom in blurred background highlights
+                float farLuma = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
+                float specGlow = smoothstep(0.42, 0.94, farLuma) * smoothstep(0.28, 0.92, coc) * 0.18;
+                vec3 bloomed = outLin + linFar * specGlow;
+                vec3 softMapped = bloomed / (1.0 + max(bloomed - 0.86, vec3(0.0)) * 0.62);
+
+                gl_FragColor = vec4(sqrt(clamp(softMapped, 0.0, 1.0)), 1.0);
             }
         """
     }
