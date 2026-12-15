@@ -289,8 +289,8 @@ object HdrProcessor {
 
     fun toneMapFilmic(x: Float): Float {
         if (x <= 0f) return 0f
-        val num = x * (1.28f * x + 0.88f)
-        val den = x * (1.26f * x + 1.06f) + 0.08f
+        val num = x * (2.15f * x + 0.42f)
+        val den = x * (2.15f * x + 0.64f) + 0.42f
         return (num / den).coerceIn(0f, 1f)
     }
 
@@ -348,13 +348,13 @@ object HdrProcessor {
                 ds[dy * dsW + dx] = linLuma[sy * w + sx]
             }
         }
-        val blurredDs = boxMean(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(4, 18))
+        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(4, 18), eps = 0.025f)
 
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
-        val shadowGain = if (isMultiFrame) 0.52f else 0.38f
-        val hiGain = if (isMultiFrame) 0.30f else 0.22f
-        val satBase = if (isMultiFrame) 1.09f else 1.06f
+        val shadowGain = if (isMultiFrame) 0.30f else 0.22f
+        val hiGain = if (isMultiFrame) 0.26f else 0.16f
+        val satBase = if (isMultiFrame) 1.04f else 1.03f
 
         for (y in 0 until h) {
             val fyFull = y * syScale
@@ -380,22 +380,22 @@ object HdrProcessor {
                 val b = linRgb[p3 + 2]
                 val lum = linLuma[i]
 
-                val shadowZone = (1f - smoothStep(0.014f, 0.26f, loc)) * smoothStep(0.004f, 0.028f, lum)
+                val shadowZone = (1f - smoothStep(0.025f, 0.22f, loc)) * smoothStep(0.012f, 0.055f, lum)
                 val shadowMult = 1f + shadowZone * shadowGain
-                val hiZone = smoothStep(0.45f, 1.35f, loc)
+                val hiZone = smoothStep(0.55f, 1.45f, loc)
                 val hiMult = 1f - hiZone * hiGain
-                val detailRatio = ((lum + 0.04f) / (loc + 0.04f)).coerceIn(0.78f, 1.28f)
-                val localContrast = 1f + (detailRatio - 1f) * 0.16f
+                val detailRatio = ((lum + 0.06f) / (loc + 0.06f)).coerceIn(0.86f, 1.18f)
+                val localContrast = 1f + (detailRatio - 1f) * 0.11f
 
                 val adaptedLum = max(1e-5f, lum * shadowMult * hiMult * localContrast)
                 val mappedLum = if (isMultiFrame) {
                     toneMapFilmic(adaptedLum)
                 } else {
-                    (adaptedLum / (1f + max(0f, adaptedLum - 0.62f) * 0.75f)).coerceIn(0f, 1f)
+                    ((adaptedLum * (1.65f * adaptedLum + 0.56f)) / (adaptedLum * (1.65f * adaptedLum + 0.68f) + 0.56f)).coerceIn(0f, 1f)
                 }
 
                 val lumScale = mappedLum / max(1e-5f, lum)
-                val satGain = satBase * (1f - 0.16f * smoothStep(0.70f, 1.0f, mappedLum))
+                val satGain = satBase * (1f - 0.22f * smoothStep(0.66f, 1.0f, mappedLum))
                 val outR = (mappedLum + (r * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
                 val outG = (mappedLum + (g * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
                 val outB = (mappedLum + (b * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
@@ -405,6 +405,27 @@ object HdrProcessor {
                 val sb = linearToSrgbLut[(outB * 4095f).roundToInt().coerceIn(0, 4095)]
                 outPixels[i] = (0xFF shl 24) or (sr shl 16) or (sg shl 8) or sb
             }
+        }
+    }
+
+    private fun guidedSelfFilter(src: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {
+        val n = w * h
+        val ii = FloatArray(n) { i -> src[i] * src[i] }
+        val meanI = boxMean(src, w, h, r)
+        val meanII = boxMean(ii, w, h, r)
+        val a = FloatArray(n)
+        val b = FloatArray(n)
+        for (i in 0 until n) {
+            val m = meanI[i]
+            val varI = (meanII[i] - m * m).coerceAtLeast(0f)
+            val ak = varI / (varI + eps)
+            a[i] = ak
+            b[i] = m - ak * m
+        }
+        val meanA = boxMean(a, w, h, r)
+        val meanB = boxMean(b, w, h, r)
+        return FloatArray(n) { i ->
+            (meanA[i] * src[i] + meanB[i]).coerceAtLeast(0f)
         }
     }
 

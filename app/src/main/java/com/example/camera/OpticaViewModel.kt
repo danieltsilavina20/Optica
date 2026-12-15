@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
@@ -260,6 +261,9 @@ class OpticaViewModel(
     private val _livePortraitMask = MutableStateFlow<LivePortraitMaskFrame?>(null)
     val livePortraitMask: StateFlow<LivePortraitMaskFrame?> = _livePortraitMask.asStateFlow()
 
+    private val _aiCamDetection = MutableStateFlow(AiCamDetectionState())
+    val aiCamDetection: StateFlow<AiCamDetectionState> = _aiCamDetection.asStateFlow()
+
     private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var currentDisplayRotation: Int = Surface.ROTATION_0
     private var isForegroundResumed: Boolean = true
@@ -389,6 +393,7 @@ class OpticaViewModel(
         if (existing.token != token) return
         currentSurfaceHandle = null
         _livePortraitMask.value = null
+        _aiCamDetection.value = AiCamDetectionState()
         if (existing.key != _uiState.value.surfaceInstanceKey) {
             return
         }
@@ -418,6 +423,7 @@ class OpticaViewModel(
     fun onAppPaused() {
         isForegroundResumed = false
         _livePortraitMask.value = null
+        _aiCamDetection.value = AiCamDetectionState()
         recordingTimerJob?.cancel()
         openJob?.cancel()
         watchdogJob?.cancel()
@@ -464,7 +470,10 @@ class OpticaViewModel(
         }
         val prevSurfaceKey = currentState.surfaceInstanceKey
         val snapshot = snapshotProvider?.invoke()
-        if (modeChanged) _livePortraitMask.value = null
+        if (modeChanged) {
+            _livePortraitMask.value = null
+            _aiCamDetection.value = AiCamDetectionState()
+        }
         _uiState.update {
             it.copy(
                 cameraMode = nextMode,
@@ -665,6 +674,7 @@ class OpticaViewModel(
 
         val prevSurfaceKey = state.surfaceInstanceKey
         _livePortraitMask.value = null
+        _aiCamDetection.value = AiCamDetectionState()
         _uiState.update {
             it.copy(
                 cameraMode = mode,
@@ -756,6 +766,7 @@ class OpticaViewModel(
 
         transitionClearJob?.cancel()
         _livePortraitMask.value = null
+        _aiCamDetection.value = AiCamDetectionState()
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
@@ -834,7 +845,10 @@ class OpticaViewModel(
                 val shouldReset = resetToIdleOnFinish &&
                     controller.currentGeneration() == closedGen &&
                     openJob?.isActive != true
-                if (shouldReset) _livePortraitMask.value = null
+                if (shouldReset) {
+                    _livePortraitMask.value = null
+                    _aiCamDetection.value = AiCamDetectionState()
+                }
                 _uiState.update { state ->
                     state.copy(
                         isClosingHal = false,
@@ -876,6 +890,7 @@ class OpticaViewModel(
             }
             closingBadgeJob?.cancel()
             _livePortraitMask.value = null
+            _aiCamDetection.value = AiCamDetectionState()
             _uiState.update {
                 it.copy(
                     isClosingHal = false,
@@ -898,6 +913,11 @@ class OpticaViewModel(
                     onPortraitLiveMask = { maskFrame ->
                         if (_uiState.value.cameraMode == OpticaCameraMode.PORTRAIT) {
                             _livePortraitMask.value = maskFrame
+                        }
+                    },
+                    onAiCamDetection = { detection ->
+                        if (_uiState.value.cameraMode == OpticaCameraMode.AI_CAM) {
+                            _aiCamDetection.value = detection
                         }
                     },
                     onTelemetry = { telemetry ->
@@ -1185,6 +1205,8 @@ class OpticaViewModel(
                     SessionVisualState.NightProcessing(selected.id, 0.08f)
                 stateSnapshot.cameraMode == OpticaCameraMode.PORTRAIT ->
                     SessionVisualState.PortraitProcessing(selected.id, "Capture Portrait…")
+                stateSnapshot.cameraMode == OpticaCameraMode.AI_CAM ->
+                    SessionVisualState.AiCamProcessing(selected.id, "Analyse IA…")
                 stateSnapshot.cameraMode == OpticaCameraMode.PHOTO && stateSnapshot.hdrMode == OpticaHdrMode.HDR_PLUS ->
                     SessionVisualState.HdrProcessing(selected.id, "Capture HDR+…")
                 else -> SessionVisualState.Capturing(selected.id)
@@ -1229,6 +1251,15 @@ class OpticaViewModel(
                             }
                         }
                     },
+                    onAiStage = { label ->
+                        _uiState.update { st ->
+                            if (st.sessionState is SessionVisualState.AiCamProcessing) {
+                                st.copy(sessionState = SessionVisualState.AiCamProcessing(selected.id, label))
+                            } else {
+                                st
+                            }
+                        }
+                    },
                     onLog = { entry -> appendLog(entry) },
                 )
             }
@@ -1239,6 +1270,7 @@ class OpticaViewModel(
                     (state.sessionState is SessionVisualState.Capturing ||
                         state.sessionState is SessionVisualState.HdrProcessing ||
                         state.sessionState is SessionVisualState.PortraitProcessing ||
+                        state.sessionState is SessionVisualState.AiCamProcessing ||
                         state.sessionState is SessionVisualState.NightProcessing)
                 ) {
                     SessionVisualState.Streaming(selected.id, previewSize)

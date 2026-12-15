@@ -29,6 +29,7 @@ enum class OpticaCameraMode(val label: String) {
     NIGHT("Nuit"),
     PORTRAIT("Portrait"),
     PHOTO("Photo"),
+    AI_CAM("AI Cam"),
     VIDEO("Vidéo"),
     PRO_108MP("108 MP"),
 }
@@ -320,6 +321,58 @@ data class CapturedPhoto(
     val extraRawUri: Uri? = null,
 )
 
+enum class AiCamScene(val label: String) {
+    STANDARD("Standard"),
+    PORTRAIT("Portrait"),
+    NIGHT("Nuit"),
+    LANDSCAPE("Paysage"),
+    MACRO("Macro"),
+    FOOD("Gastronomie"),
+    ARCHITECTURE("Architecture"),
+}
+
+enum class AiCamSubject(val label: String) {
+    NONE(""),
+    PERSON("Personne"),
+    CAT("Chat"),
+    DOG("Chien"),
+    BIRD("Oiseau"),
+    ANIMAL("Animal"),
+    FLOWER("Fleur"),
+    VEHICLE("Véhicule"),
+    OBJECT("Objet"),
+}
+
+enum class AiCamStrategy {
+    NIGHT_STACK,
+    PORTRAIT_PRO,
+    ANIMAL_BOKEH,
+    HDR_PLUS_SCENE,
+    MACRO_PRO,
+    BALANCED_HDR,
+}
+
+data class AiCamDetectionState(
+    val scene: AiCamScene = AiCamScene.STANDARD,
+    val subject: AiCamSubject = AiCamSubject.NONE,
+    val strategy: AiCamStrategy = AiCamStrategy.BALANCED_HDR,
+    val confidence: Float = 0.0f,
+    val eyeFocusNorm: Pair<Float, Float>? = null,
+) {
+    val badgeLabel: String
+        get() = when {
+            subject != AiCamSubject.NONE && scene == AiCamScene.PORTRAIT ->
+                if (subject == AiCamSubject.PERSON) "Portrait · Personne" else "Portrait · ${subject.label}"
+            subject != AiCamSubject.NONE && scene != AiCamScene.STANDARD ->
+                "${scene.label} · ${subject.label}"
+            subject != AiCamSubject.NONE ->
+                subject.label
+            scene != AiCamScene.STANDARD ->
+                scene.label
+            else -> "AI Auto"
+        }
+}
+
 sealed interface SessionVisualState {
     data object Idle : SessionVisualState
     data class Opening(val cameraId: String) : SessionVisualState
@@ -327,6 +380,7 @@ sealed interface SessionVisualState {
     data class Capturing(val cameraId: String) : SessionVisualState
     data class HdrProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
     data class PortraitProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
+    data class AiCamProcessing(val cameraId: String, val stepLabel: String) : SessionVisualState
     data class NightProcessing(val cameraId: String, val progress: Float) : SessionVisualState
     data class Recording(val cameraId: String, val previewSize: CameraSize, val elapsedSec: Long) : SessionVisualState
     data class Error(val cameraId: String, val title: String, val detail: String) : SessionVisualState

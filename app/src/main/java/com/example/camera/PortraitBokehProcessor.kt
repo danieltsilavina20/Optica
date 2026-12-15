@@ -2,10 +2,17 @@ package com.example.camera
 
 import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.SegmentationMask
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -26,16 +33,18 @@ data class LivePortraitMaskFrame(
     val focusNormX: Float = 0.5f,
     val focusNormY: Float = 0.45f,
     val focusDistanceNorm: Float = 0.5f,
+    val detectedEyeFocusNorm: Pair<Float, Float>? = null,
 )
 
 /**
  * Natural optical Portrait & Bokeh engine:
- * - Strict target detection: activates ONLY when a coherent human subject is detected
- *   (requires both coverage & strong core confidence)
+ * - Strict target detection: activates when a coherent human subject or face is detected
+ * - Live Eye/Face Focus Anchor: uses ML Kit Face Detection landmarks to keep eyes & head
+ *   razor-sharp while modulating optical DoF falloff
  * - Live preview: outputs a lightweight guided & motion-stabilized RG(BA) alpha+depth mask
- *   rendered on GPU against the live 60fps camera texture (zero lag, zero double-image, zero halo)
- * - Still capture: uses native C++20/NEON liboptica_bokeh.so 48-tap optical disc with foreground
- *   exclusion and full-resolution sensor compositing
+ *   rendered on GPU with 24-tap Optical Aperture Disc shaders
+ * - Still capture: uses native C++20/NEON liboptica_bokeh.so 72-tap cat's-eye optical disc with
+ *   foreground exclusion and subject micro-clarity
  */
 class PortraitBokehProcessor {
 
@@ -52,6 +61,24 @@ class PortraitBokehProcessor {
             .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
             .build()
         Segmentation.getClient(options)
+    }
+
+    private val liveFaceDetector: FaceDetector by lazy {
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .setMinFaceSize(0.08f)
+            .build()
+        FaceDetection.getClient(options)
+    }
+
+    private val stillFaceDetector: FaceDetector by lazy {
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .setMinFaceSize(0.06f)
+            .build()
+        FaceDetection.getClient(options)
     }
 
     private var nativeSessionHandle: Long = -1L
@@ -72,7 +99,7 @@ class PortraitBokehProcessor {
     }
 
     private val liveDiscOffsets = buildFibonacciDisc(24)
-    private val studioDiscOffsets = buildFibonacciDisc(56)
+    private val studioDiscOffsets = buildFibonacciDisc(72)
 
     private data class RawMaskResult(
         val buffer: FloatArray,
@@ -88,7 +115,11 @@ class PortraitBokehProcessor {
         focusDistanceNorm: Float = 0.5f,
     ): LivePortraitMaskFrame? {
         return runCatching {
-            val segMask = awaitSegmentation(streamSegmenter, sourceBitmap)
+            val (segMask, faces) = coroutineScope {
+                val segDeferred = async { awaitSegmentation(streamSegmenter, sourceBitmap) }
+                val faceDeferred = async { runCatching { awaitFaces(liveFaceDetector, sourceBitmap) }.getOrDefault(emptyList()) }
+                segDeferred.await() to faceDeferred.await()
+            }
             val maskW = segMask.width
             val maskH = segMask.height
             val buf = segMask.buffer
@@ -100,6 +131,13 @@ class PortraitBokehProcessor {
 
             val sw = sourceBitmap.width.coerceAtLeast(1)
             val sh = sourceBitmap.height.coerceAtLeast(1)
+            val eyeAnchor = extractDominantEyeFocusNorm(faces, sw, sh)
+            if (faces.isNotEmpty()) {
+                reinforceFacesInMask(rawArray, maskW, maskH, faces, sw, sh, minAlpha = 0.90f)
+            }
+            val effectiveFocusX = eyeAnchor?.first ?: focusNormX
+            val effectiveFocusY = eyeAnchor?.second ?: focusNormY
+
             val maxMaskDim = 360f
             val scale = minOf(1f, maxMaskDim / maxOf(sw, sh).toFloat())
             val outW = (sw * scale).roundToInt().coerceIn(64, 360)
@@ -117,7 +155,7 @@ class PortraitBokehProcessor {
                         rawMaskArray = rawArray,
                         maskWidth = maskW,
                         maskHeight = maskH,
-                        focusNormY = focusNormY,
+                        focusNormY = effectiveFocusY,
                         outWidth = outW,
                         outHeight = outH,
                         outRgbaMask = rgbaOut,
@@ -129,9 +167,10 @@ class PortraitBokehProcessor {
                             height = outH,
                             presenceAlpha = presence,
                             afFocused = afFocused,
-                            focusNormX = focusNormX,
-                            focusNormY = focusNormY,
+                            focusNormX = effectiveFocusX,
+                            focusNormY = effectiveFocusY,
                             focusDistanceNorm = focusDistanceNorm,
+                            detectedEyeFocusNorm = eyeAnchor,
                         )
                     }
                 }
@@ -145,10 +184,11 @@ class PortraitBokehProcessor {
                 maskH = maskH,
                 outW = outW,
                 outH = outH,
-                focusNormX = focusNormX,
-                focusNormY = focusNormY,
+                focusNormX = effectiveFocusX,
+                focusNormY = effectiveFocusY,
                 afFocused = afFocused,
                 focusDistanceNorm = focusDistanceNorm,
+                detectedEyeFocusNorm = eyeAnchor,
                 outRgba = rgbaOut,
             )
         }.getOrNull()
@@ -165,6 +205,7 @@ class PortraitBokehProcessor {
         focusNormY: Float,
         afFocused: Boolean,
         focusDistanceNorm: Float,
+        detectedEyeFocusNorm: Pair<Float, Float>? = null,
         outRgba: ByteArray,
     ): LivePortraitMaskFrame {
         var fgHits = 0
@@ -197,6 +238,7 @@ class PortraitBokehProcessor {
                 focusNormX = focusNormX,
                 focusNormY = focusNormY,
                 focusDistanceNorm = focusDistanceNorm,
+                detectedEyeFocusNorm = detectedEyeFocusNorm,
             )
         }
 
@@ -215,6 +257,7 @@ class PortraitBokehProcessor {
                 focusNormX = focusNormX,
                 focusNormY = focusNormY,
                 focusDistanceNorm = focusDistanceNorm,
+                detectedEyeFocusNorm = detectedEyeFocusNorm,
             )
         }
 
@@ -273,6 +316,7 @@ class PortraitBokehProcessor {
             focusNormX = focusNormX,
             focusNormY = focusNormY,
             focusDistanceNorm = focusDistanceNorm,
+            detectedEyeFocusNorm = detectedEyeFocusNorm,
         )
     }
 
@@ -304,8 +348,17 @@ class PortraitBokehProcessor {
 
             val aW = analysisBitmap.width
             val aH = analysisBitmap.height
-            val segMask = awaitSegmentation(stillSegmenter, analysisBitmap)
+            val (segMask, faces) = coroutineScope {
+                val segDeferred = async { awaitSegmentation(stillSegmenter, analysisBitmap) }
+                val faceDeferred = async { runCatching { awaitFaces(stillFaceDetector, analysisBitmap) }.getOrDefault(emptyList()) }
+                segDeferred.await() to faceDeferred.await()
+            }
             val raw = extractRawHumanSubjectMask(segMask, temporalSmooth = false)
+
+            val eyeAnchor = extractDominantEyeFocusNorm(faces, aW, aH)
+            val userOverrodeFocus = kotlin.math.abs(focusNormX - 0.5f) > 0.08f || kotlin.math.abs(focusNormY - 0.45f) > 0.10f
+            val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
+            val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
 
             val analysisPixels = IntArray(aW * aH)
             analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
@@ -319,6 +372,9 @@ class PortraitBokehProcessor {
             val depthMap: FloatArray
 
             if (raw != null) {
+                if (faces.isNotEmpty()) {
+                    reinforceFacesInMask(raw.buffer, raw.width, raw.height, faces, aW, aH, minAlpha = 0.94f)
+                }
                 val coarseAnalysis = bilinearUpscaleMask(raw.buffer, raw.width, raw.height, aW, aH)
                 val fineAlpha = guidedFilter(
                     guide = guideLuma,
@@ -332,18 +388,21 @@ class PortraitBokehProcessor {
                 alphaMap = FloatArray(colorPolished.size) { i ->
                     smoothStep(0.18f, 0.84f, colorPolished[i])
                 }
+                if (faces.isNotEmpty()) {
+                    reinforceFacesInMask(alphaMap, aW, aH, faces, aW, aH, minAlpha = 0.96f)
+                }
                 depthMap = buildContinuousDepthFalloff(
                     alpha = alphaMap,
                     w = aW,
                     h = aH,
-                    focusNormY = focusNormY,
+                    focusNormY = effectiveFocusY,
                 )
                 effectiveRaw = raw
             } else {
                 // Hybrid AF focus plane fallback for objects / still-life (never chops objects)
                 val afW = (aW / 4).coerceIn(64, 160)
                 val afH = (aH / 4).coerceIn(64, 160)
-                val afField = buildAfStillSubjectMask(afW, afH, focusNormX, focusNormY, focusDistanceGain)
+                val afField = buildAfStillSubjectMask(afW, afH, effectiveFocusX, effectiveFocusY, focusDistanceGain)
                 alphaMap = bilinearUpscaleMask(afField, afW, afH, aW, aH)
                 depthMap = FloatArray(alphaMap.size) { i ->
                     (1f - alphaMap[i]).coerceIn(0f, 1f)
@@ -366,8 +425,8 @@ class PortraitBokehProcessor {
                     maskWidth = effectiveRaw.width,
                     maskHeight = effectiveRaw.height,
                     apertureFStop = apertureFStop,
-                    focusNormX = focusNormX,
-                    focusNormY = focusNormY,
+                    focusNormX = effectiveFocusX,
+                    focusNormY = effectiveFocusY,
                     liveOverlayMode = false,
                     focusGain = dofGain,
                 )
@@ -387,7 +446,7 @@ class PortraitBokehProcessor {
                         maskW = aW,
                         maskH = aH,
                     )
-                    OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.28f, caSuppressStrength = 0.40f)
+                    OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.22f, caSuppressStrength = 0.44f)
                     return@runCatching composited
                 }
                 bokehWorkBmp.recycle()
@@ -449,6 +508,69 @@ class PortraitBokehProcessor {
         }.getOrElse { fullResBitmap }
     }
 
+    /**
+     * Optical AF-plane & edge-saliency still bokeh for AI Cam non-human subjects
+     * (animals, pets, birds, flowers, macro). Never applies human Selfie Segmentation
+     * so ears, fur, whiskers, and petals remain cleanly inside the focal plane.
+     */
+    suspend fun processSubjectStillBokeh(
+        fullResBitmap: Bitmap,
+        apertureFStop: Float,
+        focusNormX: Float = 0.5f,
+        focusNormY: Float = 0.5f,
+        focusDistanceGain: Float = 1.0f,
+        onStage: (String) -> Unit = {},
+    ): Bitmap {
+        return runCatching {
+            onStage("Bokeh optique IA…")
+            val afW = 160
+            val afH = (160f * fullResBitmap.height / fullResBitmap.width.coerceAtLeast(1)).roundToInt().coerceIn(90, 240)
+            val afField = buildAfStillSubjectMask(afW, afH, focusNormX, focusNormY, focusDistanceGain)
+
+            val dofGain = focusDistanceGain.coerceIn(0.76f, 1.28f)
+            val workW = (fullResBitmap.width / 2).coerceAtLeast(1)
+            val workH = (fullResBitmap.height / 2).coerceAtLeast(1)
+            val workBmp = Bitmap.createScaledBitmap(fullResBitmap, workW, workH, true)
+
+            if (OpticaNativeEngine.isBokehLoaded) {
+                val bokehWorkBmp = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
+                val ok = OpticaNativeEngine.renderOpticalPortrait(
+                    srcBitmap = workBmp,
+                    dstBitmap = bokehWorkBmp,
+                    maskArray = afField,
+                    maskWidth = afW,
+                    maskHeight = afH,
+                    apertureFStop = apertureFStop,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    liveOverlayMode = false,
+                    focusGain = dofGain,
+                )
+                workBmp.recycle()
+                if (ok) {
+                    val bokehPix = IntArray(workW * workH)
+                    bokehWorkBmp.getPixels(bokehPix, 0, workW, 0, 0, workW, workH)
+                    bokehWorkBmp.recycle()
+                    val composited = compositeCrispSubjectOverNativeBokeh(
+                        sharp = fullResBitmap,
+                        bokehPix = bokehPix,
+                        workW = workW,
+                        workH = workH,
+                        alphaMap = afField,
+                        maskW = afW,
+                        maskH = afH,
+                    )
+                    OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.20f, caSuppressStrength = 0.45f)
+                    return@runCatching composited
+                }
+                bokehWorkBmp.recycle()
+            } else {
+                workBmp.recycle()
+            }
+            fullResBitmap
+        }.getOrElse { fullResBitmap }
+    }
+
     fun resetTemporalState() {
         if (nativeSessionHandle > 0L) {
             OpticaNativeEngine.releaseBokehSession(nativeSessionHandle)
@@ -466,6 +588,8 @@ class PortraitBokehProcessor {
     fun close() {
         runCatching { streamSegmenter.close() }
         runCatching { stillSegmenter.close() }
+        runCatching { liveFaceDetector.close() }
+        runCatching { stillFaceDetector.close() }
         resetTemporalState()
     }
 
@@ -479,6 +603,79 @@ class PortraitBokehProcessor {
                 .addOnFailureListener { ex ->
                     if (cont.isActive) cont.resumeWithException(ex)
                 }
+        }
+    }
+
+    private suspend fun awaitFaces(detector: FaceDetector, bitmap: Bitmap): List<Face> {
+        val image = InputImage.fromBitmap(bitmap, 0)
+        return suspendCancellableCoroutine { cont ->
+            detector.process(image)
+                .addOnSuccessListener { faces ->
+                    if (cont.isActive) cont.resume(faces)
+                }
+                .addOnFailureListener { ex ->
+                    if (cont.isActive) cont.resumeWithException(ex)
+                }
+        }
+    }
+
+    private fun extractDominantEyeFocusNorm(
+        faces: List<Face>,
+        imgW: Int,
+        imgH: Int,
+    ): Pair<Float, Float>? {
+        val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
+        val leftEye = primary.getLandmark(FaceLandmark.LEFT_EYE)?.position
+        val rightEye = primary.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+        val (fx, fy) = when {
+            leftEye != null && rightEye != null -> ((leftEye.x + rightEye.x) * 0.5f) to ((leftEye.y + rightEye.y) * 0.5f)
+            leftEye != null -> leftEye.x to leftEye.y
+            rightEye != null -> rightEye.x to rightEye.y
+            else -> {
+                val b = primary.boundingBox
+                b.exactCenterX() to (b.top + b.height() * 0.36f)
+            }
+        }
+        return (fx / imgW.coerceAtLeast(1)).coerceIn(0.08f, 0.92f) to
+            (fy / imgH.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
+    }
+
+    private fun reinforceFacesInMask(
+        mask: FloatArray,
+        maskW: Int,
+        maskH: Int,
+        faces: List<Face>,
+        imgW: Int,
+        imgH: Int,
+        minAlpha: Float,
+    ) {
+        if (faces.isEmpty() || maskW <= 0 || maskH <= 0) return
+        val sx = maskW.toFloat() / imgW.coerceAtLeast(1).toFloat()
+        val sy = maskH.toFloat() / imgH.coerceAtLeast(1).toFloat()
+        for (face in faces) {
+            val box = face.boundingBox
+            val cx = box.exactCenterX() * sx
+            val cy = (box.exactCenterY() - box.height() * 0.04f) * sy
+            val rx = (box.width() * 0.54f * sx).coerceAtLeast(3f)
+            val ry = (box.height() * 0.62f * sy).coerceAtLeast(4f)
+            val x0 = (cx - rx).toInt().coerceIn(0, maskW - 1)
+            val x1 = (cx + rx).toInt().coerceIn(0, maskW - 1)
+            val y0 = (cy - ry).toInt().coerceIn(0, maskH - 1)
+            val y1 = (cy + ry).toInt().coerceIn(0, maskH - 1)
+            for (y in y0..y1) {
+                val dy = (y - cy) / ry
+                val row = y * maskW
+                for (x in x0..x1) {
+                    val dx = (x - cx) / rx
+                    val r2 = dx * dx + dy * dy
+                    if (r2 <= 1f) {
+                        val boost = if (r2 <= 0.68f) minAlpha else minAlpha * (1f - smoothStep(0.68f, 1.0f, r2))
+                        if (boost > mask[row + x]) {
+                            mask[row + x] = boost
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -782,12 +979,12 @@ class PortraitBokehProcessor {
             var r = lut[(c shr 16) and 0xFF]
             var g = lut[(c shr 8) and 0xFF]
             var b = lut[c and 0xFF]
-            val bgW = 1f - smoothStep(0.22f, 0.72f, fgAlpha[i])
+            val bgW = 1f - smoothStep(0.14f, 0.62f, fgAlpha[i])
             bgWeight[i] = bgW
-            if (highlightBloom && bgW > 0.35f) {
+            if (highlightBloom && bgW > 0.28f) {
                 val lum = r * 0.2126f + g * 0.7152f + b * 0.0722f
-                if (lum > 0.58f) {
-                    val boost = 1f + (lum - 0.58f) * 2.15f
+                if (lum > 0.42f) {
+                    val boost = 1f + (lum - 0.42f) * 3.15f
                     r *= boost
                     g *= boost
                     b *= boost
@@ -799,11 +996,11 @@ class PortraitBokehProcessor {
         }
 
         val tapCount = offsets.size / 2
-        val dxInt = IntArray(tapCount)
-        val dyInt = IntArray(tapCount)
+        val tapRimW = FloatArray(tapCount)
         for (t in 0 until tapCount) {
-            dxInt[t] = (offsets[t * 2] * radius).roundToInt()
-            dyInt[t] = (offsets[t * 2 + 1] * radius).roundToInt()
+            val ox = offsets[t * 2]
+            val oy = offsets[t * 2 + 1]
+            tapRimW[t] = 0.90f + 0.18f * (ox * ox + oy * oy)
         }
 
         val outPix = IntArray(n)
@@ -813,21 +1010,35 @@ class PortraitBokehProcessor {
 
         for (y in 0 until h) {
             val rowOff = y * w
+            val ny = y.toFloat() / h.coerceAtLeast(1) - 0.5f
             for (x in 0 until w) {
                 val centerIdx = rowOff + x
                 if (bgWeight[centerIdx] < 0.05f) {
                     outPix[centerIdx] = srcPixels[centerIdx]
                     continue
                 }
+                val nx = x.toFloat() / w.coerceAtLeast(1) - 0.5f
+                val r2 = nx * nx + ny * ny
+                val radialSq = ((r2 - 0.04f) / 0.46f).coerceIn(0f, 1f)
+                val catSqueeze = 1f - 0.34f * radialSq
+                val rLen = sqrt(r2).coerceAtLeast(0.001f)
+                val dirX = nx / rLen
+                val dirY = ny / rLen
+
                 var sumR = 0f
                 var sumG = 0f
                 var sumB = 0f
                 var sumW = 0f
                 for (t in 0 until tapCount) {
-                    val sx = (x + dxInt[t]).coerceIn(0, maxW)
-                    val sy = (y + dyInt[t]).coerceIn(0, maxH)
+                    val ox = offsets[t * 2]
+                    val oy = offsets[t * 2 + 1]
+                    val proj = ox * dirX + oy * dirY
+                    val sxOff = (ox - dirX * proj * (1f - catSqueeze)) * radius
+                    val syOff = (oy - dirY * proj * (1f - catSqueeze)) * radius
+                    val sx = (x + sxOff.roundToInt()).coerceIn(0, maxW)
+                    val sy = (y + syOff.roundToInt()).coerceIn(0, maxH)
                     val idx = sy * w + sx
-                    val wBg = bgWeight[idx]
+                    val wBg = bgWeight[idx] * tapRimW[t]
                     if (wBg > 0.02f) {
                         sumR += linR[idx] * wBg
                         sumG += linG[idx] * wBg

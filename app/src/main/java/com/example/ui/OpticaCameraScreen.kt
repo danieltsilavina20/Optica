@@ -59,6 +59,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
@@ -123,6 +124,7 @@ import com.example.camera.LivePortraitMaskFrame
 import com.example.camera.OpticaUiState
 import com.example.camera.OpticaViewModel
 import com.example.camera.PreviewSurfaceHandle
+import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CapturedPhoto
@@ -149,6 +151,7 @@ fun OpticaCameraScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val aiCamDetection by viewModel.aiCamDetection.collectAsStateWithLifecycle()
     var permissionPromptCompleted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -246,6 +249,7 @@ fun OpticaCameraScreen(
         } else {
             OpticaViewfinderWorkspace(
                 uiState = uiState,
+                aiCamDetection = aiCamDetection,
                 livePortraitMaskFlow = viewModel.livePortraitMask,
                 isDarkTheme = isDarkTheme,
                 onSurfaceAvailable = viewModel::attachSurface,
@@ -363,6 +367,7 @@ fun OpticaCameraScreen(
 @Composable
 private fun OpticaViewfinderWorkspace(
     uiState: OpticaUiState,
+    aiCamDetection: AiCamDetectionState,
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>,
     isDarkTheme: Boolean,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
@@ -452,6 +457,7 @@ private fun OpticaViewfinderWorkspace(
         val isCapturingNow = session is SessionVisualState.Capturing ||
             session is SessionVisualState.HdrProcessing ||
             session is SessionVisualState.PortraitProcessing ||
+            session is SessionVisualState.AiCamProcessing ||
             session is SessionVisualState.NightProcessing
 
         // Layer 1: Transparent / gradient floating Top Bar over live viewfinder (no white bar)
@@ -463,6 +469,8 @@ private fun OpticaViewfinderWorkspace(
             showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
                 uiState.cameraMode == OpticaCameraMode.PORTRAIT,
             isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
+            isAiCamMode = uiState.cameraMode == OpticaCameraMode.AI_CAM,
+            aiCamDetection = aiCamDetection,
             aspectRatio = uiState.aspectRatio,
             showGrid = uiState.showGrid,
             isRecording = session is SessionVisualState.Recording,
@@ -475,7 +483,7 @@ private fun OpticaViewfinderWorkspace(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Layer 2: Status / Recording / Portrait / HDR+ / Night / Error overlays
+        // Layer 2: Status / Recording / Portrait / HDR+ / AI Cam / Night / Error overlays
         if (session is SessionVisualState.Recording) {
             RecordingTimerPill(
                 elapsedSec = session.elapsedSec,
@@ -490,6 +498,11 @@ private fun OpticaViewfinderWorkspace(
                 modifier = Modifier.align(Alignment.Center),
             )
         } else if (session is SessionVisualState.PortraitProcessing) {
+            PortraitProcessingPill(
+                stepLabel = session.stepLabel,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (session is SessionVisualState.AiCamProcessing) {
             PortraitProcessingPill(
                 stepLabel = session.stepLabel,
                 modifier = Modifier.align(Alignment.Center),
@@ -742,6 +755,8 @@ private fun MiuiTranslucentTopBar(
     hdrMode: OpticaHdrMode,
     showHdrControl: Boolean,
     isVideoMode: Boolean,
+    isAiCamMode: Boolean,
+    aiCamDetection: AiCamDetectionState,
     aspectRatio: OpticaAspectRatio,
     showGrid: Boolean,
     isRecording: Boolean,
@@ -787,138 +802,175 @@ private fun MiuiTranslucentTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Flash control
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .clickable(enabled = !isRecording) { onCycleFlash() }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .testTag("flash_button"),
-            ) {
-                val flashIcon = when {
-                    !hasFlash || flashMode == OpticaFlashMode.OFF -> Icons.Rounded.FlashOff
-                    flashMode == OpticaFlashMode.AUTO -> Icons.Rounded.FlashAuto
-                    flashMode == OpticaFlashMode.ON -> Icons.Rounded.FlashOn
-                    else -> Icons.Rounded.FlashlightOn
-                }
-                val flashActive = hasFlash && flashMode != OpticaFlashMode.OFF
-                Icon(
-                    imageVector = flashIcon,
-                    contentDescription = stringResource(R.string.flash_mode_cd),
-                    tint = when {
-                        !hasFlash -> Color.White.copy(alpha = 0.36f)
-                        flashActive -> MaterialTheme.colorScheme.primary
-                        else -> Color.White.copy(alpha = 0.92f)
-                    },
-                    modifier = Modifier.size(21.dp),
-                )
-                if (flashActive) {
-                    Text(
-                        text = flashMode.label,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(shadow = iconShadow),
-                        modifier = Modifier.padding(start = 4.dp),
+            // Left: Flash control (hidden in AI Cam — AI handles scene/exposure automatically)
+            if (!isAiCamMode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(enabled = !isRecording) { onCycleFlash() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("flash_button"),
+                ) {
+                    val flashIcon = when {
+                        !hasFlash || flashMode == OpticaFlashMode.OFF -> Icons.Rounded.FlashOff
+                        flashMode == OpticaFlashMode.AUTO -> Icons.Rounded.FlashAuto
+                        flashMode == OpticaFlashMode.ON -> Icons.Rounded.FlashOn
+                        else -> Icons.Rounded.FlashlightOn
+                    }
+                    val flashActive = hasFlash && flashMode != OpticaFlashMode.OFF
+                    Icon(
+                        imageVector = flashIcon,
+                        contentDescription = stringResource(R.string.flash_mode_cd),
+                        tint = when {
+                            !hasFlash -> Color.White.copy(alpha = 0.36f)
+                            flashActive -> MaterialTheme.colorScheme.primary
+                            else -> Color.White.copy(alpha = 0.92f)
+                        },
+                        modifier = Modifier.size(21.dp),
                     )
+                    if (flashActive) {
+                        Text(
+                            text = flashMode.label,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(shadow = iconShadow),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
                 }
+            } else {
+                Spacer(modifier = Modifier.size(48.dp))
             }
 
-            // Center controls: HDR (OFF / HDR / HDR+) & Aspect Ratio
+            // Center controls: AI Cam live scene/subject pill OR HDR + Aspect Ratio
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (showHdrControl) {
-                    val hdrBg = when (hdrMode) {
-                        OpticaHdrMode.OFF -> Color.Black.copy(alpha = 0.28f)
-                        OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.18f)
-                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                    }
-                    val hdrBorder = when (hdrMode) {
-                        OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.20f)
-                        OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.65f)
-                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
-                    }
-                    val hdrTint = when (hdrMode) {
-                        OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.50f)
-                        OpticaHdrMode.HDR -> Color.White
-                        OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
-                    }
+                if (isAiCamMode) {
                     Surface(
-                        color = hdrBg,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                         shape = CircleShape,
-                        border = BorderStroke(0.9.dp, hdrBorder),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(enabled = !isRecording && !isCapturing) { onCycleHdr() }
-                            .testTag("hdr_button"),
+                            .defaultMinSize(minHeight = 36.dp)
+                            .testTag("ai_cam_badge"),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.HdrStrong,
-                                contentDescription = stringResource(R.string.hdr_mode_cd),
-                                tint = hdrTint,
-                                modifier = Modifier.size(15.dp),
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = stringResource(R.string.ai_cam_badge_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = when (hdrMode) {
-                                    OpticaHdrMode.OFF -> "OFF"
-                                    OpticaHdrMode.HDR -> "HDR"
-                                    OpticaHdrMode.HDR_PLUS -> "HDR+"
-                                },
-                                color = hdrTint,
-                                fontSize = 11.5.sp,
+                                text = "AI · ${aiCamDetection.badgeLabel}",
+                                color = Color.White,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                             )
                         }
                     }
-                }
-
-                if (!isVideoMode) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.34f),
-                        shape = CircleShape,
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(enabled = !isRecording) { onCycleRatio() }
-                            .testTag("ratio_button"),
-                    ) {
-                        Text(
-                            text = aspectRatio.label,
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
+                } else {
+                    if (showHdrControl) {
+                        val hdrBg = when (hdrMode) {
+                            OpticaHdrMode.OFF -> Color.Black.copy(alpha = 0.28f)
+                            OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.18f)
+                            OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                        }
+                        val hdrBorder = when (hdrMode) {
+                            OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.20f)
+                            OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.65f)
+                            OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
+                        }
+                        val hdrTint = when (hdrMode) {
+                            OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.50f)
+                            OpticaHdrMode.HDR -> Color.White
+                            OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
+                        }
+                        Surface(
+                            color = hdrBg,
+                            shape = CircleShape,
+                            border = BorderStroke(0.9.dp, hdrBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(enabled = !isRecording && !isCapturing) { onCycleHdr() }
+                                .testTag("hdr_button"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HdrStrong,
+                                    contentDescription = stringResource(R.string.hdr_mode_cd),
+                                    tint = hdrTint,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = when (hdrMode) {
+                                        OpticaHdrMode.OFF -> "OFF"
+                                        OpticaHdrMode.HDR -> "HDR"
+                                        OpticaHdrMode.HDR_PLUS -> "HDR+"
+                                    },
+                                    color = hdrTint,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
-                } else if (!showHdrControl) {
-                    Spacer(modifier = Modifier.size(48.dp))
+
+                    if (!isVideoMode) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.34f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(enabled = !isRecording) { onCycleRatio() }
+                                .testTag("ratio_button"),
+                        ) {
+                            Text(
+                                text = aspectRatio.label,
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    } else if (!showHdrControl) {
+                        Spacer(modifier = Modifier.size(48.dp))
+                    }
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onToggleGrid,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("grid_toggle_button"),
-                ) {
-                    Icon(
-                        imageVector = if (showGrid) Icons.Outlined.GridOn else Icons.Outlined.GridOff,
-                        contentDescription = stringResource(R.string.grid_toggle_cd),
-                        tint = if (showGrid) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(21.dp),
-                    )
+                if (!isAiCamMode) {
+                    IconButton(
+                        onClick = onToggleGrid,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("grid_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (showGrid) Icons.Outlined.GridOn else Icons.Outlined.GridOff,
+                            contentDescription = stringResource(R.string.grid_toggle_cd),
+                            tint = if (showGrid) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
                 }
 
                 IconButton(
@@ -985,6 +1037,7 @@ private fun MiuiTranslucentBottomDeck(
             OpticaCameraMode.NIGHT,
             OpticaCameraMode.PORTRAIT,
             OpticaCameraMode.PHOTO,
+            OpticaCameraMode.AI_CAM,
             OpticaCameraMode.VIDEO,
         )
     }
@@ -1052,8 +1105,8 @@ private fun MiuiTranslucentBottomDeck(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 14.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(primaryModes) { mode ->
@@ -1282,6 +1335,16 @@ private fun OpticaPullUpModesDrawer(
                     tileBorder = tileBorder,
                     textPrimary = textPrimary,
                     onClick = { onSelectMode(OpticaCameraMode.PHOTO) },
+                )
+                DrawerActionTile(
+                    label = "AI Cam",
+                    icon = Icons.Outlined.AutoFixHigh,
+                    selected = cameraMode == OpticaCameraMode.AI_CAM,
+                    tileBg = tileBg,
+                    tileBorder = tileBorder,
+                    textPrimary = textPrimary,
+                    onClick = { onSelectMode(OpticaCameraMode.AI_CAM) },
+                    modifier = Modifier.testTag("drawer_mode_ai_cam"),
                 )
                 DrawerActionTile(
                     label = "Vidéo",
@@ -1685,7 +1748,9 @@ private fun MiuiAdaptiveShutterButton(
         capturing -> MaterialTheme.colorScheme.primary
         recording -> Color(0xFFFF3B30)
         !enabled -> Color.White.copy(alpha = 0.32f)
-        cameraMode == OpticaCameraMode.NIGHT || cameraMode == OpticaCameraMode.PORTRAIT ->
+        cameraMode == OpticaCameraMode.NIGHT ||
+            cameraMode == OpticaCameraMode.PORTRAIT ||
+            cameraMode == OpticaCameraMode.AI_CAM ->
             MaterialTheme.colorScheme.primary
         else -> Color.White
     }

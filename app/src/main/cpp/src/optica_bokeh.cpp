@@ -249,13 +249,13 @@ void render_foreground_excluded_bokeh(
                 float b = srgb_lut[row[p + 2]];
 
                 const float fg = fg_alpha[off + x];
-                const float bg_w = 1.0f - optica::smoothstep(0.16f, 0.64f, fg);
+                const float bg_w = 1.0f - optica::smoothstep(0.14f, 0.62f, fg);
                 bg_weight[off + x] = bg_w;
 
-                if (highlight_bloom && bg_w > 0.30f) {
+                if (highlight_bloom && bg_w > 0.24f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.50f) {
-                        const float boost = 1.0f + (lum - 0.50f) * 2.55f;
+                    if (lum > 0.42f) {
+                        const float boost = 1.0f + (lum - 0.42f) * 3.15f;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -271,19 +271,22 @@ void render_foreground_excluded_bokeh(
     const int tap_count = static_cast<int>(taps.size());
     const int max_x = w - 1;
     const int max_y = h - 1;
+    const float inv_half_w = 2.0f / static_cast<float>(std::max(1, w));
+    const float inv_half_h = 2.0f / static_cast<float>(std::max(1, h));
 
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             const uint8_t* src_row = rgba + y * stride_bytes;
             uint8_t* dst_row = out_rgba + y * out_stride_bytes;
             const int off = y * w;
+            const float cy_norm = y * inv_half_h - 1.0f;
 
             for (int x = 0; x < w; ++x) {
                 const int idx = off + x;
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                const float edge_soft = optica::smoothstep(0.20f, 0.76f, fg);
+                const float edge_soft = optica::smoothstep(0.18f, 0.74f, fg);
                 const float coc_norm = optica::clamp01((1.0f - edge_soft) * depth * strength);
 
                 if (coc_norm <= 0.015f) {
@@ -292,6 +295,29 @@ void render_foreground_excluded_bokeh(
                         dst_row[x * 4 + 1] = 0;
                         dst_row[x * 4 + 2] = 0;
                         dst_row[x * 4 + 3] = 0;
+                    } else if (fg >= 0.84f && x > 0 && x < max_x && y > 0 && y < max_y) {
+                        // Subtle micro-clarity on focused subject (eyes/skin/hair) so subject pops naturally
+                        const uint8_t* row_u = rgba + (y - 1) * stride_bytes;
+                        const uint8_t* row_d = rgba + (y + 1) * stride_bytes;
+                        const int p4 = x * 4;
+                        const int sr = src_row[p4];
+                        const int sg = src_row[p4 + 1];
+                        const int sb = src_row[p4 + 2];
+                        const int avg_l = (
+                            (src_row[p4 - 4] + 2 * src_row[p4 - 3] + src_row[p4 - 2]) +
+                            (src_row[p4 + 4] + 2 * src_row[p4 + 5] + src_row[p4 + 6]) +
+                            (row_u[p4] + 2 * row_u[p4 + 1] + row_u[p4 + 2]) +
+                            (row_d[p4] + 2 * row_d[p4 + 1] + row_d[p4 + 2])
+                        ) >> 4;
+                        const int cur_l = (sr + 2 * sg + sb) >> 2;
+                        const int hf = cur_l - avg_l;
+                        const int delta = (std::abs(hf) > 3)
+                            ? std::clamp(static_cast<int>(std::lround(hf * 0.14f)), -10, 10)
+                            : 0;
+                        dst_row[p4] = optica::clamp_u8(sr + delta);
+                        dst_row[p4 + 1] = optica::clamp_u8(sg + delta);
+                        dst_row[p4 + 2] = optica::clamp_u8(sb + delta);
+                        dst_row[p4 + 3] = 255;
                     } else {
                         dst_row[x * 4] = src_row[x * 4];
                         dst_row[x * 4 + 1] = src_row[x * 4 + 1];
@@ -301,18 +327,31 @@ void render_foreground_excluded_bokeh(
                     continue;
                 }
 
+                // Optical cat's-eye corner aperture shaping (authentic prime lens mechanical vignetting)
+                const float cx_norm = x * inv_half_w - 1.0f;
+                const float r_center = std::sqrt(cx_norm * cx_norm + cy_norm * cy_norm);
+                const float cats_eye = std::clamp(r_center * 0.24f, 0.0f, 0.26f);
+                const float dir_x = (r_center > 0.02f) ? (cx_norm / r_center) : 0.0f;
+                const float dir_y = (r_center > 0.02f) ? (cy_norm / r_center) : 0.0f;
+
                 const float local_r = std::max(1.0f, max_radius * coc_norm);
                 float sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f, sum_w = 0.0f;
 
                 for (int t = 0; t < tap_count; ++t) {
-                    const int sx = std::clamp(static_cast<int>(std::lround(x + taps[t].dx * local_r)), 0, max_x);
-                    const int sy = std::clamp(static_cast<int>(std::lround(y + taps[t].dy * local_r)), 0, max_y);
+                    const float tx = taps[t].dx;
+                    const float ty = taps[t].dy;
+                    const float radial_proj = tx * dir_x + ty * dir_y;
+                    const float ox = tx - dir_x * (radial_proj * cats_eye);
+                    const float oy = ty - dir_y * (radial_proj * cats_eye);
+
+                    const int sx = std::clamp(static_cast<int>(std::lround(x + ox * local_r)), 0, max_x);
+                    const int sy = std::clamp(static_cast<int>(std::lround(y + oy * local_r)), 0, max_y);
                     const int sidx = sy * w + sx;
                     const float w_bg = bg_weight[sidx];
                     if (w_bg > 0.02f) {
-                        // Gentle outer aperture rim softening prevents polygonal ringing while keeping specular discs crisp
-                        const float r2 = taps[t].dx * taps[t].dx + taps[t].dy * taps[t].dy;
-                        const float ap_w = w_bg * (1.06f - 0.14f * r2);
+                        // Fast prime lens CoC profile: flat disc with slight crisp optical outer ring
+                        const float r2 = tx * tx + ty * ty;
+                        const float ap_w = w_bg * (0.94f + 0.12f * r2);
                         sum_r += lin_r[sidx] * ap_w;
                         sum_g += lin_g[sidx] * ap_w;
                         sum_b += lin_b[sidx] * ap_w;
@@ -353,7 +392,6 @@ void render_foreground_excluded_bokeh(
                 }
 
                 if (overlay_mode) {
-                    // Android ARGB_8888 is premultipled alpha
                     const float blend = optica::clamp01((1.0f - edge_soft) * depth * strength);
                     const float a_f = blend * 0.96f;
                     dst_row[x * 4] = optica::clamp_u8(static_cast<int>(std::lround(br * a_f)));
@@ -766,7 +804,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     );
 
     static const auto kLiveTaps = make_fibonacci_disc(24);
-    static const auto kStillTaps = make_fibonacci_disc(64);
+    static const auto kStillTaps = make_fibonacci_disc(72);
 
     render_foreground_excluded_bokeh(
         s_bytes,

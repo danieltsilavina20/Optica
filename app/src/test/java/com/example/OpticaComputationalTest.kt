@@ -1,8 +1,13 @@
 package com.example
 
+import com.example.camera.AiCamAnalyzer
 import com.example.camera.HdrProcessor
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
+import com.example.camera.model.AiCamDetectionState
+import com.example.camera.model.AiCamScene
+import com.example.camera.model.AiCamStrategy
+import com.example.camera.model.AiCamSubject
 import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
@@ -102,5 +107,98 @@ class OpticaComputationalTest {
         )
         assertEquals(OpticaHdrMode.HDR_PLUS, stateScanning.hdrMode)
         assertFalse(stateScanning.liveAfFocused)
+    }
+
+    @Test
+    fun `ai cam classifies portrait person animal night landscape and macro offline`() {
+        val personPortrait = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Person" to 0.88f, "Smile" to 0.72f),
+            faceCount = 1,
+            eyeFocusNorm = 0.48f to 0.36f,
+            iso = 120,
+            exposureTimeNs = 12_000_000L,
+            focusDiopters = 1.1f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.PORTRAIT, personPortrait.scene)
+        assertEquals(AiCamSubject.PERSON, personPortrait.subject)
+        assertEquals(AiCamStrategy.PORTRAIT_PRO, personPortrait.strategy)
+        assertEquals("Portrait · Personne", personPortrait.badgeLabel)
+
+        val catBokeh = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Cat" to 0.86f, "Whiskers" to 0.70f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 200,
+            exposureTimeNs = 16_000_000L,
+            focusDiopters = 1.6f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamSubject.CAT, catBokeh.subject)
+        assertEquals(AiCamStrategy.ANIMAL_BOKEH, catBokeh.strategy)
+        assertEquals("Chat", catBokeh.badgeLabel)
+
+        val nightScene = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Building" to 0.65f, "Night" to 0.82f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 2400,
+            exposureTimeNs = 65_000_000L,
+            focusDiopters = 0.2f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+        )
+        assertEquals(AiCamScene.NIGHT, nightScene.scene)
+        assertEquals(AiCamStrategy.NIGHT_STACK, nightScene.strategy)
+
+        val landscapeScene = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Mountain" to 0.90f, "Sky" to 0.85f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 64,
+            exposureTimeNs = 2_000_000L,
+            focusDiopters = 0.1f,
+            minFocusDistance = 10f,
+            activeLensId = "3",
+        )
+        assertEquals(AiCamScene.LANDSCAPE, landscapeScene.scene)
+        assertEquals(AiCamStrategy.HDR_PLUS_SCENE, landscapeScene.strategy)
+        assertEquals("Paysage", landscapeScene.badgeLabel)
+
+        val macroFlower = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Flower" to 0.84f, "Petal" to 0.75f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 100,
+            exposureTimeNs = 8_000_000L,
+            focusDiopters = 6.5f,
+            minFocusDistance = 10f,
+            activeLensId = "4",
+        )
+        assertEquals(AiCamScene.MACRO, macroFlower.scene)
+        assertEquals(AiCamSubject.FLOWER, macroFlower.subject)
+        assertEquals(AiCamStrategy.MACRO_PRO, macroFlower.strategy)
+        assertEquals("Macro · Fleur", macroFlower.badgeLabel)
+    }
+
+    @Test
+    fun `ai cam analyzer applies temporal hysteresis before switching scene`() {
+        val analyzer = AiCamAnalyzer()
+        val dogCandidate = AiCamDetectionState(
+            scene = AiCamScene.STANDARD,
+            subject = AiCamSubject.DOG,
+            strategy = AiCamStrategy.ANIMAL_BOKEH,
+            confidence = 0.85f,
+        )
+        // First hit should stay at initial STANDARD/NONE to avoid jitter
+        val first = analyzer.stabilize(dogCandidate)
+        assertEquals(AiCamSubject.NONE, first.subject)
+
+        // Second consecutive high-confidence hit commits the switch
+        val second = analyzer.stabilize(dogCandidate)
+        assertEquals(AiCamSubject.DOG, second.subject)
+        assertEquals(AiCamStrategy.ANIMAL_BOKEH, second.strategy)
     }
 }

@@ -21,4 +21,5 @@
     <string name="save_report_label">Sauvegarder .txt</string>
     <string name="bind_log_folder_label">Lier sdcard/OPTICA/LOG</string>
     <string name="retry_camera_label">Réessayer</string>
+    <string name="ai_cam_badge_cd">Détection AI Cam en direct</string>
 </resources>
