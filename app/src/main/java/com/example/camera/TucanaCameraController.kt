@@ -147,6 +147,9 @@ class TucanaCameraController(
     private var activeFocusNorm: Pair<Float, Float> = 0.5f to 0.45f
 
     @Volatile
+    private var activeFocusDisplayNorm: Pair<Float, Float> = 0.5f to 0.45f
+
+    @Volatile
     private var activeAfFocused: Boolean = false
 
     private val native108MpRejectedIds = mutableSetOf<String>()
@@ -416,6 +419,7 @@ class TucanaCameraController(
         activeFlashMode = if (node.hasFlash) options.flashMode else OpticaFlashMode.OFF
         activePortraitAperture = options.portraitApertureFStop
         activeAfFocused = node.minFocusDistance <= 0f
+        activeFocusDisplayNorm = 0.5f to 0.45f
         portraitBokehProcessor.resetTemporalState()
 
         val profileTag = tele5xProfile?.shortLabel ?: options.cameraMode.label
@@ -688,7 +692,7 @@ class TucanaCameraController(
                                 val h = img.height
                                 val rot = computeJpegOrientation(chars, activeDisplayRotation)
                                 val isFront = node.facing == CameraFacingKind.FRONT
-                                val (_, fy) = activeFocusNorm
+                                val (fx, fy) = activeFocusDisplayNorm
 
                                 val uprightW = if (rot == 90 || rot == 270) h else w
                                 val uprightH = if (rot == 90 || rot == 270) w else h
@@ -741,6 +745,7 @@ class TucanaCameraController(
                                                 val maskFrame = portraitBokehProcessor.processLiveMaskFrame(
                                                     sourceBitmap = analysisBmp,
                                                     afFocused = activeAfFocused,
+                                                    focusNormX = fx,
                                                     focusNormY = fy,
                                                 )
                                                 if (generation.get() == currentGen &&
@@ -997,6 +1002,10 @@ class TucanaCameraController(
 
     fun updatePortraitAperture(fStop: Float) {
         activePortraitAperture = fStop.coerceIn(1.4f, 16f)
+    }
+
+    fun updatePortraitFocusDisplayNorm(nx: Float, ny: Float) {
+        activeFocusDisplayNorm = nx.coerceIn(0.08f, 0.92f) to ny.coerceIn(0.08f, 0.92f)
     }
 
     fun updateZoomRatio(sensorZoomRatio: Float) {
@@ -1308,7 +1317,7 @@ class TucanaCameraController(
                 val oriented = MediaStorageHelper.decodeOrientedBitmap(rawJpegBytes, decodeRotation)
                 if (oriented != null) {
                     var processed = if (cameraMode == OpticaCameraMode.PORTRAIT) {
-                        val (fx, fy) = activeFocusNorm
+                        val (fx, fy) = activeFocusDisplayNorm
                         portraitBokehProcessor.processStillPortrait(
                             fullResBitmap = oriented,
                             apertureFStop = portraitApertureFStop,

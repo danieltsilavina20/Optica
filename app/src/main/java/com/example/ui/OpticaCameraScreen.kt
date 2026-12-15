@@ -375,7 +375,7 @@ private fun OpticaViewfinderWorkspace(
     onToggleFrontCamera: ((() -> Bitmap?)?) -> Unit,
     onRetryCamera: () -> Unit,
     onShutterClick: (Float?) -> Unit,
-    onTapToFocus: (Float, Float, Float, Float) -> Unit,
+    onTapToFocus: (Float, Float, Float, Float, Float, Float) -> Unit,
     onCycleFlash: () -> Unit,
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,

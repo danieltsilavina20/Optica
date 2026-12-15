@@ -305,6 +305,7 @@ struct BokehLiveSession {
     std::vector<float> prev_luma;
     float presence_fade = 0.0f;
     int missing_frames = 0;
+    int confirm_streak = 0;
 };
 
 std::mutex g_bokeh_mutex;
@@ -462,39 +463,62 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     jfloat* raw_ptr = env->GetFloatArrayElements(raw_mask_array, nullptr);
     if (!raw_ptr) return 0.0f;
 
-    // Step 1: Validate coherent human subject (reject noisy corner blobs / curtains)
+    // Step 1: Validate coherent human subject (reject blurry/non-human blobs on objects, blankets, curtains)
     int fg_hits = 0;
     int strong_core = 0;
     const int total_raw = mask_w * mask_h;
     for (int i = 0; i < total_raw; ++i) {
         const float v = raw_ptr[i];
-        if (v >= 0.56f) ++fg_hits;
-        if (v >= 0.78f) ++strong_core;
+        if (v >= 0.54f) ++fg_hits;
+        if (v >= 0.86f) ++strong_core;
     }
     const float coverage = static_cast<float>(fg_hits) / static_cast<float>(std::max(1, total_raw));
     const float core_ratio = static_cast<float>(strong_core) / static_cast<float>(std::max(1, total_raw));
-    const bool valid_target = (coverage >= 0.045f && coverage <= 0.85f && core_ratio >= 0.025f);
+    const float core_purity = static_cast<float>(strong_core) / static_cast<float>(std::max(1, fg_hits));
+    const bool valid_target = (coverage >= 0.055f && coverage <= 0.82f &&
+                               core_ratio >= 0.032f && core_purity >= 0.34f);
 
-    std::vector<float> coarse;
-    if (valid_target) {
-        coarse.resize(n);
-        bilinear_upscale_mask(raw_ptr, mask_w, mask_h, coarse.data(), out_w, out_h);
-    }
-    env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
-
-    if (!valid_target) {
+    bool should_render_human = false;
+    {
         std::lock_guard<std::mutex> lock(g_bokeh_mutex);
         auto it = g_bokeh_sessions.find(session_handle);
         if (it != g_bokeh_sessions.end()) {
-            it->second->missing_frames++;
-            it->second->presence_fade = std::max(0.0f, it->second->presence_fade - 0.16f);
-            if (it->second->missing_frames >= 4) {
-                it->second->prev_alpha.clear();
+            BokehLiveSession& sess = *it->second;
+            if (!valid_target) {
+                sess.confirm_streak = std::max(0, sess.confirm_streak - 1);
+                sess.missing_frames++;
+                sess.presence_fade = std::max(0.0f, sess.presence_fade - 0.14f);
+                if (sess.missing_frames >= 5) {
+                    sess.prev_alpha.clear();
+                    sess.confirm_streak = 0;
+                }
+                if (sess.presence_fade <= 0.01f) {
+                    env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
+                    return 0.0f;
+                }
+            } else {
+                sess.missing_frames = 0;
+                sess.confirm_streak = std::min(12, sess.confirm_streak + 1);
+                if (sess.confirm_streak >= 3) {
+                    sess.presence_fade = std::min(1.0f, sess.presence_fade + 0.16f);
+                }
+                should_render_human = (sess.confirm_streak >= 3 || sess.presence_fade > 0.01f);
             }
-            return it->second->presence_fade;
+        } else {
+            should_render_human = valid_target;
         }
-        return 0.0f;
     }
+
+    if (!valid_target || !should_render_human) {
+        env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
+        std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+        auto it = g_bokeh_sessions.find(session_handle);
+        return (it != g_bokeh_sessions.end()) ? it->second->presence_fade : 0.0f;
+    }
+
+    std::vector<float> coarse(n);
+    bilinear_upscale_mask(raw_ptr, mask_w, mask_h, coarse.data(), out_w, out_h);
+    env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
 
     void* pixels = nullptr;
     if (AndroidBitmap_lockPixels(env, analysis_bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
@@ -520,20 +544,18 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     });
     AndroidBitmap_unlockPixels(env, analysis_bitmap);
 
-    // Step 2: Edge-snapping guided filter against live luminance
+    // Step 2: Smooth edge-snapping guided filter against live luminance
     std::vector<float> refined(n);
-    const int guide_r = std::clamp(std::min(out_w, out_h) / 36, 4, 9);
-    optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0008f);
+    const int guide_r = std::clamp(std::min(out_w, out_h) / 30, 5, 11);
+    optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0012f);
 
-    // Step 3: Motion-adaptive temporal anti-jitter (stops static edge vibration while tracking motion instantly)
+    // Step 3: Motion-adaptive temporal anti-jitter
     float presence = 1.0f;
     {
         std::lock_guard<std::mutex> lock(g_bokeh_mutex);
         auto it = g_bokeh_sessions.find(session_handle);
         if (it != g_bokeh_sessions.end()) {
             BokehLiveSession& sess = *it->second;
-            sess.missing_frames = 0;
-            sess.presence_fade = std::min(1.0f, sess.presence_fade + 0.18f);
             presence = sess.presence_fade;
 
             if (sess.width == out_w && sess.height == out_h &&

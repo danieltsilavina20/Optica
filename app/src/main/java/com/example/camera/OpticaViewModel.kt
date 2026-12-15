@@ -1240,9 +1240,17 @@ class OpticaViewModel(
         }
     }
 
-    fun onTapToFocus(normX: Float, normY: Float, viewX: Float, viewY: Float) {
+    fun onTapToFocus(
+        normX: Float,
+        normY: Float,
+        viewX: Float,
+        viewY: Float,
+        displayNormX: Float = 0.5f,
+        displayNormY: Float = 0.45f,
+    ) {
         val session = _uiState.value.sessionState
         if (session !is SessionVisualState.Streaming && session !is SessionVisualState.Recording) return
+        controller.updatePortraitFocusDisplayNorm(displayNormX, displayNormY)
         val reticleId = System.currentTimeMillis()
         _uiState.update { it.copy(focusReticle = FocusReticleState(viewX, viewY, reticleId)) }
         reticleClearJob?.cancel()

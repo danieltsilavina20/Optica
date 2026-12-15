@@ -92,7 +92,7 @@ fun CameraPreviewSurface(
     captureFlashTick: Long,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
-    onTapToFocus: (normX: Float, normY: Float, viewX: Float, viewY: Float) -> Unit,
+    onTapToFocus: (sensorNormX: Float, sensorNormY: Float, viewX: Float, viewY: Float, displayNormX: Float, displayNormY: Float) -> Unit,
     onPinchZoomScale: (Float) -> Unit = {},
     onRegisterSnapshotProvider: ((() -> Bitmap?) -> Unit) = {},
     yuvFallbackBitmap: Bitmap? = null,
@@ -140,6 +140,7 @@ fun CameraPreviewSurface(
 
     var textureViewRef by remember(surfaceKey) { mutableStateOf<TextureView?>(null) }
     var surfaceViewRef by remember(surfaceKey) { mutableStateOf<SurfaceView?>(null) }
+    var activePortraitGlRenderer by remember(surfaceKey) { mutableStateOf<PortraitPreviewGLRenderer?>(null) }
 
     DisposableEffect(surfaceKey, useSurfaceView, textureViewRef, surfaceViewRef, yuvFallbackBitmap) {
         val provider: () -> Bitmap? = {
@@ -219,8 +220,9 @@ fun CameraPreviewSurface(
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val nx = (offset.x / w).coerceIn(0f, 1f)
                         val ny = (offset.y / h).coerceIn(0f, 1f)
+                        activePortraitGlRenderer?.updateFocusPoint(nx, ny, afFocused = false)
                         val (sensorX, sensorY) = mapTapToSensorNormalized(nx, ny, facing, displayRotation)
-                        onTapToFocus(sensorX, sensorY, offset.x, offset.y)
+                        onTapToFocus(sensorX, sensorY, offset.x, offset.y, nx, ny)
                     }
                 }
                 .pointerInput(Unit) {
@@ -340,7 +342,13 @@ fun CameraPreviewSurface(
                         )
                     }
                     DisposableEffect(glRenderer) {
-                        onDispose { glRenderer.release() }
+                        activePortraitGlRenderer = glRenderer
+                        onDispose {
+                            if (activePortraitGlRenderer === glRenderer) {
+                                activePortraitGlRenderer = null
+                            }
+                            glRenderer.release()
+                        }
                     }
                     LaunchedEffect(glRenderer, previewSize, displayRotation, portraitApertureFStop) {
                         glRenderer.updateCameraConfig(previewSize, displayRotation, portraitApertureFStop)

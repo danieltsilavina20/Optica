@@ -23,6 +23,8 @@ data class LivePortraitMaskFrame(
     val height: Int,
     val presenceAlpha: Float,
     val afFocused: Boolean,
+    val focusNormX: Float = 0.5f,
+    val focusNormY: Float = 0.45f,
 )
 
 /**
@@ -58,7 +60,7 @@ class PortraitBokehProcessor {
     private var prevMaskH: Int = 0
     private var kotlinPresenceFade: Float = 0f
     private var kotlinMissingFrames: Int = 0
-    private var smoothedFocusGain: Float = 0.28f
+    private var kotlinConfirmStreak: Int = 0
 
     private val srgbToLinearLut = FloatArray(256) { i ->
         (i / 255.0).pow(2.2).toFloat()
@@ -80,6 +82,7 @@ class PortraitBokehProcessor {
     suspend fun processLiveMaskFrame(
         sourceBitmap: Bitmap,
         afFocused: Boolean = true,
+        focusNormX: Float = 0.5f,
         focusNormY: Float = 0.45f,
     ): LivePortraitMaskFrame? {
         return runCatching {
@@ -124,6 +127,8 @@ class PortraitBokehProcessor {
                             height = outH,
                             presenceAlpha = presence,
                             afFocused = afFocused,
+                            focusNormX = focusNormX,
+                            focusNormY = focusNormY,
                         )
                     }
                 }
@@ -137,6 +142,7 @@ class PortraitBokehProcessor {
                 maskH = maskH,
                 outW = outW,
                 outH = outH,
+                focusNormX = focusNormX,
                 focusNormY = focusNormY,
                 afFocused = afFocused,
                 outRgba = rgbaOut,
@@ -151,6 +157,7 @@ class PortraitBokehProcessor {
         maskH: Int,
         outW: Int,
         outH: Int,
+        focusNormX: Float,
         focusNormY: Float,
         afFocused: Boolean,
         outRgba: ByteArray,
@@ -158,26 +165,51 @@ class PortraitBokehProcessor {
         var fgHits = 0
         var strongCore = 0
         for (v in rawMask) {
-            if (v >= 0.56f) fgHits++
-            if (v >= 0.78f) strongCore++
+            if (v >= 0.54f) fgHits++
+            if (v >= 0.86f) strongCore++
         }
         val nRaw = rawMask.size.coerceAtLeast(1)
         val cov = fgHits.toFloat() / nRaw
         val core = strongCore.toFloat() / nRaw
-        val valid = cov in 0.045f..0.85f && core >= 0.025f
+        val purity = strongCore.toFloat() / fgHits.coerceAtLeast(1)
+        val valid = cov in 0.055f..0.82f && core >= 0.032f && purity >= 0.34f
 
         if (!valid) {
+            kotlinConfirmStreak = (kotlinConfirmStreak - 1).coerceAtLeast(0)
             kotlinMissingFrames++
-            kotlinPresenceFade = (kotlinPresenceFade - 0.16f).coerceAtLeast(0f)
-            if (kotlinMissingFrames >= 4) {
+            kotlinPresenceFade = (kotlinPresenceFade - 0.14f).coerceAtLeast(0f)
+            if (kotlinMissingFrames >= 5) {
                 prevMask = null
                 prevLuma = null
+                kotlinConfirmStreak = 0
             }
-            return LivePortraitMaskFrame(outRgba, outW, outH, kotlinPresenceFade, afFocused)
+            return LivePortraitMaskFrame(
+                rgbaBytes = outRgba,
+                width = outW,
+                height = outH,
+                presenceAlpha = kotlinPresenceFade,
+                afFocused = afFocused,
+                focusNormX = focusNormX,
+                focusNormY = focusNormY,
+            )
         }
 
         kotlinMissingFrames = 0
-        kotlinPresenceFade = (kotlinPresenceFade + 0.18f).coerceAtMost(1f)
+        kotlinConfirmStreak = (kotlinConfirmStreak + 1).coerceAtMost(12)
+        if (kotlinConfirmStreak >= 3) {
+            kotlinPresenceFade = (kotlinPresenceFade + 0.16f).coerceAtMost(1f)
+        }
+        if (kotlinConfirmStreak < 3 && kotlinPresenceFade <= 0.01f) {
+            return LivePortraitMaskFrame(
+                rgbaBytes = outRgba,
+                width = outW,
+                height = outH,
+                presenceAlpha = 0f,
+                afFocused = afFocused,
+                focusNormX = focusNormX,
+                focusNormY = focusNormY,
+            )
+        }
 
         val scaledBmp = if (sourceBitmap.width != outW || sourceBitmap.height != outH) {
             Bitmap.createScaledBitmap(sourceBitmap, outW, outH, true)
@@ -195,8 +227,8 @@ class PortraitBokehProcessor {
             src = coarse,
             w = outW,
             h = outH,
-            radius = (min(outW, outH) / 36).coerceIn(4, 9),
-            eps = 0.0008f,
+            radius = (min(outW, outH) / 30).coerceIn(5, 11),
+            eps = 0.0012f,
         )
 
         val pMask = prevMask
@@ -224,7 +256,15 @@ class PortraitBokehProcessor {
             outRgba[p + 2] = 0
             outRgba[p + 3] = 255.toByte()
         }
-        return LivePortraitMaskFrame(outRgba, outW, outH, kotlinPresenceFade, afFocused)
+        return LivePortraitMaskFrame(
+            rgbaBytes = outRgba,
+            width = outW,
+            height = outH,
+            presenceAlpha = kotlinPresenceFade,
+            afFocused = afFocused,
+            focusNormX = focusNormX,
+            focusNormY = focusNormY,
+        )
     }
 
     suspend fun processStillPortrait(
@@ -257,11 +297,6 @@ class PortraitBokehProcessor {
             val segMask = awaitSegmentation(stillSegmenter, analysisBitmap)
             val raw = extractRawHumanSubjectMask(segMask, temporalSmooth = false)
 
-            if (raw == null) {
-                if (analysisBitmap !== fullResBitmap) analysisBitmap.recycle()
-                return@runCatching fullResBitmap
-            }
-
             val analysisPixels = IntArray(aW * aH)
             analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
             if (analysisBitmap !== fullResBitmap) {
@@ -269,24 +304,41 @@ class PortraitBokehProcessor {
             }
 
             val guideLuma = computeLumaArray(analysisPixels)
-            val coarseAnalysis = bilinearUpscaleMask(raw.buffer, raw.width, raw.height, aW, aH)
-            val fineAlpha = guidedFilter(
-                guide = guideLuma,
-                src = coarseAnalysis,
-                w = aW,
-                h = aH,
-                radius = (min(aW, aH) / 50).coerceIn(6, 14),
-                eps = 0.0018f,
-            )
-            val alphaMap = FloatArray(fineAlpha.size) { i ->
-                smoothStep(0.26f, 0.80f, fineAlpha[i])
+            val effectiveRaw: RawMaskResult
+            val alphaMap: FloatArray
+            val depthMap: FloatArray
+
+            if (raw != null) {
+                val coarseAnalysis = bilinearUpscaleMask(raw.buffer, raw.width, raw.height, aW, aH)
+                val fineAlpha = guidedFilter(
+                    guide = guideLuma,
+                    src = coarseAnalysis,
+                    w = aW,
+                    h = aH,
+                    radius = (min(aW, aH) / 50).coerceIn(6, 14),
+                    eps = 0.0018f,
+                )
+                alphaMap = FloatArray(fineAlpha.size) { i ->
+                    smoothStep(0.26f, 0.80f, fineAlpha[i])
+                }
+                depthMap = buildContinuousDepthFalloff(
+                    alpha = alphaMap,
+                    w = aW,
+                    h = aH,
+                    focusNormY = focusNormY,
+                )
+                effectiveRaw = raw
+            } else {
+                // Hybrid AF focus plane fallback for objects / still-life (never chops objects)
+                val afW = (aW / 4).coerceIn(64, 160)
+                val afH = (aH / 4).coerceIn(64, 160)
+                val afField = buildAfStillSubjectMask(afW, afH, focusNormX, focusNormY)
+                alphaMap = bilinearUpscaleMask(afField, afW, afH, aW, aH)
+                depthMap = FloatArray(alphaMap.size) { i ->
+                    (1f - alphaMap[i]).coerceIn(0f, 1f)
+                }
+                effectiveRaw = RawMaskResult(afField, afW, afH)
             }
-            val depthMap = buildContinuousDepthFalloff(
-                alpha = alphaMap,
-                w = aW,
-                h = aH,
-                focusNormY = focusNormY,
-            )
 
             onStage("Bokeh optique C++…")
             val workW = (fullResBitmap.width / 2).coerceAtLeast(1)
@@ -298,9 +350,9 @@ class PortraitBokehProcessor {
                 val ok = OpticaNativeEngine.renderOpticalPortrait(
                     srcBitmap = workBmp,
                     dstBitmap = bokehWorkBmp,
-                    maskArray = raw.buffer,
-                    maskWidth = raw.width,
-                    maskHeight = raw.height,
+                    maskArray = effectiveRaw.buffer,
+                    maskWidth = effectiveRaw.width,
+                    maskHeight = effectiveRaw.height,
                     apertureFStop = apertureFStop,
                     focusNormX = focusNormX,
                     focusNormY = focusNormY,
@@ -395,7 +447,7 @@ class PortraitBokehProcessor {
         prevMaskH = 0
         kotlinPresenceFade = 0f
         kotlinMissingFrames = 0
-        smoothedFocusGain = 0.28f
+        kotlinConfirmStreak = 0
     }
 
     fun close() {
@@ -432,14 +484,15 @@ class PortraitBokehProcessor {
         for (i in rawMask.indices) {
             val v = if (buf.hasRemaining()) buf.float else 0f
             rawMask[i] = v
-            if (v >= 0.56f) fgHits++
-            if (v >= 0.78f) strongCore++
+            if (v >= 0.54f) fgHits++
+            if (v >= 0.86f) strongCore++
         }
 
         val total = rawMask.size.coerceAtLeast(1).toFloat()
         val coverage = fgHits.toFloat() / total
         val coreRatio = strongCore.toFloat() / total
-        val hasValidHumanTarget = coverage in 0.045f..0.85f && coreRatio >= 0.025f
+        val corePurity = strongCore.toFloat() / fgHits.coerceAtLeast(1).toFloat()
+        val hasValidHumanTarget = coverage in 0.055f..0.82f && coreRatio >= 0.032f && corePurity >= 0.34f
         if (!hasValidHumanTarget) {
             if (temporalSmooth) {
                 prevMask = null
@@ -958,6 +1011,32 @@ class PortraitBokehProcessor {
     private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
         val t = ((x - edge0) / (edge1 - edge0).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
+    }
+
+    private fun buildAfStillSubjectMask(
+        w: Int,
+        h: Int,
+        focusNormX: Float,
+        focusNormY: Float,
+    ): FloatArray {
+        val aspect = w.toFloat() / h.coerceAtLeast(1).toFloat()
+        val fx = focusNormX.coerceIn(0.1f, 0.9f)
+        val fy = focusNormY.coerceIn(0.1f, 0.9f)
+        val out = FloatArray(w * h)
+        for (y in 0 until h) {
+            val ny = (y + 0.5f) / h.toFloat()
+            val dy = (ny - fy) * 0.78f
+            val aboveBias = ((fy - ny) * 0.42f).coerceIn(-0.05f, 0.18f)
+            val row = y * w
+            for (x in 0 until w) {
+                val nx = (x + 0.5f) / w.toFloat()
+                val dx = (nx - fx) * aspect
+                val radial = sqrt(dx * dx + dy * dy) + aboveBias
+                val coc = smoothStep(0.18f, 0.56f, radial)
+                out[row + x] = (1f - coc).coerceIn(0f, 1f)
+            }
+        }
+        return out
     }
 
     private fun buildFibonacciDisc(samples: Int): FloatArray {
