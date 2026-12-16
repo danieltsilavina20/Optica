@@ -17,6 +17,7 @@ import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -71,6 +72,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val surfaceTokenGenerator = AtomicLong(0L)
 
@@ -106,6 +108,9 @@ fun CameraPreviewSurface(
     macroBridgeScale: Float = 1.0f,
     transitionAlignDxNorm: Float = 0f,
     transitionAlignDyNorm: Float = 0f,
+    isZoomHandoverActive: Boolean = false,
+    isAwaitingFirstFrame: Boolean = false,
+    onFirstFrameRendered: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -117,6 +122,8 @@ fun CameraPreviewSurface(
     val latestDisplayRotation by rememberUpdatedState(displayRotation)
     val latestPortraitAperture by rememberUpdatedState(portraitApertureFStop)
     val latestOnPinchZoom by rememberUpdatedState(onPinchZoomScale)
+    val latestIsAwaitingFirstFrame by rememberUpdatedState(isAwaitingFirstFrame)
+    val latestOnFirstFrameRendered by rememberUpdatedState(onFirstFrameRendered)
 
     var flashVisible by remember { mutableStateOf(false) }
     LaunchedEffect(captureFlashTick) {
@@ -152,10 +159,10 @@ fun CameraPreviewSurface(
                 runCatching {
                     val tv = textureViewRef
                     if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-                        tv.getBitmap(
-                            (tv.width / 2).coerceIn(160, 720),
-                            (tv.height / 2).coerceIn(160, 1280),
-                        )
+                        val scale = minOf(1f, 720f / maxOf(tv.width, tv.height).toFloat())
+                        val snapW = (tv.width * scale).roundToInt().coerceAtLeast(160)
+                        val snapH = (tv.height * scale).roundToInt().coerceAtLeast(160)
+                        tv.getBitmap(snapW, snapH)
                     } else {
                         null
                     }
@@ -183,8 +190,8 @@ fun CameraPreviewSurface(
         val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.5625f
         val isLandscapeDisplay = displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270
 
-        val desiredFrameAspect: Float = when {
-            aspectRatio == OpticaAspectRatio.FULL_SCREEN ->
+        val rawDesiredFrameAspect: Float = when {
+            aspectRatio == OpticaAspectRatio.FULL_SCREEN && cameraMode != OpticaCameraMode.VIDEO ->
                 containerAspect
             cameraMode == OpticaCameraMode.VIDEO ->
                 if (isLandscapeDisplay) 16f / 9f else 9f / 16f
@@ -193,8 +200,13 @@ fun CameraPreviewSurface(
             else ->
                 if (isLandscapeDisplay) 4f / 3f else 3f / 4f
         }
+        val desiredFrameAspect by animateFloatAsState(
+            targetValue = rawDesiredFrameAspect,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "viewfinder_aspect_anim",
+        )
 
-        val frameModifier = if (aspectRatio == OpticaAspectRatio.FULL_SCREEN) {
+        val frameModifier = if (abs(desiredFrameAspect - containerAspect) < 0.005f) {
             Modifier.fillMaxSize()
         } else if (containerAspect > desiredFrameAspect) {
             Modifier
@@ -341,6 +353,9 @@ fun CameraPreviewSurface(
                                     ),
                                 )
                             },
+                            onFirstFrameRendered = {
+                                latestOnFirstFrameRendered(surfaceKey)
+                            },
                         )
                     }
                     DisposableEffect(glRenderer) {
@@ -477,7 +492,11 @@ fun CameraPreviewSurface(
                                         return true
                                     }
 
-                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                        if (latestIsAwaitingFirstFrame) {
+                                            latestOnFirstFrameRendered(surfaceKey)
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -492,6 +511,11 @@ fun CameraPreviewSurface(
             }
 
             if (yuvFallbackBitmap != null) {
+                LaunchedEffect(yuvFallbackBitmap, isAwaitingFirstFrame) {
+                    if (isAwaitingFirstFrame) {
+                        latestOnFirstFrameRendered(surfaceKey)
+                    }
+                }
                 val imageBitmap = remember(yuvFallbackBitmap) { yuvFallbackBitmap.asImageBitmap() }
                 Image(
                     bitmap = imageBitmap,
@@ -509,7 +533,7 @@ fun CameraPreviewSurface(
             }
             val transitionAlpha by animateFloatAsState(
                 targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 170),
+                animationSpec = tween(durationMillis = 155, easing = FastOutSlowInEasing),
                 finishedListener = { finalAlpha ->
                     if (finalAlpha <= 0.01f && transitionBitmap == null) {
                         activeTransitionBmp = null
@@ -517,17 +541,15 @@ fun CameraPreviewSurface(
                 },
                 label = "lens_transition_alpha",
             )
-            // Keep transition snapshot dynamically zooming at 60fps while next lens warms up!
-            val targetZoomScale = if (transitionBitmap != null && transitionAnchorZoom > 0.05f) {
+            // Keep zoom-handover scaling ONLY for lens zoom transitions; mode switches stay at exact 1.0x
+            val targetZoomScale = if (isZoomHandoverActive && transitionBitmap != null && transitionAnchorZoom > 0.05f) {
                 (currentGlobalZoom / transitionAnchorZoom).coerceIn(0.65f, 1.85f)
-            } else if (transitionBitmap != null) {
-                1.0f
             } else {
-                1.02f
+                1.0f
             }
             val transitionScale by animateFloatAsState(
                 targetValue = targetZoomScale,
-                animationSpec = tween(durationMillis = if (transitionBitmap != null) 45 else 170),
+                animationSpec = tween(durationMillis = if (transitionBitmap != null) 45 else 155),
                 label = "lens_transition_scale",
             )
             val bmpToRender = transitionBitmap ?: activeTransitionBmp

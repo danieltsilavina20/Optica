@@ -641,7 +641,8 @@ class TucanaCameraController(
                 val maxImgs = when {
                     yuvOnlyPreview -> 3
                     options.cameraMode == OpticaCameraMode.NIGHT -> 5
-                    options.cameraMode == OpticaCameraMode.PRO_108MP -> 4
+                    options.cameraMode == OpticaCameraMode.PRO_108MP ||
+                        options.cameraMode == OpticaCameraMode.AI_CAM -> 4
                     else -> 3
                 }
                 ImageReader.newInstance(
@@ -1628,6 +1629,32 @@ class TucanaCameraController(
             )
         }
 
+        val canUseUltraMax108Mp = activeTeleProfile == null &&
+            node.id == "0" &&
+            activeSessionOptions.photoResolution == OpticaPhotoResolution.MAX &&
+            reader.imageFormat == ImageFormat.JPEG
+        val isMfsrSceneEligible = strategy == AiCamStrategy.BALANCED_HDR ||
+            strategy == AiCamStrategy.HDR_PLUS_SCENE ||
+            strategy == AiCamStrategy.SUNSET_FILMIC ||
+            strategy == AiCamStrategy.DOCUMENT_CRISP
+
+        if (canUseUltraMax108Mp && isMfsrSceneEligible) {
+            return captureAiCamMfsrBurstLocked(
+                device = device,
+                session = session,
+                reader = reader,
+                node = node,
+                chars = chars,
+                displayRotation = displayRotation,
+                aspectRatio = aspectRatio,
+                screenAspectPortrait = screenAspectPortrait,
+                det = det,
+                targetLongSide = 12032,
+                onAiStage = onAiStage,
+                onLog = onLog,
+            )
+        }
+
         if ((strategy == AiCamStrategy.HDR_PLUS_SCENE ||
                 strategy == AiCamStrategy.SUNSET_FILMIC ||
                 strategy == AiCamStrategy.PORTRAIT_PRO) &&
@@ -1652,10 +1679,33 @@ class TucanaCameraController(
                 onPortraitStage = { s -> onAiStage("$stagePrefix · $s") },
                 onLog = onLog,
                 suffixOverride = if (isPortrait) "AI_Portrait" else "AI_${det.scene.label.replace(' ', '_')}",
+                aiSceneOrdinal = if (!isPortrait) det.scene.ordinal else null,
             )
         }
 
-        // Single-frame fast shutter + AI computational pipeline (MACRO_PRO / FOOD_BOKEH / DOCUMENT_CRISP / BALANCED_HDR / fallback)
+        // Fast multi-frame clean MFSR at native lens resolution for non-108MP DOCUMENT/BALANCED shots
+        if (activeTeleProfile == null &&
+            reader.imageFormat == ImageFormat.JPEG &&
+            (strategy == AiCamStrategy.DOCUMENT_CRISP || strategy == AiCamStrategy.BALANCED_HDR)
+        ) {
+            val nativeLong = activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 4032
+            return captureAiCamMfsrBurstLocked(
+                device = device,
+                session = session,
+                reader = reader,
+                node = node,
+                chars = chars,
+                displayRotation = displayRotation,
+                aspectRatio = aspectRatio,
+                screenAspectPortrait = screenAspectPortrait,
+                det = det,
+                targetLongSide = nativeLong,
+                onAiStage = onAiStage,
+                onLog = onLog,
+            )
+        }
+
+        // Fast shutter + AI Geodesic Bokeh / HDR pipeline (PORTRAIT_PRO fallback / FOOD_BOKEH / MACRO_PRO / tele)
         return try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
@@ -1752,12 +1802,8 @@ class TucanaCameraController(
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
-                AiCamStrategy.DOCUMENT_CRISP -> {
-                    OpticaNativeEngine.enhanceDetail(hdrBmp, detailStrength = 0.30f, caSuppressStrength = 0.55f)
-                    hdrBmp
-                }
                 else -> {
-                    OpticaNativeEngine.enhanceDetail(hdrBmp, detailStrength = 0.18f, caSuppressStrength = 0.45f)
+                    OpticaNativeEngine.applyAiSceneGrading(hdrBmp, det.scene.ordinal)
                     hdrBmp
                 }
             }
@@ -1773,7 +1819,7 @@ class TucanaCameraController(
                 processed = finalBmp
             }
 
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 95)
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 96)
             val thumb = createScaledThumbnail(processed)
             val sizeLabel = "${processed.width}×${processed.height}"
             processed.recycle()
@@ -1808,6 +1854,123 @@ class TucanaCameraController(
         }
     }
 
+    private suspend fun captureAiCamMfsrBurstLocked(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        reader: ImageReader,
+        node: CameraNodeInfo,
+        chars: CameraCharacteristics,
+        displayRotation: Int,
+        aspectRatio: OpticaAspectRatio,
+        screenAspectPortrait: Float?,
+        det: AiCamDetectionState,
+        targetLongSide: Int,
+        onAiStage: (String) -> Unit,
+        onLog: (SessionLogEntry) -> Unit,
+    ): Result<CapturedPhoto> {
+        return try {
+            val jpegOrientation = computeJpegOrientation(chars, displayRotation)
+            val is108 = targetLongSide >= 10000
+            val frameCount = if (is108) 4 else 3
+            val burstBytes = mutableListOf<ByteArray>()
+
+            for (i in 0 until frameCount) {
+                onAiStage("IA · ${det.badgeLabel} (${i + 1}/$frameCount)")
+                val frameDeferred = CompletableDeferred<ByteArray>()
+                pendingCaptureDeferred = frameDeferred
+                reader.setOnImageAvailableListener({ r ->
+                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        val buffer = img.planes[0].buffer
+                        frameDeferred.complete(ByteArray(buffer.remaining()).also { buffer.get(it) })
+                    } catch (t: Throwable) {
+                        frameDeferred.completeExceptionally(t)
+                    } finally {
+                        img.close()
+                    }
+                }, cameraHandler)
+
+                val builder = buildSafeRequest(
+                    device = device,
+                    template = CameraDevice.TEMPLATE_STILL_CAPTURE,
+                    node = node,
+                    requestKeySet = activeSupportedRequestKeys,
+                    chars = chars,
+                    targets = listOf(reader.surface),
+                    tele5xProfile = null,
+                    zoomRatio = activeZoomRatio,
+                    flashMode = activeFlashMode,
+                    cameraMode = OpticaCameraMode.AI_CAM,
+                    isStillCapture = true,
+                )
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                    captureBuilderSetOrientation(builder, jpegOrientation)
+                }
+                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                    builder.set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+                }
+                session.capture(builder.build(), null, cameraHandler)
+                val bytes = withTimeoutOrNull(3500L) { frameDeferred.await() }
+                pendingCaptureDeferred = null
+                if (bytes != null) burstBytes.add(bytes)
+            }
+
+            if (burstBytes.isEmpty()) error("Aucune trame AI Cam MFSR capturée")
+
+            onAiStage(
+                if (is108) "IA · Super-Résolution 108 MP…" else "IA · Fusion optique ${det.badgeLabel}…",
+            )
+            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
+            val reconstructed = MediaStorageHelper.reconstruct108MpFromBurst(
+                burstJpegs = burstBytes,
+                rotationDegrees = jpegOrientation,
+                targetAspectWidthOverHeight = targetAspectFloat,
+                targetLongSide = targetLongSide,
+                sceneProfile = det.scene.ordinal,
+            ) ?: error("Échec reconstruction AI Cam")
+
+            val finalSizeLabel = "${reconstructed.width}×${reconstructed.height}"
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(reconstructed, quality = 96)
+            val thumbBitmap = createScaledThumbnail(reconstructed)
+            reconstructed.recycle()
+
+            val sceneSlug = if (det.scene != AiCamScene.STANDARD) {
+                det.scene.label.replace(' ', '_')
+            } else {
+                "Pro"
+            }
+            val suffix = if (is108) "AI_108MP_$sceneSlug" else "AI_$sceneSlug"
+            val uri = MediaStorageHelper.saveJpegCapture(
+                context = context,
+                jpegBytes = finalBytes,
+                cameraId = node.id,
+                badge = node.shortBadge,
+                suffix = suffix,
+            ).getOrThrow()
+
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.SUCCESS,
+                    "AI Cam [${det.badgeLabel}] MFSR (${burstBytes.size} trames, $finalSizeLabel, ${finalBytes.size / 1024} Ko)",
+                ),
+            )
+            Result.success(
+                CapturedPhoto(
+                    uri = uri,
+                    cameraId = node.id,
+                    resolutionLabel = finalSizeLabel,
+                    byteSize = finalBytes.size,
+                    thumbnail = thumbBitmap,
+                ),
+            )
+        } catch (t: Throwable) {
+            pendingCaptureDeferred = null
+            onLog(logEntry(node.id, LogLevel.ERROR, "Échec AI Cam MFSR: ${t.message}"))
+            Result.failure(t)
+        }
+    }
+
     private suspend fun captureHdrPlusBracketLocked(
         device: CameraDevice,
         session: CameraCaptureSession,
@@ -1824,6 +1987,7 @@ class TucanaCameraController(
         onPortraitStage: (String) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
         suffixOverride: String? = null,
+        aiSceneOrdinal: Int? = null,
     ): Result<CapturedPhoto> {
         return try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
@@ -1941,6 +2105,8 @@ class TucanaCameraController(
                     hdrBitmap.recycle()
                     hdrBitmap = portraitHdr
                 }
+            } else if (aiSceneOrdinal != null) {
+                OpticaNativeEngine.applyAiSceneGrading(hdrBitmap, aiSceneOrdinal)
             }
 
             val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)

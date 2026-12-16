@@ -23,6 +23,18 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+
+data class AiScenePixelMetrics(
+    val meanLuma: Float = 0.5f,
+    val warmSunsetScore: Float = 0f,
+    val skyBlueRatio: Float = 0f,
+    val greenFoliageRatio: Float = 0f,
+    val highContrastTextScore: Float = 0f,
+    val dynamicRangeSpan: Float = 0.5f,
+    val lowLightScore: Float = 0f,
+    val centerFocusSharpness: Float = 0.5f,
+)
 
 /**
  * 100% Offline Pro-Grade AI Cam Scene Analyzer.
@@ -75,11 +87,12 @@ class AiCamAnalyzer {
     ): AiCamDetectionState {
         val raw = runCatching {
             val image = InputImage.fromBitmap(bitmap, 0)
-            val (labels, faces, segMask) = coroutineScope {
+            val (labels, faces, segMask, metrics) = coroutineScope {
                 val labelDeferred = async { runCatching { awaitLabels(image) }.getOrDefault(emptyList()) }
                 val faceDeferred = async { runCatching { awaitFaces(image) }.getOrDefault(emptyList()) }
                 val segDeferred = async { runCatching { awaitSegmentation(image) }.getOrNull() }
-                Triple(labelDeferred.await(), faceDeferred.await(), segDeferred.await())
+                val metricsDeferred = async { runCatching { computePixelMetrics(bitmap) }.getOrNull() }
+                Tuple4(labelDeferred.await(), faceDeferred.await(), segDeferred.await(), metricsDeferred.await())
             }
             val (hasSilhouette, silhouetteConf) = segMask?.let { validateHumanSilhouette(it) } ?: (false to 0f)
             val eyeNorm = extractEyeFocusNorm(faces, bitmap.width, bitmap.height)
@@ -94,11 +107,37 @@ class AiCamAnalyzer {
                 focusDiopters = focusDiopters,
                 minFocusDistance = minFocusDistance,
                 activeLensId = activeLensId,
+                pixelMetrics = metrics,
             )
         }.getOrElse {
             currentStable
         }
         return stabilize(raw)
+    }
+
+    private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    private fun computePixelMetrics(bitmap: Bitmap): AiScenePixelMetrics {
+        if (OpticaNativeEngine.isDetailLoaded) {
+            val out = FloatArray(8)
+            if (OpticaNativeEngine.analyzeAiSceneMetrics(bitmap, out)) {
+                return AiScenePixelMetrics(
+                    meanLuma = out[0],
+                    warmSunsetScore = out[1],
+                    skyBlueRatio = out[2],
+                    greenFoliageRatio = out[3],
+                    highContrastTextScore = out[4],
+                    dynamicRangeSpan = out[5],
+                    lowLightScore = out[6],
+                    centerFocusSharpness = out[7],
+                )
+            }
+        }
+        val w = bitmap.width
+        val h = bitmap.height
+        val pix = IntArray(w * h)
+        bitmap.getPixels(pix, 0, w, 0, 0, w, h)
+        return computePixelMetricsFromPixels(pix, w, h)
     }
 
     fun stabilize(raw: AiCamDetectionState): AiCamDetectionState {
@@ -259,7 +298,123 @@ class AiCamAnalyzer {
         private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
 
         /**
-         * Pure deterministic classifier combining offline ML Kit outputs with Camera2 telemetry.
+         * Pure Kotlin fallback / test helper mirroring native C++ `nativeAnalyzeAiSceneMetricsBitmap`.
+         */
+        fun computePixelMetricsFromPixels(pixels: IntArray, w: Int, h: Int): AiScenePixelMetrics {
+            if (w < 8 || h < 8 || pixels.size < w * h) return AiScenePixelMetrics()
+            val hist = IntArray(64)
+            var lumaSum = 0.0
+            var totalSamples = 0
+            var darkHits = 0
+            var sunsetHits = 0
+            var upperSamples = 0
+            var skyBlueHits = 0
+            var foliageHits = 0
+            var bimodalBwHits = 0
+            var docEdgeHits = 0
+            var centerEdgeSamples = 0
+            var centerEdgeSum = 0.0
+
+            val stepY = (h / 120).coerceAtLeast(1)
+            val stepX = (w / 120).coerceAtLeast(1)
+
+            var y = 1
+            while (y < h - 1) {
+                val rowOff = y * w
+                val rowDnOff = (y + 1) * w
+                val isUpper = y < (h * 48) / 100
+                val isCenterY = y in (h / 4)..((h * 3) / 4)
+                var x = 1
+                while (x < w - 1) {
+                    val c = pixels[rowOff + x]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val luma = (77f * r + 150f * g + 29f * b) / 256f
+
+                    lumaSum += luma
+                    totalSamples++
+                    val hbin = (luma.toInt() shr 2).coerceIn(0, 63)
+                    hist[hbin]++
+                    if (luma < 44f) darkHits++
+
+                    val maxC = maxOf(r, maxOf(g, b))
+                    val minC = minOf(r, minOf(g, b))
+                    val sat = maxC - minC
+
+                    if (isUpper) {
+                        upperSamples++
+                        if (r > b + 28 && r >= g + 8 && sat >= 36 && luma in 52f..236f) {
+                            sunsetHits++
+                        }
+                        if (b > r + 18 && b >= g + 4 && luma in 70f..245f) {
+                            skyBlueHits++
+                        }
+                    }
+                    if (g > r + 10 && g > b + 10 && sat >= 20) {
+                        foliageHits++
+                    }
+
+                    val cr = pixels[rowOff + x + 1]
+                    val cd = pixels[rowDnOff + x]
+                    val lR = (77f * ((cr shr 16) and 0xFF) + 150f * ((cr shr 8) and 0xFF) + 29f * (cr and 0xFF)) / 256f
+                    val lD = (77f * ((cd shr 16) and 0xFF) + 150f * ((cd shr 8) and 0xFF) + 29f * (cd and 0xFF)) / 256f
+                    val edge = abs(luma - lR) + abs(luma - lD)
+
+                    if ((luma > 165f && sat < 34) || (luma < 68f && sat < 36)) {
+                        bimodalBwHits++
+                    }
+                    if (edge > 34f && sat < 40) {
+                        docEdgeHits++
+                    }
+                    if (isCenterY && x in (w / 4)..((w * 3) / 4)) {
+                        centerEdgeSum += edge
+                        centerEdgeSamples++
+                    }
+                    x += stepX
+                }
+                y += stepY
+            }
+
+            val denom = totalSamples.coerceAtLeast(1).toFloat()
+            val uDenom = upperSamples.coerceAtLeast(1).toFloat()
+            var p05 = 0
+            var p95 = 63
+            var acc = 0
+            val p05T = (totalSamples / 20).coerceAtLeast(1)
+            val p95T = ((totalSamples * 19) / 20).coerceAtLeast(1)
+            for (i in 0 until 64) {
+                acc += hist[i]
+                if (acc >= p05T) {
+                    p05 = i
+                    break
+                }
+            }
+            acc = 0
+            for (i in 0 until 64) {
+                acc += hist[i]
+                if (acc >= p95T) {
+                    p95 = i
+                    break
+                }
+            }
+
+            val meanLuma = (lumaSum / (denom * 255.0)).toFloat().coerceIn(0f, 1f)
+            return AiScenePixelMetrics(
+                meanLuma = meanLuma,
+                warmSunsetScore = ((sunsetHits / uDenom) * 1.45f).coerceIn(0f, 1f),
+                skyBlueRatio = (skyBlueHits / uDenom).coerceIn(0f, 1f),
+                greenFoliageRatio = (foliageHits / denom).coerceIn(0f, 1f),
+                highContrastTextScore = ((bimodalBwHits / denom) * 0.55f + (docEdgeHits / denom) * 3.8f).coerceIn(0f, 1f),
+                dynamicRangeSpan = ((p95 - p05) / 58f).coerceIn(0f, 1f),
+                lowLightScore = ((darkHits / denom) * 0.72f + (1f - meanLuma) * 0.45f).coerceIn(0f, 1f),
+                centerFocusSharpness = ((centerEdgeSum / centerEdgeSamples.coerceAtLeast(1)) / 42.0).toFloat().coerceIn(0f, 1f),
+            )
+        }
+
+        /**
+         * Pure deterministic classifier combining offline ML Kit outputs, pixel scene telemetry,
+         * and Camera2 AE/AF hardware telemetry.
          */
         fun classifyDetection(
             labels: List<Pair<String, Float>>,
@@ -272,6 +427,7 @@ class AiCamAnalyzer {
             focusDiopters: Float?,
             minFocusDistance: Float,
             activeLensId: String?,
+            pixelMetrics: AiScenePixelMetrics? = null,
         ): AiCamDetectionState {
             val normalized = labels.map { (rawLabel, conf) ->
                 val lower = rawLabel.lowercase(Locale.US).trim()
@@ -294,11 +450,23 @@ class AiCamAnalyzer {
 
             val isoVal = iso ?: 0
             val expMs = (exposureTimeNs ?: 0L) / 1_000_000L
-            val isLowLight = (isoVal >= 1000 && expMs >= 33L) || isoVal >= 1650 || nightLabelConf >= 0.58f
+            val pixelDarkBoost = pixelMetrics != null && pixelMetrics.lowLightScore >= 0.62f && isoVal >= 750
+            val isLowLight = (isoVal >= 1000 && expMs >= 33L) || isoVal >= 1650 || nightLabelConf >= 0.58f || pixelDarkBoost
             val isExtremeNight = (isoVal >= 2200 && expMs >= 50L) || nightLabelConf >= 0.72f
             val isCloseFocus = minFocusDistance >= 3.5f && focusDiopters != null && focusDiopters >= 3.2f
             val isCloseMacro = activeLensId == "4" || isCloseFocus
             val hasHumanPresence = faceCount > 0 || hasHumanSilhouette || personConf >= 0.65f
+
+            val pixelSunsetDetected = pixelMetrics != null &&
+                pixelMetrics.warmSunsetScore >= 0.42f &&
+                (sunsetConf >= 0.30f || landscapeConf >= 0.45f || pixelMetrics.warmSunsetScore >= 0.60f)
+            val pixelDocumentDetected = pixelMetrics != null &&
+                pixelMetrics.highContrastTextScore >= 0.52f &&
+                (focusDiopters == null || focusDiopters >= 1.1f || isCloseFocus) &&
+                (documentConf >= 0.30f || pixelMetrics.highContrastTextScore >= 0.66f)
+            val pixelLandscapeDetected = pixelMetrics != null &&
+                ((pixelMetrics.skyBlueRatio >= 0.24f || pixelMetrics.greenFoliageRatio >= 0.28f) && landscapeConf >= 0.35f ||
+                    (pixelMetrics.skyBlueRatio >= 0.36f && pixelMetrics.greenFoliageRatio >= 0.16f && (focusDiopters ?: 0f) < 1.2f))
 
             val (scene, sceneConf) = when {
                 hasHumanPresence && isLowLight ->
@@ -307,22 +475,28 @@ class AiCamAnalyzer {
                     AiCamScene.PORTRAIT to maxOf(if (faceCount > 0) 0.94f else 0.84f, silhouetteConfidence, personConf)
                 isExtremeNight ->
                     AiCamScene.NIGHT to maxOf(0.88f, nightLabelConf)
-                sunsetConf >= 0.54f ->
-                    AiCamScene.SUNSET to sunsetConf
+                sunsetConf >= 0.54f || pixelSunsetDetected ->
+                    AiCamScene.SUNSET to maxOf(sunsetConf, (pixelMetrics?.warmSunsetScore ?: 0f).coerceAtMost(0.92f))
                 isCloseMacro || (macroConf >= 0.58f && (focusDiopters ?: 0f) >= 2.0f) ->
                     AiCamScene.MACRO to maxOf(0.82f, macroConf)
-                documentConf >= 0.58f && (focusDiopters == null || focusDiopters >= 1.2f || isCloseFocus) ->
-                    AiCamScene.DOCUMENT to documentConf
+                (documentConf >= 0.58f && (focusDiopters == null || focusDiopters >= 1.2f || isCloseFocus)) || pixelDocumentDetected ->
+                    AiCamScene.DOCUMENT to maxOf(documentConf, (pixelMetrics?.highContrastTextScore ?: 0f).coerceAtMost(0.90f))
                 foodConf >= 0.54f ->
                     AiCamScene.FOOD to foodConf
                 isLowLight ->
                     AiCamScene.NIGHT to maxOf(0.82f, nightLabelConf)
                 archConf >= 0.54f && archConf >= landscapeConf ->
                     AiCamScene.ARCHITECTURE to archConf
-                landscapeConf >= 0.52f ->
-                    AiCamScene.LANDSCAPE to landscapeConf
-                else ->
-                    AiCamScene.STANDARD to 0.60f
+                landscapeConf >= 0.52f || pixelLandscapeDetected ->
+                    AiCamScene.LANDSCAPE to maxOf(landscapeConf, if (pixelLandscapeDetected) 0.78f else 0f)
+                else -> {
+                    val proConf = if (pixelMetrics != null) {
+                        (0.70f + pixelMetrics.centerFocusSharpness * 0.12f + pixelMetrics.dynamicRangeSpan * 0.08f).coerceIn(0.68f, 0.90f)
+                    } else {
+                        0.72f
+                    }
+                    AiCamScene.STANDARD to proConf
+                }
             }
 
             val strategy = when (scene) {

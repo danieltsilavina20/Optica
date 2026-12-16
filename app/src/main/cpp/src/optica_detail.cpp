@@ -765,4 +765,241 @@ Java_com_example_camera_OpticaNativeEngine_nativeReleaseHdrSession(
     g_hdr_sessions.erase(handle);
 }
 
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeAnalyzeAiSceneMetricsBitmap(
+    JNIEnv* env,
+    jobject,
+    jobject bitmap,
+    jfloatArray out_metrics
+) {
+    if (!bitmap || !out_metrics) return JNI_FALSE;
+    if (env->GetArrayLength(out_metrics) < 8) return JNI_FALSE;
+
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+    const int w = static_cast<int>(info.width);
+    const int h = static_cast<int>(info.height);
+    if (w < 16 || h < 16) return JNI_FALSE;
+
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        return JNI_FALSE;
+    }
+    const uint8_t* base = static_cast<const uint8_t*>(pixels);
+
+    int hist[64] = {0};
+    double luma_sum = 0.0;
+    int total_samples = 0;
+    int dark_hits = 0;
+    int sunset_hits = 0;
+    int upper_samples = 0;
+    int sky_blue_hits = 0;
+    int foliage_hits = 0;
+    int bimodal_bw_hits = 0;
+    int doc_edge_hits = 0;
+    int center_edge_samples = 0;
+    double center_edge_sum = 0.0;
+
+    const int step_y = std::max(1, h / 120);
+    const int step_x = std::max(1, w / 120);
+
+    for (int y = 1; y < h - 1; y += step_y) {
+        const uint8_t* row = base + y * info.stride;
+        const uint8_t* row_dn = base + (y + 1) * info.stride;
+        const bool is_upper = y < (h * 48) / 100;
+        const bool is_center = y >= h / 4 && y <= (h * 3) / 4;
+
+        for (int x = 1; x < w - 1; x += step_x) {
+            const int p = x * 4;
+            const int r = row[p];
+            const int g = row[p + 1];
+            const int b = row[p + 2];
+            const float luma = (77.0f * r + 150.0f * g + 29.0f * b) / 256.0f;
+
+            luma_sum += luma;
+            total_samples++;
+            const int hbin = std::clamp(static_cast<int>(luma) >> 2, 0, 63);
+            hist[hbin]++;
+            if (luma < 44.0f) dark_hits++;
+
+            const int max_c = std::max({r, g, b});
+            const int min_c = std::min({r, g, b});
+            const int sat = max_c - min_c;
+
+            if (is_upper) {
+                upper_samples++;
+                // Golden-hour / sunset sky warm gradient (rich orange/amber/rose without indoor tungsten skin bias)
+                if (r > b + 28 && r >= g + 8 && sat >= 36 && luma > 52.0f && luma < 236.0f) {
+                    sunset_hits++;
+                }
+                // Clear azure sky signature
+                if (b > r + 18 && b >= g + 4 && luma > 70.0f && luma < 245.0f) {
+                    sky_blue_hits++;
+                }
+            }
+
+            // Chlorophyll green foliage
+            if (g > r + 10 && g > b + 10 && sat >= 20) {
+                foliage_hits++;
+            }
+
+            // High-contrast printed paper / ink edges
+            const int pr = (x + 1) * 4;
+            const float l_r = (77.0f * row[pr] + 150.0f * row[pr + 1] + 29.0f * row[pr + 2]) / 256.0f;
+            const float l_d = (77.0f * row_dn[p] + 150.0f * row_dn[p + 1] + 29.0f * row_dn[p + 2]) / 256.0f;
+            const float edge = std::abs(luma - l_r) + std::abs(luma - l_d);
+
+            if ((luma > 165.0f && sat < 34) || (luma < 68.0f && sat < 36)) {
+                bimodal_bw_hits++;
+            }
+            if (edge > 34.0f && sat < 40) {
+                doc_edge_hits++;
+            }
+
+            if (is_center && x >= w / 4 && x <= (w * 3) / 4) {
+                center_edge_sum += edge;
+                center_edge_samples++;
+            }
+        }
+    }
+
+    AndroidBitmap_unlockPixels(env, bitmap);
+
+    const float denom = static_cast<float>(std::max(1, total_samples));
+    const float u_denom = static_cast<float>(std::max(1, upper_samples));
+
+    int p05_bin = 0;
+    int p95_bin = 63;
+    int acc = 0;
+    const int p05_t = std::max(1, total_samples / 20);
+    const int p95_t = std::max(1, (total_samples * 19) / 20);
+    for (int i = 0; i < 64; ++i) {
+        acc += hist[i];
+        if (acc >= p05_t) {
+            p05_bin = i;
+            break;
+        }
+    }
+    acc = 0;
+    for (int i = 0; i < 64; ++i) {
+        acc += hist[i];
+        if (acc >= p95_t) {
+            p95_bin = i;
+            break;
+        }
+    }
+
+    const float mean_luma = optica::clamp01(static_cast<float>(luma_sum / (denom * 255.0)));
+    const float warm_sunset = optica::clamp01((sunset_hits / u_denom) * 1.45f);
+    const float sky_blue = optica::clamp01(sky_blue_hits / u_denom);
+    const float foliage = optica::clamp01(foliage_hits / denom);
+    const float text_contrast = optica::clamp01(
+        (bimodal_bw_hits / denom) * 0.55f + (doc_edge_hits / denom) * 3.8f
+    );
+    const float dr_span = optica::clamp01(static_cast<float>(p95_bin - p05_bin) / 58.0f);
+    const float low_light = optica::clamp01((dark_hits / denom) * 0.72f + (1.0f - mean_luma) * 0.45f);
+    const float center_sharp = optica::clamp01(
+        static_cast<float>(center_edge_sum / std::max(1, center_edge_samples)) / 42.0f
+    );
+
+    float metrics[8] = {
+        mean_luma,
+        warm_sunset,
+        sky_blue,
+        foliage,
+        text_contrast,
+        dr_span,
+        low_light,
+        center_sharp,
+    };
+    env->SetFloatArrayRegion(out_metrics, 0, 8, metrics);
+    return JNI_TRUE;
+}
+
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeApplyAiSceneGradingBitmap(
+    JNIEnv* env,
+    jobject,
+    jobject bitmap,
+    jint scene_ordinal
+) {
+    if (!bitmap) return JNI_FALSE;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+
+    const int w = static_cast<int>(info.width);
+    const int h = static_cast<int>(info.height);
+    if (w < 8 || h < 8) return JNI_FALSE;
+
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        return JNI_FALSE;
+    }
+    uint8_t* rgba = static_cast<uint8_t*>(pixels);
+    const int stride = static_cast<int>(info.stride);
+
+    // Scene ordinals match AiCamScene: 0=STANDARD, 4=LANDSCAPE, 5=SUNSET, 6=ARCHITECTURE, 7=MACRO, 8=FOOD, 9=DOCUMENT
+    const float* s2l = optica_srgb_to_linear_lut();
+    const uint8_t* l2s = optica_linear_to_srgb_lut();
+
+    optica::parallel_for(0, h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            uint8_t* row = rgba + y * stride;
+            const float ny = static_cast<float>(y) / std::max(1, h - 1);
+            for (int x = 0; x < w; ++x) {
+                const int p = x * 4;
+                float r = s2l[row[p]];
+                float g = s2l[row[p + 1]];
+                float b = s2l[row[p + 2]];
+                float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+
+                if (scene_ordinal == 5) {
+                    // Sunset: filmic warm sky upper half + clean shadow contrast without plastic tint
+                    const float sky_w = 1.0f - optica::smoothstep(0.15f, 0.75f, ny);
+                    r *= (1.0f + 0.07f * sky_w);
+                    g *= (1.0f + 0.02f * sky_w);
+                    b *= (1.0f - 0.05f * sky_w);
+                    lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                    const float sat = 1.06f * (1.0f - 0.16f * optica::smoothstep(0.68f, 1.0f, lum));
+                    r = optica::clamp01(lum + (r - lum) * sat);
+                    g = optica::clamp01(lum + (g - lum) * sat);
+                    b = optica::clamp01(lum + (b - lum) * sat);
+                } else if (scene_ordinal == 9) {
+                    // Document: crisp black ink anchor + clean paper luminance lift
+                    const float t_lum = optica::clamp01((lum - 0.02f) * 1.12f);
+                    const float contrast = t_lum * t_lum * (3.0f - 2.0f * t_lum);
+                    const float blend = lum * 0.45f + contrast * 0.55f;
+                    const float sc = blend / std::max(1e-4f, lum);
+                    r = optica::clamp01(r * sc);
+                    g = optica::clamp01(g * sc);
+                    b = optica::clamp01(b * sc);
+                } else if (scene_ordinal == 4 || scene_ordinal == 6) {
+                    // Landscape / Architecture: subtle polarization depth + rich tonal micro-contrast
+                    const float sat = 1.05f * (1.0f - 0.18f * optica::smoothstep(0.70f, 1.0f, lum));
+                    r = optica::clamp01(lum + (r - lum) * sat);
+                    g = optica::clamp01(lum + (g - lum) * sat);
+                    b = optica::clamp01(lum + (b - lum) * sat);
+                } else if (scene_ordinal == 8) {
+                    // Food: gentle warm appetizing midtone luminance
+                    r = optica::clamp01(r * 1.03f);
+                    g = optica::clamp01(g * 1.015f);
+                    b = optica::clamp01(b * 0.98f);
+                }
+
+                row[p] = linear_to_srgb_u8(l2s, r);
+                row[p + 1] = linear_to_srgb_u8(l2s, g);
+                row[p + 2] = linear_to_srgb_u8(l2s, b);
+            }
+        }
+    });
+
+    const float detail_amt = (scene_ordinal == 9) ? 0.28f : (scene_ordinal == 7 ? 0.26f : 0.22f);
+    optica_detail_enhance_rgba(rgba, w, h, stride, detail_amt, 0.50f);
+
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return JNI_TRUE;
+}
+
 } // extern "C"

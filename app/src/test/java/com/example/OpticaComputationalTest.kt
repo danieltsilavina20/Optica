@@ -2,6 +2,7 @@ package com.example
 
 import com.example.camera.AiCamAnalyzer
 import com.example.camera.HdrProcessor
+import com.example.camera.AiScenePixelMetrics
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
 import com.example.camera.model.AiCamDetectionState
@@ -256,5 +257,86 @@ class OpticaComputationalTest {
         val second = analyzer.stabilize(landscapeCandidate)
         assertEquals(AiCamScene.LANDSCAPE, second.scene)
         assertEquals(AiCamStrategy.HDR_PLUS_SCENE, second.strategy)
+    }
+
+    @Test
+    fun `geodesic object mask follows object color contours instead of radial circle`() {
+        val w = 96
+        val h = 72
+        val bgColor = (0xFF shl 24) or (215 shl 16) or (225 shl 8) or 235 // bright cool background
+        val objColor = (0xFF shl 24) or (175 shl 16) or (42 shl 8) or 65  // rich magenta/red asymmetric object
+        val pixels = IntArray(w * h) { bgColor }
+
+        // Draw an asymmetric horizontal bar shifted strictly RIGHT of the center anchor (x in 44..78, y in 28..44)
+        for (y in 28..44) {
+            for (x in 44..78) {
+                pixels[y * w + x] = objColor
+            }
+        }
+
+        val mask = PortraitBokehProcessor.buildGeodesicObjectMask(
+            pixels = pixels,
+            w = w,
+            h = h,
+            focusNormX = 0.50f,
+            focusNormY = 0.50f,
+            focusGain = 1.0f,
+        )
+
+        // Anchor (48, 36) is foreground
+        assertTrue(mask[36 * w + 48] >= 0.85f)
+        // Far right interior of the object at x=72, y=36 (24px right of anchor) stays foreground
+        val rightInsideObj = mask[36 * w + 72]
+        // Mirror point at equal radial distance LEFT of anchor (x=24, y=36) is background across color edge
+        val leftOutsideBg = mask[36 * w + 24]
+        assertTrue("Expected right object interior ($rightInsideObj) >> left background ($leftOutsideBg)", rightInsideObj > leftOutsideBg + 0.35f)
+    }
+
+    @Test
+    fun `ai cam pixel metrics strengthen sunset and landscape detection without noisy labels`() {
+        val w = 96
+        val h = 72
+        val sunsetPixels = IntArray(w * h) { i ->
+            val y = i / w
+            if (y < h / 2) {
+                (0xFF shl 24) or (232 shl 16) or (135 shl 8) or 55
+            } else {
+                (0xFF shl 24) or (42 shl 16) or (34 shl 8) or 38
+            }
+        }
+        val metrics = AiCamAnalyzer.computePixelMetricsFromPixels(sunsetPixels, w, h)
+        assertTrue(metrics.warmSunsetScore >= 0.55f)
+
+        val sunsetDet = AiCamAnalyzer.classifyDetection(
+            labels = listOf("Sky" to 0.72f),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 100,
+            exposureTimeNs = 8_000_000L,
+            focusDiopters = 0.1f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+            pixelMetrics = metrics,
+        )
+        assertEquals(AiCamScene.SUNSET, sunsetDet.scene)
+        assertEquals(AiCamStrategy.SUNSET_FILMIC, sunsetDet.strategy)
+
+        val landscapeDet = AiCamAnalyzer.classifyDetection(
+            labels = emptyList(),
+            faceCount = 0,
+            eyeFocusNorm = null,
+            iso = 100,
+            exposureTimeNs = 4_000_000L,
+            focusDiopters = 0.2f,
+            minFocusDistance = 10f,
+            activeLensId = "0",
+            pixelMetrics = AiScenePixelMetrics(
+                meanLuma = 0.56f,
+                skyBlueRatio = 0.44f,
+                greenFoliageRatio = 0.30f,
+            ),
+        )
+        assertEquals(AiCamScene.LANDSCAPE, landscapeDet.scene)
+        assertEquals(AiCamStrategy.HDR_PLUS_SCENE, landscapeDet.strategy)
     }
 }

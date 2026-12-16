@@ -305,6 +305,7 @@ object MediaStorageHelper {
         rotationDegrees: Int,
         targetAspectWidthOverHeight: Float?,
         targetLongSide: Int = 12032,
+        sceneProfile: Int = -1,
     ): Bitmap? {
         if (burstJpegs.isEmpty()) return null
 
@@ -342,7 +343,16 @@ object MediaStorageHelper {
                         }
 
                         val outBmp = runCatching { Bitmap.createBitmap(outW, outH, cfg) }.getOrNull()
-                        if (outBmp != null && OpticaNativeEngine.executeMfsr(handle, outBmp)) {
+                        val executed = if (outBmp != null) {
+                            if (sceneProfile >= 0) {
+                                OpticaNativeEngine.executeMfsrWithProfile(handle, outBmp, sceneProfile)
+                            } else {
+                                OpticaNativeEngine.executeMfsr(handle, outBmp)
+                            }
+                        } else {
+                            false
+                        }
+                        if (outBmp != null && executed) {
                             if (targetAspectWidthOverHeight != null && targetAspectWidthOverHeight > 0f) {
                                 val cropped = postProcessBitmapForRatioAndResolution(
                                     bitmap = outBmp,
@@ -366,6 +376,9 @@ object MediaStorageHelper {
 
         // Single-frame Kotlin/Detail fallback if native MFSR unavailable
         val single = decodeOrientedBitmap(burstJpegs.first(), rotationDegrees) ?: return null
+        if (sceneProfile >= 0) {
+            OpticaNativeEngine.applyAiSceneGrading(single, sceneProfile)
+        }
         val processed = postProcessBitmapForRatioAndResolution(
             bitmap = single,
             targetAspectWidthOverHeight = targetAspectWidthOverHeight,

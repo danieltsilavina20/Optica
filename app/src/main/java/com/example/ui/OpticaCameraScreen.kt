@@ -254,6 +254,7 @@ fun OpticaCameraScreen(
                 isDarkTheme = isDarkTheme,
                 onSurfaceAvailable = viewModel::attachSurface,
                 onSurfaceDestroyed = viewModel::detachSurface,
+                onFirstFrameRendered = viewModel::onPreviewFirstFrameRendered,
                 onSelectLens = viewModel::selectLensChip,
                 onSelectMacro = viewModel::selectMacroShortcut,
                 onSetModesDrawerOpen = viewModel::setModesDrawerOpen,
@@ -372,6 +373,7 @@ private fun OpticaViewfinderWorkspace(
     isDarkTheme: Boolean,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
+    onFirstFrameRendered: (String) -> Unit,
     onSelectLens: (String, (() -> Bitmap?)?) -> Unit,
     onSelectMacro: ((() -> Bitmap?)?) -> Unit,
     onSetModesDrawerOpen: (Boolean) -> Unit,
@@ -450,6 +452,9 @@ private fun OpticaViewfinderWorkspace(
             macroBridgeScale = uiState.macroBridgeScale,
             transitionAlignDxNorm = uiState.transitionAlignDxNorm,
             transitionAlignDyNorm = uiState.transitionAlignDyNorm,
+            isZoomHandoverActive = uiState.isZoomHandoverActive,
+            isAwaitingFirstFrame = uiState.isAwaitingNewSessionFirstFrame,
+            onFirstFrameRendered = onFirstFrameRendered,
             modifier = Modifier.fillMaxSize(),
         )
 

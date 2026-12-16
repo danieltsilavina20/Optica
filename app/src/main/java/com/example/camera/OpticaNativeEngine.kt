@@ -92,6 +92,16 @@ object OpticaNativeEngine {
         }
     }
 
+    fun analyzeAiSceneMetrics(bitmap: Bitmap, outMetrics: FloatArray): Boolean {
+        if (!isDetailLoaded || outMetrics.size < 8) return false
+        return runCatching { nativeAnalyzeAiSceneMetricsBitmap(bitmap, outMetrics) }.getOrDefault(false)
+    }
+
+    fun applyAiSceneGrading(bitmap: Bitmap, sceneOrdinal: Int): Boolean {
+        if (!isDetailLoaded) return false
+        return runCatching { nativeApplyAiSceneGradingBitmap(bitmap, sceneOrdinal) }.getOrDefault(false)
+    }
+
     fun createBokehSession(): Long = if (isBokehLoaded) {
         runCatching { nativeCreateBokehSession() }.getOrDefault(-1L)
     } else {
@@ -141,7 +151,9 @@ object OpticaNativeEngine {
         rawMaskArray: FloatArray,
         maskWidth: Int,
         maskHeight: Int,
+        focusNormX: Float,
         focusNormY: Float,
+        focusGain: Float,
         outWidth: Int,
         outHeight: Int,
         outRgbaMask: ByteArray,
@@ -154,12 +166,37 @@ object OpticaNativeEngine {
                 rawMaskArray,
                 maskWidth,
                 maskHeight,
+                focusNormX,
                 focusNormY,
+                focusGain,
                 outWidth,
                 outHeight,
                 outRgbaMask,
             )
         }.getOrDefault(-1f)
+    }
+
+    fun computeGeodesicStillMask(
+        analysisBitmap: Bitmap,
+        focusNormX: Float,
+        focusNormY: Float,
+        focusGain: Float,
+        outWidth: Int,
+        outHeight: Int,
+        outMask: FloatArray,
+    ): Boolean {
+        if (!isBokehLoaded) return false
+        return runCatching {
+            nativeComputeGeodesicStillMask(
+                analysisBitmap,
+                focusNormX,
+                focusNormY,
+                focusGain,
+                outWidth,
+                outHeight,
+                outMask,
+            )
+        }.getOrDefault(false)
     }
 
     fun renderOpticalPortrait(
@@ -205,6 +242,11 @@ object OpticaNativeEngine {
     fun executeMfsr(handle: Long, outBitmap: Bitmap): Boolean {
         if (!isMfsrLoaded || handle <= 0L) return false
         return runCatching { nativeExecuteMfsr(handle, outBitmap) }.getOrDefault(false)
+    }
+
+    fun executeMfsrWithProfile(handle: Long, outBitmap: Bitmap, sceneProfile: Int): Boolean {
+        if (!isMfsrLoaded || handle <= 0L) return false
+        return runCatching { nativeExecuteMfsrWithProfile(handle, outBitmap, sceneProfile) }.getOrDefault(false)
     }
 
     fun releaseMfsrSession(handle: Long) {
@@ -259,6 +301,8 @@ object OpticaNativeEngine {
     private external fun nativePushHdrFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean
     private external fun nativeExecuteHdrMerge(handle: Long, outBitmap: Bitmap): Boolean
     private external fun nativeReleaseHdrSession(handle: Long)
+    private external fun nativeAnalyzeAiSceneMetricsBitmap(bitmap: Bitmap, outMetrics: FloatArray): Boolean
+    private external fun nativeApplyAiSceneGradingBitmap(bitmap: Bitmap, sceneOrdinal: Int): Boolean
 
     private external fun nativeCreateBokehSession(): Long
     private external fun nativeReleaseBokehSession(handle: Long)
@@ -282,11 +326,23 @@ object OpticaNativeEngine {
         rawMaskArray: FloatArray,
         maskW: Int,
         maskH: Int,
+        focusNormX: Float,
         focusNormY: Float,
+        focusGain: Float,
         outW: Int,
         outH: Int,
         outRgbaMask: ByteArray,
     ): Float
+
+    private external fun nativeComputeGeodesicStillMask(
+        analysisBitmap: Bitmap,
+        focusNormX: Float,
+        focusNormY: Float,
+        focusGain: Float,
+        outW: Int,
+        outH: Int,
+        outMask: FloatArray,
+    ): Boolean
 
     private external fun nativeRenderOpticalPortrait(
         srcBitmap: Bitmap,
@@ -304,6 +360,7 @@ object OpticaNativeEngine {
     private external fun nativeCreateMfsrSession(): Long
     private external fun nativePushMfsrFrame(handle: Long, bitmap: Bitmap): Boolean
     private external fun nativeExecuteMfsr(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeExecuteMfsrWithProfile(handle: Long, outBitmap: Bitmap, sceneProfile: Int): Boolean
     private external fun nativeReleaseMfsrSession(handle: Long)
 
     private external fun nativeCreateNightSession(): Long

@@ -358,12 +358,78 @@ Java_com_example_camera_OpticaNativeEngine_nativePushMfsrFrame(
     return JNI_TRUE;
 }
 
+namespace {
+
+inline float mfsr_filmic_curve(float x, int scene_profile) {
+    if (x <= 0.0f) return 0.0f;
+    if (scene_profile == 9) {
+        // Document crisp black-to-white legibility curve
+        const float s = optica::clamp01((x - 0.015f) * 1.08f);
+        return s * 0.72f + (s * s * (3.0f - 2.0f * s)) * 0.28f;
+    }
+    // Gentle pro S-curve (preserves shadow depth and prevents clipped skies)
+    const float k = (scene_profile == 5) ? 1.72f : 1.52f;
+    const float num = x * (k * x + 0.52f);
+    const float den = x * (k * x + 0.62f) + 0.52f;
+    return optica::clamp01(num / den);
+}
+
+inline void grade_mfsr_pixel(
+    int& r,
+    int& g,
+    int& b,
+    float ny,
+    int scene_profile,
+    const float* s2l,
+    const uint8_t* l2s
+) {
+    if (scene_profile < 0) return;
+    float lr = s2l[optica::clamp_u8(r)];
+    float lg = s2l[optica::clamp_u8(g)];
+    float lb = s2l[optica::clamp_u8(b)];
+    float lum = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+
+    if (scene_profile == 5) {
+        // Sunset: organic warm horizon & highlight roll-off
+        const float sky_w = 1.0f - optica::smoothstep(0.15f, 0.75f, ny);
+        lr *= (1.0f + 0.065f * sky_w);
+        lg *= (1.0f + 0.018f * sky_w);
+        lb *= (1.0f - 0.045f * sky_w);
+        lum = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+    } else if (scene_profile == 8) {
+        // Food warm midtone
+        lr *= 1.028f;
+        lg *= 1.012f;
+        lb *= 0.982f;
+        lum = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+    }
+
+    const float mapped_lum = mfsr_filmic_curve(lum, scene_profile);
+    const float scale = mapped_lum / std::max(1e-5f, lum);
+    float or_ = lr * scale;
+    float og_ = lg * scale;
+    float ob_ = lb * scale;
+
+    const float sat_base = (scene_profile == 4 || scene_profile == 5 || scene_profile == 6) ? 1.05f : 1.025f;
+    const float sat = sat_base * (1.0f - 0.18f * optica::smoothstep(0.68f, 1.0f, mapped_lum));
+    or_ = optica::clamp01(mapped_lum + (or_ - mapped_lum) * sat);
+    og_ = optica::clamp01(mapped_lum + (og_ - mapped_lum) * sat);
+    ob_ = optica::clamp01(mapped_lum + (ob_ - mapped_lum) * sat);
+
+    r = l2s[std::clamp(static_cast<int>(std::lround(or_ * 4095.0f)), 0, 4095)];
+    g = l2s[std::clamp(static_cast<int>(std::lround(og_ * 4095.0f)), 0, 4095)];
+    b = l2s[std::clamp(static_cast<int>(std::lround(ob_ * 4095.0f)), 0, 4095)];
+}
+
+} // namespace
+
 OPTICA_EXPORT JNIEXPORT jboolean JNICALL
-Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
+Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
     JNIEnv* env,
     jobject,
     jlong handle,
-    jobject out_bitmap
+    jobject out_bitmap,
+    jint scene_profile
 ) {
     if (!out_bitmap) return JNI_FALSE;
 
@@ -430,8 +496,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
 
     const float scale_x = static_cast<float>(src_w) / static_cast<float>(dst_w);
     const float scale_y = static_cast<float>(src_h) / static_cast<float>(dst_h);
+    const float sharp_gain = (scene_profile == 9 || scene_profile == 6) ? 0.68f : 0.58f;
+    const float* s2l = optica_srgb_to_linear_lut();
+    const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    // Strip-based reconstruction + edge-directed deconvolution directly into destination bitmap (zero huge extra 108MP buffers!)
+    // Strip-based reconstruction + edge-directed deconvolution + scene grading directly into destination bitmap
     constexpr int kStripH = 64;
     const int pad_rows = 2;
     uint8_t* dst_base = static_cast<uint8_t*>(out_pixels);
@@ -494,10 +563,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
             }
         });
 
-        // Pass 2: High-res edge-directed micro-sharpening directly on strip & write to out_bitmap
+        // Pass 2: High-res edge-directed micro-sharpening + optional AI scene grading directly on strip
         optica::parallel_for(y_base, y_end, [&](int oy0, int oy1) {
             for (int oy = oy0; oy < oy1; ++oy) {
                 const int ly = oy - strip_y0;
+                const float ny = static_cast<float>(oy) / std::max(1, dst_h - 1);
                 const uint8_t* r_cur = strip_rgb.data() + static_cast<size_t>(ly) * dst_w * 3;
                 const uint8_t* r_up = strip_rgb.data() + static_cast<size_t>(std::max(0, ly - 1)) * dst_w * 3;
                 const uint8_t* r_dn = strip_rgb.data() + static_cast<size_t>(std::min(sh - 1, ly + 1)) * dst_w * 3;
@@ -523,10 +593,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
                         const float hf = cur_l - avg_l;
                         if (std::abs(hf) > 2.2f) {
                             const float mask = std::clamp((std::abs(hf) - 2.2f) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp(hf * 0.58f * mask, -24.0f, 24.0f);
+                            const float boost = std::clamp(hf * sharp_gain * mask, -24.0f, 24.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));
+                        }
+                        if (scene_profile >= 0) {
+                            grade_mfsr_pixel(r, g, b, ny, scene_profile, s2l, l2s);
                         }
 
                         const int dp = ox * 4;
@@ -558,10 +631,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
                         const float hf = cur_l - avg_l;
                         if (std::abs(hf) > 2.2f) {
                             const float mask = std::clamp((std::abs(hf) - 2.2f) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp(hf * 0.58f * mask, -24.0f, 24.0f);
+                            const float boost = std::clamp(hf * sharp_gain * mask, -24.0f, 24.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));
+                        }
+                        if (scene_profile >= 0) {
+                            grade_mfsr_pixel(r, g, b, ny, scene_profile, s2l, l2s);
                         }
                         dst_row[ox] = pack_rgb565(
                             optica::clamp_u8(r),
@@ -576,6 +652,22 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
 
     AndroidBitmap_unlockPixels(env, out_bitmap);
     return JNI_TRUE;
+}
+
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsr(
+    JNIEnv* env,
+    jobject thiz,
+    jlong handle,
+    jobject out_bitmap
+) {
+    return Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
+        env,
+        thiz,
+        handle,
+        out_bitmap,
+        -1
+    );
 }
 
 OPTICA_EXPORT JNIEXPORT void JNICALL
