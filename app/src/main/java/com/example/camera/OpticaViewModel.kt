@@ -234,6 +234,25 @@ data class OpticaUiState(
             "5" -> 5.0f
             else -> 1.0f
         }
+
+        fun isStreamingForSelected(state: OpticaUiState): Boolean {
+            val selected = state.selectedCameraId ?: return false
+            return when (val session = state.sessionState) {
+                is SessionVisualState.Streaming -> session.cameraId == selected
+                is SessionVisualState.Recording -> session.cameraId == selected
+                else -> false
+            }
+        }
+
+        fun shouldDismissTransitionSnapshot(
+            state: OpticaUiState,
+            minCompletedFrames: Long = 2L,
+            hasSnapshot: Boolean = state.transitionBitmap != null,
+        ): Boolean {
+            return hasSnapshot &&
+                isStreamingForSelected(state) &&
+                state.telemetry.completedFrames >= minCompletedFrames
+        }
     }
 }
 
@@ -430,6 +449,9 @@ class OpticaViewModel(
     }
 
     fun toggleFrontCamera(snapshotProvider: (() -> Bitmap?)? = null) {
+        if (snapshotProvider != null) {
+            lastSnapshotProvider = snapshotProvider
+        }
         val state = _uiState.value
         if (state.sessionState is SessionVisualState.Recording) return
         val frontId = state.previewableCameras.firstOrNull {
@@ -440,14 +462,17 @@ class OpticaViewModel(
                 ?: state.rearLenses.firstOrNull { it.id == "0" }?.id
                 ?: state.rearLenses.firstOrNull()?.id
                 ?: return
-            selectLensChip(rearFallback, snapshotProvider)
+            selectLensChip(rearFallback, snapshotProvider ?: lastSnapshotProvider)
         } else {
-            selectLensChip(frontId, snapshotProvider)
+            selectLensChip(frontId, snapshotProvider ?: lastSnapshotProvider)
         }
     }
 
     fun selectLensChip(cameraId: String, snapshotProvider: (() -> Bitmap?)? = null) {
         lensSwitchDebounceJob?.cancel()
+        if (snapshotProvider != null) {
+            lastSnapshotProvider = snapshotProvider
+        }
         val currentState = _uiState.value
         if (currentState.sessionState is SessionVisualState.Recording) return
         val nextMode = when {
@@ -468,7 +493,7 @@ class OpticaViewModel(
             return
         }
         val prevSurfaceKey = currentState.surfaceInstanceKey
-        val snapshot = snapshotProvider?.invoke()
+        val snapshot = (snapshotProvider ?: lastSnapshotProvider)?.invoke()
         if (modeChanged) {
             _livePortraitMask.value = null
             _aiCamDetection.value = AiCamDetectionState()
@@ -703,6 +728,9 @@ class OpticaViewModel(
     }
 
     fun selectMacroShortcut(snapshotProvider: (() -> Bitmap?)? = null) {
+        if (snapshotProvider != null) {
+            lastSnapshotProvider = snapshotProvider
+        }
         val state = _uiState.value
         if (state.sessionState is SessionVisualState.Recording) return
         val macroNode = state.rearLenses.firstOrNull { it.id == "4" } ?: return
@@ -720,7 +748,7 @@ class OpticaViewModel(
                 globalZoom = OpticaUiState.MACRO_ZOOM_VALUE,
             )
         }
-        val snapshot = snapshotProvider?.invoke()
+        val snapshot = (snapshotProvider ?: lastSnapshotProvider)?.invoke()
         switchCameraInternal(
             cameraId = macroNode.id,
             initialSensorZoom = 1.0f,
@@ -769,6 +797,7 @@ class OpticaViewModel(
         transitionClearJob?.cancel()
         _livePortraitMask.value = null
         _aiCamDetection.value = AiCamDetectionState()
+        // Always mark session Opening immediately so trailing frames from the outgoing sensor never dismiss transitionBitmap
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
@@ -780,6 +809,7 @@ class OpticaViewModel(
                 isAwaitingNewSessionFirstFrame = transitionSnapshot != null,
                 transitionAlignDxNorm = 0f,
                 transitionAlignDyNorm = 0f,
+                sessionState = SessionVisualState.Opening(cameraId),
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
@@ -793,7 +823,6 @@ class OpticaViewModel(
         } else {
             openJob?.cancel()
             watchdogJob?.cancel()
-            _uiState.update { it.copy(sessionState = SessionVisualState.Opening(cameraId)) }
             scheduleCloseCameraAsync(resetToIdleOnFinish = false)
         }
     }
@@ -924,6 +953,7 @@ class OpticaViewModel(
                         }
                     },
                     onTelemetry = { telemetry ->
+                        if (_uiState.value.selectedCameraId != cameraId) return@openCamera
                         if (cameraId == "5" &&
                             profileForNode != null &&
                             telemetry.completedFrames > 0L &&
@@ -932,12 +962,6 @@ class OpticaViewModel(
                             tele5xWorkingProfile = profileForNode
                             prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
                         }
-                        if (telemetry.completedFrames >= 8L &&
-                            !_uiState.value.isAwaitingNewSessionFirstFrame &&
-                            _uiState.value.transitionBitmap != null
-                        ) {
-                            scheduleClearTransitionSnapshot()
-                        }
                         _uiState.update { state ->
                             state.copy(
                                 telemetry = telemetry,
@@ -945,9 +969,14 @@ class OpticaViewModel(
                                 isClosingHal = false,
                             )
                         }
+                        val latestState = _uiState.value
+                        if (OpticaUiState.shouldDismissTransitionSnapshot(latestState, minCompletedFrames = 2L)) {
+                            scheduleClearTransitionSnapshot()
+                        }
                     },
                     onSessionState = { visualState ->
                         _uiState.update { state ->
+                            if (state.selectedCameraId != cameraId) return@update state
                             val newSize = when (visualState) {
                                 is SessionVisualState.Streaming -> visualState.previewSize
                                 is SessionVisualState.Recording -> visualState.previewSize
@@ -966,6 +995,7 @@ class OpticaViewModel(
             }
 
             result.onSuccess { (openGen, openPreviewSize) ->
+                if (_uiState.value.selectedCameraId != cameraId) return@onSuccess
                 _uiState.update { it.copy(activeSessionPreviewSize = openPreviewSize) }
                 val existingStatus = _uiState.value.cameras.firstOrNull { it.id == cameraId }?.testStatus
                 val nextStatus = if (existingStatus == CameraTestStatus.CAPTURE_OK) {
@@ -977,8 +1007,8 @@ class OpticaViewModel(
                 startFrameStallWatchdog(cameraId, openGen, profileForNode)
                 if (_uiState.value.transitionBitmap != null) {
                     viewModelScope.launch {
-                        delay(380L)
-                        if (_uiState.value.transitionBitmap != null) {
+                        delay(420L)
+                        if (_uiState.value.selectedCameraId == cameraId && _uiState.value.transitionBitmap != null) {
                             _uiState.update { it.copy(isAwaitingNewSessionFirstFrame = false) }
                             scheduleClearTransitionSnapshot(immediate = true)
                         }
@@ -1002,13 +1032,11 @@ class OpticaViewModel(
     fun onPreviewFirstFrameRendered(surfaceKey: String) {
         val state = _uiState.value
         if (state.surfaceInstanceKey != surfaceKey) return
-        val isStreamingOrRec = state.sessionState is SessionVisualState.Streaming ||
-            state.sessionState is SessionVisualState.Recording
-        if (!isStreamingOrRec) return
+        if (!OpticaUiState.isStreamingForSelected(state)) return
         if (!state.isAwaitingNewSessionFirstFrame && state.transitionBitmap == null) return
 
         _uiState.update { it.copy(isAwaitingNewSessionFirstFrame = false) }
-        if (state.transitionBitmap != null) {
+        if (OpticaUiState.shouldDismissTransitionSnapshot(state, minCompletedFrames = 2L)) {
             scheduleClearTransitionSnapshot()
         }
     }
@@ -1038,7 +1066,8 @@ class OpticaViewModel(
                         }
                     }
                 } else {
-                    delay(16L)
+                    // Wait 2 UI frames so configureTextureTransform / GL viewport has cleanly settled underneath
+                    delay(32L)
                 }
             }
             _uiState.update {

@@ -436,6 +436,7 @@ private fun OpticaViewfinderWorkspace(
             showGrid = uiState.showGrid,
             focusReticle = uiState.focusReticle,
             captureFlashTick = uiState.captureFlashTick,
+            cameraId = uiState.selectedCameraId,
             onSurfaceAvailable = onSurfaceAvailable,
             onSurfaceDestroyed = onSurfaceDestroyed,
             onTapToFocus = onTapToFocus,

@@ -1042,7 +1042,7 @@ class TucanaCameraController(
                         val effectiveFps = if (lastFps > 0f) lastFps else (total * 1000f) / dt.coerceAtLeast(1L).toFloat()
                         onLog(logEntry(node.id, LogLevel.SUCCESS, "Flux validé: 15 trames en ${dt}ms (${String.format(Locale.US, "%.1f", effectiveFps)} fps)"))
                     }
-                    if (now - lastTelemetryMs >= 180L || total == 1L) {
+                    if (now - lastTelemetryMs >= 180L || total <= 2L) {
                         lastTelemetryMs = now
                         val displayFps = if (lastFps > 0f) {
                             lastFps
@@ -1471,6 +1471,7 @@ class TucanaCameraController(
                             focusNormX = fx,
                             focusNormY = fy,
                             focusDistanceGain = activeFocusDofGain,
+                            lensId = node.id,
                             onStage = onPortraitStage,
                         ).also { if (it !== baseProcessed) baseProcessed.recycle() }
                     } else {
@@ -1779,6 +1780,7 @@ class TucanaCameraController(
                         focusNormX = fx,
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
+                        lensId = node.id,
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
@@ -2099,6 +2101,7 @@ class TucanaCameraController(
                     focusNormX = fx,
                     focusNormY = fy,
                     focusDistanceGain = activeFocusDofGain,
+                    lensId = node.id,
                     onStage = onPortraitStage,
                 )
                 if (portraitHdr !== hdrBitmap) {
@@ -2278,6 +2281,7 @@ class TucanaCameraController(
                     focusNormX = fx,
                     focusNormY = fy,
                     focusDistanceGain = activeFocusDofGain,
+                    lensId = node.id,
                 )
                 if (portraitNight !== merged) {
                     merged.recycle()

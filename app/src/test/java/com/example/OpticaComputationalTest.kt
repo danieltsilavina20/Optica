@@ -5,12 +5,15 @@ import com.example.camera.HdrProcessor
 import com.example.camera.AiScenePixelMetrics
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
+import com.example.camera.PortraitOpticalLens
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
+import com.example.camera.model.CameraSize
 import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
+import com.example.camera.model.SessionVisualState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -338,5 +341,51 @@ class OpticaComputationalTest {
         )
         assertEquals(AiCamScene.LANDSCAPE, landscapeDet.scene)
         assertEquals(AiCamStrategy.HDR_PLUS_SCENE, landscapeDet.strategy)
+    }
+
+    @Test
+    fun `portrait optical lens profiles calibrate 50mm tele stronger and front selfie softer`() {
+        val main = PortraitOpticalLens.fromLensId("0")
+        val tele50 = PortraitOpticalLens.fromLensId("2")
+        val front = PortraitOpticalLens.fromLensId("1", isFront = true)
+
+        assertEquals(PortraitOpticalLens.MAIN_27MM, main)
+        assertEquals(PortraitOpticalLens.TELE_50MM, tele50)
+        assertEquals(PortraitOpticalLens.FRONT_SELFIE, front)
+
+        assertTrue(tele50.bokehScale > main.bokehScale && main.bokehScale > front.bokehScale)
+        assertTrue(tele50.bgFloor > main.bgFloor && main.bgFloor >= front.bgFloor)
+        assertTrue(front.edgeFeatherLo < main.edgeFeatherLo)
+        assertTrue(front.edgeFeatherHi > main.edgeFeatherHi)
+    }
+
+    @Test
+    fun `lens switch transition snapshot waits for matching streaming sensor and two completed frames`() {
+        val openingState = OpticaUiState(
+            selectedCameraId = "1",
+            sessionState = SessionVisualState.Opening("1"),
+            telemetry = LiveTelemetry(completedFrames = 5L),
+        )
+        assertFalse(OpticaUiState.isStreamingForSelected(openingState))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(openingState, hasSnapshot = true))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(openingState, hasSnapshot = false))
+
+        val mismatchedStreaming = openingState.copy(
+            sessionState = SessionVisualState.Streaming("0", CameraSize(1440, 1080)),
+            telemetry = LiveTelemetry(completedFrames = 5L),
+        )
+        assertFalse(OpticaUiState.isStreamingForSelected(mismatchedStreaming))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(mismatchedStreaming, hasSnapshot = true))
+
+        val frameOne = openingState.copy(
+            sessionState = SessionVisualState.Streaming("1", CameraSize(1440, 1080)),
+            telemetry = LiveTelemetry(completedFrames = 1L),
+        )
+        assertTrue(OpticaUiState.isStreamingForSelected(frameOne))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameOne, hasSnapshot = true))
+
+        val frameTwo = frameOne.copy(telemetry = LiveTelemetry(completedFrames = 2L))
+        assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = true))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = false))
     }
 }

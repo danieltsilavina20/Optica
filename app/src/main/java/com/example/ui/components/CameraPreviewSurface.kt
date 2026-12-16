@@ -92,6 +92,7 @@ fun CameraPreviewSurface(
     showGrid: Boolean,
     focusReticle: FocusReticleState?,
     captureFlashTick: Long,
+    cameraId: String? = null,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
     onTapToFocus: (sensorNormX: Float, sensorNormY: Float, viewX: Float, viewY: Float, displayNormX: Float, displayNormY: Float) -> Unit,
@@ -367,6 +368,17 @@ fun CameraPreviewSurface(
                             glRenderer.release()
                         }
                     }
+                    var lastPortraitLensSession by remember(glRenderer) {
+                        mutableStateOf<Pair<String?, CameraFacingKind>?>(null)
+                    }
+                    LaunchedEffect(glRenderer, cameraId, facing) {
+                        glRenderer.updateLensProfile(cameraId, facing)
+                        val nextSession = cameraId to facing
+                        if (lastPortraitLensSession != null && lastPortraitLensSession != nextSession) {
+                            glRenderer.notifyNewCameraSession()
+                        }
+                        lastPortraitLensSession = nextSession
+                    }
                     LaunchedEffect(glRenderer, previewSize, displayRotation, portraitApertureFStop) {
                         glRenderer.updateCameraConfig(previewSize, displayRotation, portraitApertureFStop)
                     }
@@ -533,7 +545,7 @@ fun CameraPreviewSurface(
             }
             val transitionAlpha by animateFloatAsState(
                 targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 155, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
                 finishedListener = { finalAlpha ->
                     if (finalAlpha <= 0.01f && transitionBitmap == null) {
                         activeTransitionBmp = null
