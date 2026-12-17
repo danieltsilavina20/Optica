@@ -201,11 +201,7 @@ fun CameraPreviewSurface(
             else ->
                 if (isLandscapeDisplay) 4f / 3f else 3f / 4f
         }
-        val desiredFrameAspect by animateFloatAsState(
-            targetValue = rawDesiredFrameAspect,
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            label = "viewfinder_aspect_anim",
-        )
+        val desiredFrameAspect = rawDesiredFrameAspect
 
         val frameModifier = if (abs(desiredFrameAspect - containerAspect) < 0.005f) {
             Modifier.fillMaxSize()
@@ -395,6 +391,13 @@ fun CameraPreviewSurface(
                         factory = { ctx ->
                             TextureView(ctx).apply {
                                 textureViewRef = this
+                                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                                    val w = right - left
+                                    val h = bottom - top
+                                    if (w > 0 && h > 0) {
+                                        glRenderer.updateViewSize(w, h)
+                                    }
+                                }
                                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                     override fun onSurfaceTextureAvailable(
                                         surface: SurfaceTexture,

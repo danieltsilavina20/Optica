@@ -391,6 +391,12 @@ class OpticaComputationalTest {
         assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameOne, hasSnapshot = true))
 
         val frameTwo = frameOne.copy(telemetry = LiveTelemetry(completedFrames = 2L))
+        assertFalse(
+            OpticaUiState.shouldDismissTransitionSnapshot(
+                frameTwo.copy(isAwaitingNewSessionFirstFrame = true),
+                hasSnapshot = true,
+            ),
+        )
         assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = true))
         assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = false))
     }

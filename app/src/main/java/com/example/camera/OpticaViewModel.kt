@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -261,7 +262,8 @@ data class OpticaUiState(
             minCompletedFrames: Long = 2L,
             hasSnapshot: Boolean = state.transitionBitmap != null,
         ): Boolean {
-            return hasSnapshot &&
+            return !state.isAwaitingNewSessionFirstFrame &&
+                hasSnapshot &&
                 isStreamingForSelected(state) &&
                 state.telemetry.completedFrames >= minCompletedFrames
         }
@@ -381,37 +383,70 @@ class OpticaViewModel(
         if (_uiState.value.isDiscovering) return
         viewModelScope.launch {
             _uiState.update { it.copy(isDiscovering = true) }
-            val (discovered, discoveryLogs) = withContext(Dispatchers.IO) {
-                controller.discoverCameras()
+            val (primary, primaryLogs) = withContext(Dispatchers.IO) {
+                controller.discoverPrimaryCameras()
             }
             val currentSelected = _uiState.value.selectedCameraId
             val targetId = when {
-                currentSelected != null && discovered.any { it.id == currentSelected && it.supportsPreview } -> currentSelected
-                discovered.any { it.id == "0" && it.supportsPreview } -> "0"
-                else -> discovered.firstOrNull { it.supportsPreview }?.id ?: discovered.firstOrNull()?.id
+                currentSelected != null && primary.any { it.id == currentSelected && it.supportsPreview } -> currentSelected
+                primary.any { it.id == "0" && it.supportsPreview } -> "0"
+                else -> primary.firstOrNull { it.supportsPreview }?.id ?: primary.firstOrNull()?.id
             }
 
-            fileLogger.enqueue(discoveryLogs)
+            fileLogger.enqueue(primaryLogs)
             _uiState.update { state ->
-                val mergedLogs = (state.logs + discoveryLogs).takeLast(350)
+                val mergedCameras = (state.cameras + primary.filter { p -> state.cameras.none { it.id == p.id } })
+                    .sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+                val mergedLogs = (state.logs + primaryLogs).takeLast(350)
                 val targetIsRear = targetId != null && targetId != "1" &&
-                    discovered.firstOrNull { it.id == targetId }?.facing != CameraFacingKind.FRONT
+                    mergedCameras.firstOrNull { it.id == targetId }?.facing != CameraFacingKind.FRONT
                 state.copy(
-                    isDiscovering = false,
-                    cameras = discovered,
-                    selectedCameraId = targetId,
+                    cameras = mergedCameras,
+                    selectedCameraId = targetId ?: state.selectedCameraId,
                     lastRearCameraId = if (targetIsRear) targetId!! else state.lastRearCameraId,
                     logs = mergedLogs,
                 )
             }
-            val updatedPath = fileLogger.flushPending()
-            _uiState.update { it.copy(activeLogPath = updatedPath) }
 
+            // Open primary camera ("0") immediately without waiting for secondary/hidden sensors
             val handle = currentSurfaceHandle
             val expectedKey = _uiState.value.surfaceInstanceKey
             if (targetId != null && isForegroundResumed && handle != null && handle.key == expectedKey) {
                 openCameraId(targetId)
             }
+
+            // Probe auxiliary sensors (2x, 0.6x, macro, 5x, hidden IDs) in parallel without interrupting stream
+            val primaryIds = primary.map { it.id }.toSet()
+            val (extra, extraLogs) = withContext(Dispatchers.IO) {
+                controller.discoverRemainingCameras(primaryIds)
+            }
+            fileLogger.enqueue(extraLogs)
+            _uiState.update { state ->
+                val existingIds = state.cameras.map { it.id }.toSet()
+                val mergedCameras = (state.cameras + extra.filter { it.id !in existingIds })
+                    .sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+                val fallbackId = state.selectedCameraId
+                    ?: mergedCameras.firstOrNull { it.id == "0" && it.supportsPreview }?.id
+                    ?: mergedCameras.firstOrNull { it.supportsPreview }?.id
+                    ?: mergedCameras.firstOrNull()?.id
+                state.copy(
+                    isDiscovering = false,
+                    cameras = mergedCameras,
+                    selectedCameraId = fallbackId,
+                    logs = (state.logs + extraLogs).takeLast(350),
+                )
+            }
+            if (targetId == null) {
+                val delayedTarget = _uiState.value.selectedCameraId
+                val latestHandle = currentSurfaceHandle
+                if (delayedTarget != null && isForegroundResumed && latestHandle != null &&
+                    latestHandle.key == _uiState.value.surfaceInstanceKey
+                ) {
+                    openCameraId(delayedTarget)
+                }
+            }
+            val updatedPath = withContext(Dispatchers.IO) { fileLogger.flushPending() }
+            _uiState.update { it.copy(activeLogPath = updatedPath) }
         }
     }
 
@@ -734,7 +769,7 @@ class OpticaViewModel(
         val prevSurfaceKey = state.surfaceInstanceKey
         _livePortraitMask.value = null
         _aiCamDetection.value = AiCamDetectionState()
-        val snapshot = if (canReuseWithoutReopen) null else snapshotProvider?.invoke()
+        val snapshot = if (canReuseWithoutReopen) null else (snapshotProvider ?: lastSnapshotProvider)?.invoke()
         _uiState.update {
             it.copy(
                 cameraMode = mode,
@@ -842,6 +877,7 @@ class OpticaViewModel(
                 transitionAlignDxNorm = 0f,
                 transitionAlignDyNorm = 0f,
                 sessionState = SessionVisualState.Opening(cameraId),
+                activeSessionPreviewSize = null,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
@@ -882,6 +918,7 @@ class OpticaViewModel(
                 focusReticle = null,
                 isPipelineStalled = false,
                 sessionState = SessionVisualState.Opening("5"),
+                activeSessionPreviewSize = null,
             )
         }
         appendLog(
@@ -1067,8 +1104,8 @@ class OpticaViewModel(
         if (!OpticaUiState.isStreamingForSelected(state)) return
         if (!state.isAwaitingNewSessionFirstFrame && state.transitionBitmap == null) return
 
-        _uiState.update { it.copy(isAwaitingNewSessionFirstFrame = false) }
-        if (OpticaUiState.shouldDismissTransitionSnapshot(state, minCompletedFrames = 2L)) {
+        val updated = _uiState.updateAndGet { it.copy(isAwaitingNewSessionFirstFrame = false) }
+        if (OpticaUiState.shouldDismissTransitionSnapshot(updated, minCompletedFrames = 2L)) {
             scheduleClearTransitionSnapshot()
         }
     }

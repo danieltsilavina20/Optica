@@ -197,6 +197,15 @@ class TucanaCameraController(
     }
 
     fun discoverCameras(): Pair<List<CameraNodeInfo>, List<SessionLogEntry>> {
+        val (primary, primaryLogs) = discoverPrimaryCameras()
+        val (extra, extraLogs) = discoverRemainingCameras(primary.map { it.id }.toSet())
+        val all = (primary + extra).sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+        return all to (primaryLogs + extraLogs)
+    }
+
+    fun discoverPrimaryCameras(
+        priorityIds: List<String> = listOf("0", "1"),
+    ): Pair<List<CameraNodeInfo>, List<SessionLogEntry>> {
         val logs = mutableListOf<SessionLogEntry>()
         val publicIds = runCatching { cameraManager.cameraIdList.toList() }
             .onFailure {
@@ -204,13 +213,41 @@ class TucanaCameraController(
             }
             .getOrDefault(emptyList())
 
+        val candidateIds = (priorityIds + publicIds.take(2)).distinct()
+        val discovered = probeCameraIds(candidateIds, publicIds.toSet(), logs)
+        return discovered to logs
+    }
+
+    fun discoverRemainingCameras(
+        alreadyDiscoveredIds: Set<String>,
+    ): Pair<List<CameraNodeInfo>, List<SessionLogEntry>> {
+        val logs = mutableListOf<SessionLogEntry>()
+        val publicIds = runCatching { cameraManager.cameraIdList.toList() }
+            .getOrDefault(emptyList())
+
         val candidateIds = (publicIds + (0..15).map { it.toString() })
             .distinct()
+            .filterNot { alreadyDiscoveredIds.contains(it) }
             .sortedWith(compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))
 
+        val discovered = probeCameraIds(candidateIds, publicIds.toSet(), logs)
+        if (discovered.isEmpty() && alreadyDiscoveredIds.isEmpty()) {
+            logs += logEntry("-", LogLevel.ERROR, "Aucun capteur Camera2 accessible sur cet appareil.")
+        } else {
+            val totalCount = alreadyDiscoveredIds.size + discovered.size
+            logs += logEntry("-", LogLevel.SUCCESS, "$totalCount IDs inventoriés (${discovered.count { it.supportsPreview }} auxiliaires aperçu).")
+        }
+        return discovered to logs
+    }
+
+    private fun probeCameraIds(
+        candidateIds: List<String>,
+        publicIdSet: Set<String>,
+        logs: MutableList<SessionLogEntry>,
+    ): List<CameraNodeInfo> {
         val discovered = mutableListOf<CameraNodeInfo>()
         for (id in candidateIds) {
-            val inPublic = publicIds.contains(id)
+            val inPublic = publicIdSet.contains(id)
             try {
                 val chars = cameraManager.getCameraCharacteristics(id)
                 val node = buildNodeInfo(id, inPublic, chars)
@@ -232,14 +269,7 @@ class TucanaCameraController(
                 logs += logEntry(id, LogLevel.WARN, "Erreur lecture caractéristiques: ${t.message}")
             }
         }
-
-        if (discovered.isEmpty()) {
-            logs += logEntry("-", LogLevel.ERROR, "Aucun capteur Camera2 accessible sur cet appareil.")
-        } else {
-            val previewCount = discovered.count { it.supportsPreview }
-            logs += logEntry("-", LogLevel.SUCCESS, "${discovered.size} IDs inventoriés ($previewCount compatibles aperçu en direct).")
-        }
-        return discovered to logs
+        return discovered
     }
 
     private fun buildNodeInfo(
@@ -726,7 +756,8 @@ class TucanaCameraController(
                 portraitAnalysisReader = runCatching {
                     ImageReader.newInstance(pSize.width, pSize.height, ImageFormat.YUV_420_888, 2).apply {
                         setOnImageAvailableListener({ r ->
-                            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                            var launched = false
                             try {
                                 val modeNow = activeSessionOptions.cameraMode
                                 val isAnalysisActive = modeNow == OpticaCameraMode.PORTRAIT ||
@@ -745,107 +776,119 @@ class TucanaCameraController(
                                 ) {
                                     return@setOnImageAvailableListener
                                 }
-                                lastPortraitTickMs.set(now)
-                                val w = img.width
-                                val h = img.height
-                                val rot = computeJpegOrientation(chars, activeDisplayRotation)
-                                val isFront = node.facing == CameraFacingKind.FRONT
-                                val (fx, fy) = activeFocusDisplayNorm
+                                try {
+                                    lastPortraitTickMs.set(now)
+                                    val w = img.width
+                                    val h = img.height
+                                    val rot = computeJpegOrientation(chars, activeDisplayRotation)
+                                    val isFront = node.facing == CameraFacingKind.FRONT
+                                    val (fx, fy) = activeFocusDisplayNorm
 
-                                val uprightW = if (rot == 90 || rot == 270) h else w
-                                val uprightH = if (rot == 90 || rot == 270) w else h
-                                val targetAnalysisDim = if (modeNow == OpticaCameraMode.PORTRAIT) 320f else 384f
-                                val downScale = minOf(1f, targetAnalysisDim / maxOf(uprightW, uprightH).toFloat())
-                                val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
-                                val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
+                                    val uprightW = if (rot == 90 || rot == 270) h else w
+                                    val uprightH = if (rot == 90 || rot == 270) w else h
+                                    val targetAnalysisDim = if (modeNow == OpticaCameraMode.PORTRAIT) 320f else 384f
+                                    val downScale = minOf(1f, targetAnalysisDim / maxOf(uprightW, uprightH).toFloat())
+                                    val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
+                                    val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
 
-                                var nativeConverted = false
-                                var fallbackNv21: ByteArray? = null
-                                if (OpticaNativeEngine.isBokehLoaded) {
-                                    val bmp = reusableAnalysisBmp?.takeIf {
-                                        !it.isRecycled && it.width == dstW && it.height == dstH
-                                    } ?: Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).also {
-                                        reusableAnalysisBmp?.recycle()
-                                        reusableAnalysisBmp = it
+                                    var nativeConverted = false
+                                    var passedBmp: Bitmap? = null
+                                    var fallbackNv21: ByteArray? = null
+                                    if (OpticaNativeEngine.isBokehLoaded) {
+                                        val bmp = reusableAnalysisBmp?.takeIf {
+                                            !it.isRecycled && it.width == dstW && it.height == dstH
+                                        } ?: Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).also {
+                                            reusableAnalysisBmp = it
+                                        }
+                                        val yP = img.planes[0]
+                                        val uP = img.planes[1]
+                                        val vP = img.planes[2]
+                                        nativeConverted = OpticaNativeEngine.convertYuvToAnalysisBitmap(
+                                            yBuffer = yP.buffer,
+                                            uBuffer = uP.buffer,
+                                            vBuffer = vP.buffer,
+                                            yRowStride = yP.rowStride,
+                                            uvRowStride = uP.rowStride,
+                                            uvPixelStride = uP.pixelStride,
+                                            srcWidth = w,
+                                            srcHeight = h,
+                                            rotationDegrees = rot,
+                                            mirrorHorizontally = isFront,
+                                            dstBitmap = bmp,
+                                        )
+                                        if (nativeConverted) {
+                                            passedBmp = bmp
+                                        }
                                     }
-                                    val yP = img.planes[0]
-                                    val uP = img.planes[1]
-                                    val vP = img.planes[2]
-                                    nativeConverted = OpticaNativeEngine.convertYuvToAnalysisBitmap(
-                                        yBuffer = yP.buffer,
-                                        uBuffer = uP.buffer,
-                                        vBuffer = vP.buffer,
-                                        yRowStride = yP.rowStride,
-                                        uvRowStride = uP.rowStride,
-                                        uvPixelStride = uP.pixelStride,
-                                        srcWidth = w,
-                                        srcHeight = h,
-                                        rotationDegrees = rot,
-                                        mirrorHorizontally = isFront,
-                                        dstBitmap = bmp,
-                                    )
-                                }
-                                if (!nativeConverted) {
-                                    fallbackNv21 = yuv420888ToNv21(img)
-                                }
+                                    if (!nativeConverted) {
+                                        fallbackNv21 = yuv420888ToNv21(img)
+                                    }
 
-                                portraitScope.launch {
-                                    var tempBmp: Bitmap? = null
-                                    try {
-                                        if (generation.get() == currentGen) {
-                                            val analysisBmp = if (nativeConverted) {
-                                                reusableAnalysisBmp
-                                            } else {
-                                                fallbackNv21?.let { nv ->
-                                                    decodeNv21PortraitAnalysisBitmap(nv, w, h, rot, isFront)
-                                                }.also { tempBmp = it }
-                                            }
-                                            if (analysisBmp != null && !analysisBmp.isRecycled && generation.get() == currentGen) {
-                                                val execMode = activeSessionOptions.cameraMode
-                                                val allowAutoEyeFocus =
-                                                    SystemClock.elapsedRealtime() - userManualFocusTimestampMs > 2500L
-                                                if (execMode == OpticaCameraMode.PORTRAIT) {
-                                                    val maskFrame = portraitBokehProcessor.processLiveMaskFrame(
-                                                        sourceBitmap = analysisBmp,
-                                                        afFocused = activeAfFocused,
-                                                        focusNormX = fx,
-                                                        focusNormY = fy,
-                                                        focusDistanceNorm = activeFocusDistanceNorm,
-                                                    )
-                                                    if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
-                                                        activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
-                                                    }
-                                                    if (generation.get() == currentGen &&
-                                                        activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT
-                                                    ) {
-                                                        activePortraitMaskCallback?.invoke(maskFrame)
-                                                    }
-                                                } else if (execMode == OpticaCameraMode.AI_CAM) {
-                                                    val det = aiCamAnalyzer.analyzeFrame(
-                                                        bitmap = analysisBmp,
-                                                        iso = activeIso,
-                                                        exposureTimeNs = activeExposureTimeNs,
-                                                        focusDiopters = activeFocusDiopters,
-                                                        minFocusDistance = node.minFocusDistance,
-                                                        activeLensId = node.id,
-                                                    )
-                                                    activeAiDetection = det
-                                                    if (allowAutoEyeFocus && det.eyeFocusNorm != null) {
-                                                        activeFocusDisplayNorm = det.eyeFocusNorm
-                                                    }
-                                                    if (generation.get() == currentGen &&
-                                                        activeSessionOptions.cameraMode == OpticaCameraMode.AI_CAM
-                                                    ) {
-                                                        activeAiDetectionCallback?.invoke(det)
+                                    launched = true
+                                    portraitScope.launch {
+                                        var tempBmp: Bitmap? = null
+                                        try {
+                                            if (generation.get() == currentGen) {
+                                                val analysisBmp = if (nativeConverted) {
+                                                    passedBmp
+                                                } else {
+                                                    fallbackNv21?.let { nv ->
+                                                        decodeNv21PortraitAnalysisBitmap(nv, w, h, rot, isFront)
+                                                    }.also { tempBmp = it }
+                                                }
+                                                if (analysisBmp != null && !analysisBmp.isRecycled && generation.get() == currentGen) {
+                                                    val execMode = activeSessionOptions.cameraMode
+                                                    val allowAutoEyeFocus =
+                                                        SystemClock.elapsedRealtime() - userManualFocusTimestampMs > 2500L
+                                                    if (execMode == OpticaCameraMode.PORTRAIT) {
+                                                        val maskFrame = portraitBokehProcessor.processLiveMaskFrame(
+                                                            sourceBitmap = analysisBmp,
+                                                            afFocused = activeAfFocused,
+                                                            focusNormX = fx,
+                                                            focusNormY = fy,
+                                                            focusDistanceNorm = activeFocusDistanceNorm,
+                                                        )
+                                                        if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
+                                                            activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
+                                                        }
+                                                        if (generation.get() == currentGen &&
+                                                            activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT
+                                                        ) {
+                                                            activePortraitMaskCallback?.invoke(maskFrame)
+                                                        }
+                                                    } else if (execMode == OpticaCameraMode.AI_CAM) {
+                                                        val det = aiCamAnalyzer.analyzeFrame(
+                                                            bitmap = analysisBmp,
+                                                            iso = activeIso,
+                                                            exposureTimeNs = activeExposureTimeNs,
+                                                            focusDiopters = activeFocusDiopters,
+                                                            minFocusDistance = node.minFocusDistance,
+                                                            activeLensId = node.id,
+                                                        )
+                                                        activeAiDetection = det
+                                                        if (allowAutoEyeFocus && det.eyeFocusNorm != null) {
+                                                            activeFocusDisplayNorm = det.eyeFocusNorm
+                                                        }
+                                                        if (generation.get() == currentGen &&
+                                                            activeSessionOptions.cameraMode == OpticaCameraMode.AI_CAM
+                                                        ) {
+                                                            activeAiDetectionCallback?.invoke(det)
+                                                        }
                                                     }
                                                 }
                                             }
+                                        } finally {
+                                            tempBmp?.recycle()
+                                            isProcessingPortraitLive.set(false)
                                         }
-                                    } finally {
-                                        tempBmp?.recycle()
+                                    }
+                                } finally {
+                                    if (!launched) {
                                         isProcessingPortraitLive.set(false)
                                     }
                                 }
+                            } catch (_: Throwable) {
+                                // Ignore malformed frame during session teardown
                             } finally {
                                 img.close()
                             }
@@ -1487,15 +1530,31 @@ class TucanaCameraController(
                         oriented
                     }
 
-                    if (cameraMode == OpticaCameraMode.PORTRAIT && targetAspectFloat != null) {
-                        val croppedSharp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
-                            bitmap = baseProcessed,
-                            targetAspectWidthOverHeight = targetAspectFloat,
-                            upscaleTargetLongSide = null,
-                        )
-                        if (croppedSharp !== baseProcessed) {
-                            baseProcessed.recycle()
-                            baseProcessed = croppedSharp
+                    if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                        if (targetAspectFloat != null) {
+                            val croppedSharp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                                bitmap = baseProcessed,
+                                targetAspectWidthOverHeight = targetAspectFloat,
+                                upscaleTargetLongSide = null,
+                            )
+                            if (croppedSharp !== baseProcessed) {
+                                baseProcessed.recycle()
+                                baseProcessed = croppedSharp
+                            }
+                        }
+                        val portraitLong = maxOf(baseProcessed.width, baseProcessed.height)
+                        if (portraitLong > 4096) {
+                            val s = 4096f / portraitLong.toFloat()
+                            val capped = Bitmap.createScaledBitmap(
+                                baseProcessed,
+                                (baseProcessed.width * s).roundToInt().coerceAtLeast(1),
+                                (baseProcessed.height * s).roundToInt().coerceAtLeast(1),
+                                true,
+                            )
+                            if (capped !== baseProcessed) {
+                                baseProcessed.recycle()
+                                baseProcessed = capped
+                            }
                         }
                     }
 
@@ -1503,7 +1562,7 @@ class TucanaCameraController(
                     var sharpCopyForEdit: Bitmap? = null
                     var processed = if (cameraMode == OpticaCameraMode.PORTRAIT) {
                         sharpCopyForEdit = if (outputFormat != OpticaOutputFormat.RAW_DNG) {
-                            baseProcessed.copy(Bitmap.Config.ARGB_8888, false)
+                            runCatching { baseProcessed.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
                         } else {
                             null
                         }
@@ -2221,7 +2280,7 @@ class TucanaCameraController(
             var portraitResult: PortraitStillResult? = null
             var sharpCopyForEdit: Bitmap? = null
             if (cameraMode == OpticaCameraMode.PORTRAIT) {
-                sharpCopyForEdit = hdrBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                sharpCopyForEdit = runCatching { hdrBitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
                 val (fx, fy) = activeFocusDisplayNorm
                 val pRes = portraitBokehProcessor.processStillPortraitWithData(
                     fullResBitmap = hdrBitmap,

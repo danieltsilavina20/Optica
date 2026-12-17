@@ -135,13 +135,28 @@ class PortraitPreviewGLRenderer(
     private var compEdgeSoftHiLoc: Int = -1
     private var compVignetteAmtLoc: Int = -1
 
+    private var passthroughProgram: Int = 0
+    private var passPosLoc: Int = -1
+    private var passTexLoc: Int = -1
+    private var passCameraTexLoc: Int = -1
+    private var passTexMatrixLoc: Int = -1
+    private var passCropScaleOffsetLoc: Int = -1
+    private var passRotModeLoc: Int = -1
+    private var bokehProgramsReady: Boolean = false
+
     private lateinit var quadBuffer: FloatBuffer
 
+    @Volatile
     private var viewWidth: Int = 0
+    @Volatile
     private var viewHeight: Int = 0
+    @Volatile
     private var previewSize: CameraSize? = null
+    @Volatile
     private var displayRotation: Int = Surface.ROTATION_0
+    @Volatile
     private var targetApertureFStop: Float = 2.8f
+    @Volatile
     private var lensProfile: PortraitOpticalLens = PortraitOpticalLens.MAIN_27MM
 
     @Volatile
@@ -151,14 +166,19 @@ class PortraitPreviewGLRenderer(
     private var uploadedMaskH: Int = 0
     private var hasValidMask: Boolean = false
 
+    @Volatile
     private var targetPresence: Float = 0f
     private var animPresence: Float = 0f
+    @Volatile
     private var targetFocusGain: Float = 0.65f
     private var animFocusGain: Float = 0.65f
+    @Volatile
     private var targetFocusDistanceNorm: Float = 0.5f
     private var animFocusDistanceNorm: Float = 0.5f
     private var animApertureFStop: Float = 2.8f
+    @Volatile
     private var targetFocusNormX: Float = 0.5f
+    @Volatile
     private var targetFocusNormY: Float = 0.45f
     private var animFocusNormX: Float = 0.5f
     private var animFocusNormY: Float = 0.45f
@@ -183,9 +203,16 @@ class PortraitPreviewGLRenderer(
     ) {
         released = false
         notifiedFirstFrame = false
+        hasFirstCameraFrame = false
+        frameAvailable = false
+        hasValidMask = false
+        uploadedMaskW = 0
+        uploadedMaskH = 0
+        targetPresence = 0f
+        animPresence = 0f
         viewWidth = width.coerceAtLeast(1)
         viewHeight = height.coerceAtLeast(1)
-        previewSize = initialPreviewSize
+        previewSize = initialPreviewSize ?: previewSize
         displayRotation = initialDisplayRotation
         targetApertureFStop = initialApertureFStop.coerceIn(1.4f, 8.0f)
         animApertureFStop = targetApertureFStop
@@ -197,8 +224,18 @@ class PortraitPreviewGLRenderer(
 
         handler.post {
             if (released) return@post
-            initEgl(windowSurface)
-            initGlResources()
+            val initOk = runCatching {
+                if (!initEgl(windowSurface)) return@runCatching false
+                initGlResources()
+                cameraSurfaceTexture != null
+            }.getOrDefault(false)
+            if (!initOk || released) {
+                runCatching {
+                    releaseGlResources()
+                    releaseEgl()
+                }
+                return@post
+            }
             val camSt = cameraSurfaceTexture ?: return@post
             val w = viewWidth
             val h = viewHeight
@@ -211,11 +248,16 @@ class PortraitPreviewGLRenderer(
     }
 
     fun updateViewSize(width: Int, height: Int) {
+        val nw = width.coerceAtLeast(1)
+        val nh = height.coerceAtLeast(1)
+        viewWidth = nw
+        viewHeight = nh
         renderHandler?.post {
             if (released) return@post
-            viewWidth = width.coerceAtLeast(1)
-            viewHeight = height.coerceAtLeast(1)
-            ensureKawaseFbos(viewWidth, viewHeight)
+            runCatching {
+                ensureKawaseFbos(viewWidth, viewHeight)
+                if (hasFirstCameraFrame) drawFrame()
+            }
         }
     }
 
@@ -224,14 +266,14 @@ class PortraitPreviewGLRenderer(
         displayRotation: Int,
         apertureFStop: Float,
     ) {
+        if (this.previewSize != previewSize) {
+            notifiedFirstFrame = false
+        }
+        this.previewSize = previewSize
+        this.displayRotation = displayRotation
+        this.targetApertureFStop = apertureFStop.coerceIn(1.4f, 8.0f)
         renderHandler?.post {
             if (released) return@post
-            if (this.previewSize != previewSize) {
-                notifiedFirstFrame = false
-            }
-            this.previewSize = previewSize
-            this.displayRotation = displayRotation
-            this.targetApertureFStop = apertureFStop.coerceIn(1.4f, 8.0f)
             if (hasFirstCameraFrame) drawFrame()
         }
     }
@@ -241,15 +283,17 @@ class PortraitPreviewGLRenderer(
             lensId = cameraId,
             isFront = facing == CameraFacingKind.FRONT,
         )
+        lensProfile = nextProfile
         renderHandler?.post {
             if (released) return@post
-            lensProfile = nextProfile
             if (hasFirstCameraFrame) drawFrame()
         }
     }
 
     fun notifyNewCameraSession() {
         pendingMaskFrame = null
+        hasValidMask = false
+        targetPresence = 0f
         renderHandler?.post {
             if (released) return@post
             hasFirstCameraFrame = false
@@ -262,22 +306,22 @@ class PortraitPreviewGLRenderer(
     }
 
     fun updateFocusPoint(normX: Float, normY: Float, afFocused: Boolean? = null) {
+        targetFocusNormX = normX.coerceIn(0.08f, 0.92f)
+        targetFocusNormY = normY.coerceIn(0.08f, 0.92f)
+        if (afFocused != null) {
+            targetFocusGain = if (afFocused) 1.0f else 0.56f
+        }
         renderHandler?.post {
             if (released) return@post
-            targetFocusNormX = normX.coerceIn(0.08f, 0.92f)
-            targetFocusNormY = normY.coerceIn(0.08f, 0.92f)
-            if (afFocused != null) {
-                targetFocusGain = if (afFocused) 1.0f else 0.56f
-            }
             if (hasFirstCameraFrame) drawFrame()
         }
     }
 
     fun updateFocusTelemetry(afFocused: Boolean, focusDistanceNorm: Float) {
+        targetFocusGain = if (afFocused) 1.0f else 0.56f
+        targetFocusDistanceNorm = focusDistanceNorm.coerceIn(0f, 1f)
         renderHandler?.post {
             if (released) return@post
-            targetFocusGain = if (afFocused) 1.0f else 0.56f
-            targetFocusDistanceNorm = focusDistanceNorm.coerceIn(0f, 1f)
             if (hasFirstCameraFrame) drawFrame()
         }
     }
@@ -285,8 +329,8 @@ class PortraitPreviewGLRenderer(
     fun updateLiveMask(frame: LivePortraitMaskFrame?) {
         if (frame == null) {
             pendingMaskFrame = null
+            targetPresence = 0f
             renderHandler?.post {
-                targetPresence = 0f
                 if (!released && hasFirstCameraFrame) drawFrame()
             }
             return
@@ -307,15 +351,19 @@ class PortraitPreviewGLRenderer(
         renderHandler = null
         if (handler != null && thread != null) {
             if (Thread.currentThread() == thread) {
-                releaseGlResources()
-                releaseEgl()
+                runCatching {
+                    releaseGlResources()
+                    releaseEgl()
+                }
                 thread.quitSafely()
             } else {
                 val latch = CountDownLatch(1)
                 val posted = handler.post {
                     try {
-                        releaseGlResources()
-                        releaseEgl()
+                        runCatching {
+                            releaseGlResources()
+                            releaseEgl()
+                        }
                     } finally {
                         latch.countDown()
                         thread.quitSafely()
@@ -332,10 +380,14 @@ class PortraitPreviewGLRenderer(
         }
     }
 
-    private fun initEgl(windowSurface: SurfaceTexture) {
+    private fun initEgl(windowSurface: SurfaceTexture): Boolean {
         eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        if (eglDisplay == EGL14.EGL_NO_DISPLAY) return false
         val version = IntArray(2)
-        EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+            return false
+        }
 
         // Try OpenGL ES 3.0 first; cleanly fall back to ES 2.0 on legacy drivers
         val es3Config = chooseConfig(renderableType = EGL14.EGL_OPENGL_ES2_BIT or EGL_OPENGL_ES3_BIT_KHR)
@@ -355,22 +407,26 @@ class PortraitPreviewGLRenderer(
         }
 
         if (eglContext == EGL14.EGL_NO_CONTEXT) {
-            val es2Config = chooseConfig(renderableType = EGL14.EGL_OPENGL_ES2_BIT) ?: return
+            val es2Config = chooseConfig(renderableType = EGL14.EGL_OPENGL_ES2_BIT) ?: return false
             chosenConfig = es2Config
-            eglContext = EGL14.eglCreateContext(
+            val es2Ctx = EGL14.eglCreateContext(
                 eglDisplay,
                 es2Config,
                 EGL14.EGL_NO_CONTEXT,
                 intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
                 0,
             )
+            if (es2Ctx == null || es2Ctx == EGL14.EGL_NO_CONTEXT) return false
+            eglContext = es2Ctx
             isEs3Context = false
         }
 
-        val surfConfig = chosenConfig ?: return
+        val surfConfig = chosenConfig ?: return false
         val surfAttribs = intArrayOf(EGL14.EGL_NONE)
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, surfConfig, windowSurface, surfAttribs, 0)
-        EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+        val createdSurface = EGL14.eglCreateWindowSurface(eglDisplay, surfConfig, windowSurface, surfAttribs, 0)
+        if (createdSurface == null || createdSurface == EGL14.EGL_NO_SURFACE) return false
+        eglSurface = createdSurface
+        return EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
     }
 
     private fun chooseConfig(renderableType: Int): EGLConfig? {
@@ -433,70 +489,88 @@ class PortraitPreviewGLRenderer(
             }, renderHandler)
         }
 
+        passthroughProgram = tryBuildProgram(BASE_VS_ES2, BASE_FS_ES2)
+        passPosLoc = if (passthroughProgram != 0) GLES20.glGetAttribLocation(passthroughProgram, "aPos") else -1
+        passTexLoc = if (passthroughProgram != 0) GLES20.glGetAttribLocation(passthroughProgram, "aTex") else -1
+        passCameraTexLoc = if (passthroughProgram != 0) GLES20.glGetUniformLocation(passthroughProgram, "uCameraTex") else -1
+        passTexMatrixLoc = if (passthroughProgram != 0) GLES20.glGetUniformLocation(passthroughProgram, "uTexMatrix") else -1
+        passCropScaleOffsetLoc = if (passthroughProgram != 0) GLES20.glGetUniformLocation(passthroughProgram, "uCropScaleOffset") else -1
+        passRotModeLoc = if (passthroughProgram != 0) GLES20.glGetUniformLocation(passthroughProgram, "uRotMode") else -1
+
         baseProgram = buildProgramWithEsFallback(BASE_VS_ES3, BASE_FS_ES3, BASE_VS_ES2, BASE_FS_ES2)
-        basePosLoc = GLES20.glGetAttribLocation(baseProgram, "aPos")
-        baseTexLoc = GLES20.glGetAttribLocation(baseProgram, "aTex")
-        baseCameraTexLoc = GLES20.glGetUniformLocation(baseProgram, "uCameraTex")
-        baseTexMatrixLoc = GLES20.glGetUniformLocation(baseProgram, "uTexMatrix")
-        baseCropScaleOffsetLoc = GLES20.glGetUniformLocation(baseProgram, "uCropScaleOffset")
-        baseRotModeLoc = GLES20.glGetUniformLocation(baseProgram, "uRotMode")
+        basePosLoc = if (baseProgram != 0) GLES20.glGetAttribLocation(baseProgram, "aPos") else -1
+        baseTexLoc = if (baseProgram != 0) GLES20.glGetAttribLocation(baseProgram, "aTex") else -1
+        baseCameraTexLoc = if (baseProgram != 0) GLES20.glGetUniformLocation(baseProgram, "uCameraTex") else -1
+        baseTexMatrixLoc = if (baseProgram != 0) GLES20.glGetUniformLocation(baseProgram, "uTexMatrix") else -1
+        baseCropScaleOffsetLoc = if (baseProgram != 0) GLES20.glGetUniformLocation(baseProgram, "uCropScaleOffset") else -1
+        baseRotModeLoc = if (baseProgram != 0) GLES20.glGetUniformLocation(baseProgram, "uRotMode") else -1
 
         maskSnapProgram = buildProgramWithEsFallback(QUAD_VS_ES3, MASK_SNAP_FS_ES3, QUAD_VS_ES2, MASK_SNAP_FS_ES2)
-        snapPosLoc = GLES20.glGetAttribLocation(maskSnapProgram, "aPos")
-        snapTexLoc = GLES20.glGetAttribLocation(maskSnapProgram, "aTex")
-        snapBaseTexLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uBaseTex")
-        snapMaskTexLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uMaskTex")
-        snapCropScaleOffsetLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uCropScaleOffset")
-        snapTexelStepLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uTexelStep")
-        snapPresenceAlphaLoc = GLES20.glGetUniformLocation(maskSnapProgram, "uPresenceAlpha")
+        snapPosLoc = if (maskSnapProgram != 0) GLES20.glGetAttribLocation(maskSnapProgram, "aPos") else -1
+        snapTexLoc = if (maskSnapProgram != 0) GLES20.glGetAttribLocation(maskSnapProgram, "aTex") else -1
+        snapBaseTexLoc = if (maskSnapProgram != 0) GLES20.glGetUniformLocation(maskSnapProgram, "uBaseTex") else -1
+        snapMaskTexLoc = if (maskSnapProgram != 0) GLES20.glGetUniformLocation(maskSnapProgram, "uMaskTex") else -1
+        snapCropScaleOffsetLoc = if (maskSnapProgram != 0) GLES20.glGetUniformLocation(maskSnapProgram, "uCropScaleOffset") else -1
+        snapTexelStepLoc = if (maskSnapProgram != 0) GLES20.glGetUniformLocation(maskSnapProgram, "uTexelStep") else -1
+        snapPresenceAlphaLoc = if (maskSnapProgram != 0) GLES20.glGetUniformLocation(maskSnapProgram, "uPresenceAlpha") else -1
 
         bgIsolateProgram = buildProgramWithEsFallback(QUAD_VS_ES3, BG_ISOLATE_FS_ES3, QUAD_VS_ES2, BG_ISOLATE_FS_ES2)
-        bgIsoPosLoc = GLES20.glGetAttribLocation(bgIsolateProgram, "aPos")
-        bgIsoTexLoc = GLES20.glGetAttribLocation(bgIsolateProgram, "aTex")
-        bgIsoBaseTexLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uBaseTex")
-        bgIsoMaskSnapTexLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uMaskSnapTex")
-        bgIsoTexelStepLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uTexelStep")
-        bgIsoPresenceAlphaLoc = GLES20.glGetUniformLocation(bgIsolateProgram, "uPresenceAlpha")
+        bgIsoPosLoc = if (bgIsolateProgram != 0) GLES20.glGetAttribLocation(bgIsolateProgram, "aPos") else -1
+        bgIsoTexLoc = if (bgIsolateProgram != 0) GLES20.glGetAttribLocation(bgIsolateProgram, "aTex") else -1
+        bgIsoBaseTexLoc = if (bgIsolateProgram != 0) GLES20.glGetUniformLocation(bgIsolateProgram, "uBaseTex") else -1
+        bgIsoMaskSnapTexLoc = if (bgIsolateProgram != 0) GLES20.glGetUniformLocation(bgIsolateProgram, "uMaskSnapTex") else -1
+        bgIsoTexelStepLoc = if (bgIsolateProgram != 0) GLES20.glGetUniformLocation(bgIsolateProgram, "uTexelStep") else -1
+        bgIsoPresenceAlphaLoc = if (bgIsolateProgram != 0) GLES20.glGetUniformLocation(bgIsolateProgram, "uPresenceAlpha") else -1
 
         kawaseDownProgram = buildProgramWithEsFallback(QUAD_VS_ES3, KAWASE_DOWN_FS_ES3, QUAD_VS_ES2, KAWASE_DOWN_FS_ES2)
-        downPosLoc = GLES20.glGetAttribLocation(kawaseDownProgram, "aPos")
-        downTexLoc = GLES20.glGetAttribLocation(kawaseDownProgram, "aTex")
-        downUTexLoc = GLES20.glGetUniformLocation(kawaseDownProgram, "uTex")
-        downUHalfPixelLoc = GLES20.glGetUniformLocation(kawaseDownProgram, "uHalfPixel")
-        downUOffsetLoc = GLES20.glGetUniformLocation(kawaseDownProgram, "uOffset")
+        downPosLoc = if (kawaseDownProgram != 0) GLES20.glGetAttribLocation(kawaseDownProgram, "aPos") else -1
+        downTexLoc = if (kawaseDownProgram != 0) GLES20.glGetAttribLocation(kawaseDownProgram, "aTex") else -1
+        downUTexLoc = if (kawaseDownProgram != 0) GLES20.glGetUniformLocation(kawaseDownProgram, "uTex") else -1
+        downUHalfPixelLoc = if (kawaseDownProgram != 0) GLES20.glGetUniformLocation(kawaseDownProgram, "uHalfPixel") else -1
+        downUOffsetLoc = if (kawaseDownProgram != 0) GLES20.glGetUniformLocation(kawaseDownProgram, "uOffset") else -1
 
         kawaseUpProgram = buildProgramWithEsFallback(QUAD_VS_ES3, KAWASE_UP_FS_ES3, QUAD_VS_ES2, KAWASE_UP_FS_ES2)
-        upPosLoc = GLES20.glGetAttribLocation(kawaseUpProgram, "aPos")
-        upTexLoc = GLES20.glGetAttribLocation(kawaseUpProgram, "aTex")
-        upUTexLoc = GLES20.glGetUniformLocation(kawaseUpProgram, "uTex")
-        upUBgFallbackTexLoc = GLES20.glGetUniformLocation(kawaseUpProgram, "uBgFallbackTex")
-        upUHalfPixelLoc = GLES20.glGetUniformLocation(kawaseUpProgram, "uHalfPixel")
-        upUOffsetLoc = GLES20.glGetUniformLocation(kawaseUpProgram, "uOffset")
-        upUBloomGainLoc = GLES20.glGetUniformLocation(kawaseUpProgram, "uBloomGain")
+        upPosLoc = if (kawaseUpProgram != 0) GLES20.glGetAttribLocation(kawaseUpProgram, "aPos") else -1
+        upTexLoc = if (kawaseUpProgram != 0) GLES20.glGetAttribLocation(kawaseUpProgram, "aTex") else -1
+        upUTexLoc = if (kawaseUpProgram != 0) GLES20.glGetUniformLocation(kawaseUpProgram, "uTex") else -1
+        upUBgFallbackTexLoc = if (kawaseUpProgram != 0) GLES20.glGetUniformLocation(kawaseUpProgram, "uBgFallbackTex") else -1
+        upUHalfPixelLoc = if (kawaseUpProgram != 0) GLES20.glGetUniformLocation(kawaseUpProgram, "uHalfPixel") else -1
+        upUOffsetLoc = if (kawaseUpProgram != 0) GLES20.glGetUniformLocation(kawaseUpProgram, "uOffset") else -1
+        upUBloomGainLoc = if (kawaseUpProgram != 0) GLES20.glGetUniformLocation(kawaseUpProgram, "uBloomGain") else -1
 
         compositeProgram = buildProgramWithEsFallback(COMPOSITE_VS_ES3, COMPOSITE_FS_ES3, COMPOSITE_VS_ES2, COMPOSITE_FS_ES2)
-        compPosLoc = GLES20.glGetAttribLocation(compositeProgram, "aPos")
-        compTexLoc = GLES20.glGetAttribLocation(compositeProgram, "aTex")
-        compCameraTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uCameraTex")
-        compNearBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uNearBlurTex")
-        compFarBlurTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uFarBlurTex")
-        compMaskSnapTexLoc = GLES20.glGetUniformLocation(compositeProgram, "uMaskSnapTex")
-        compTexMatrixLoc = GLES20.glGetUniformLocation(compositeProgram, "uTexMatrix")
-        compCropScaleOffsetLoc = GLES20.glGetUniformLocation(compositeProgram, "uCropScaleOffset")
-        compRotModeLoc = GLES20.glGetUniformLocation(compositeProgram, "uRotMode")
-        compLiveStrengthLoc = GLES20.glGetUniformLocation(compositeProgram, "uLiveStrength")
-        compPresenceAlphaLoc = GLES20.glGetUniformLocation(compositeProgram, "uPresenceAlpha")
-        compFocusGlLoc = GLES20.glGetUniformLocation(compositeProgram, "uFocusGl")
-        compViewAspectLoc = GLES20.glGetUniformLocation(compositeProgram, "uViewAspect")
-        compBgFloorLoc = GLES20.glGetUniformLocation(compositeProgram, "uBgFloor")
-        compEdgeSoftLoLoc = GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftLo")
-        compEdgeSoftHiLoc = GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftHi")
-        compVignetteAmtLoc = GLES20.glGetUniformLocation(compositeProgram, "uVignetteAmt")
+        compPosLoc = if (compositeProgram != 0) GLES20.glGetAttribLocation(compositeProgram, "aPos") else -1
+        compTexLoc = if (compositeProgram != 0) GLES20.glGetAttribLocation(compositeProgram, "aTex") else -1
+        compCameraTexLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uCameraTex") else -1
+        compNearBlurTexLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uNearBlurTex") else -1
+        compFarBlurTexLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uFarBlurTex") else -1
+        compMaskSnapTexLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uMaskSnapTex") else -1
+        compTexMatrixLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uTexMatrix") else -1
+        compCropScaleOffsetLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uCropScaleOffset") else -1
+        compRotModeLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uRotMode") else -1
+        compLiveStrengthLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uLiveStrength") else -1
+        compPresenceAlphaLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uPresenceAlpha") else -1
+        compFocusGlLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uFocusGl") else -1
+        compViewAspectLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uViewAspect") else -1
+        compBgFloorLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uBgFloor") else -1
+        compEdgeSoftLoLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftLo") else -1
+        compEdgeSoftHiLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftHi") else -1
+        compVignetteAmtLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uVignetteAmt") else -1
 
-        ensureKawaseFbos(viewWidth, viewHeight)
+        bokehProgramsReady = baseProgram != 0 && basePosLoc >= 0 && baseTexLoc >= 0 &&
+            maskSnapProgram != 0 && snapPosLoc >= 0 && snapTexLoc >= 0 &&
+            bgIsolateProgram != 0 && bgIsoPosLoc >= 0 && bgIsoTexLoc >= 0 &&
+            kawaseDownProgram != 0 && downPosLoc >= 0 && downTexLoc >= 0 &&
+            kawaseUpProgram != 0 && upPosLoc >= 0 && upTexLoc >= 0 &&
+            compositeProgram != 0 && compPosLoc >= 0 && compTexLoc >= 0
+
+        if (bokehProgramsReady) {
+            ensureKawaseFbos(viewWidth, viewHeight)
+        }
     }
 
     private fun ensureKawaseFbos(vw: Int, vh: Int) {
+        if (!bokehProgramsReady) return
         val baseScale = minOf(0.5f, 480f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
         val bw = (vw * baseScale).toInt().coerceAtLeast(128)
         val bh = (vh * baseScale).toInt().coerceAtLeast(128)
@@ -515,7 +589,7 @@ class PortraitPreviewGLRenderer(
         kawaseUpFbo = createFbo(bw, bh)
     }
 
-    private fun createFbo(w: Int, h: Int): FboTarget {
+    private fun createFbo(w: Int, h: Int): FboTarget? {
         val fbos = IntArray(1)
         val texs = IntArray(1)
         GLES20.glGenFramebuffers(1, fbos, 0)
@@ -530,7 +604,13 @@ class PortraitPreviewGLRenderer(
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[0])
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texs[0], 0)
+        val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            GLES20.glDeleteFramebuffers(1, fbos, 0)
+            GLES20.glDeleteTextures(1, texs, 0)
+            return null
+        }
         return FboTarget(fbos[0], texs[0], w, h)
     }
 
@@ -612,191 +692,208 @@ class PortraitPreviewGLRenderer(
     }
 
     private fun drawFrame() {
-        if (released || eglDisplay == EGL14.EGL_NO_DISPLAY) return
+        if (released || eglDisplay == EGL14.EGL_NO_DISPLAY || eglSurface == EGL14.EGL_NO_SURFACE) return
         val camSt = cameraSurfaceTexture ?: return
 
-        if (frameAvailable) {
-            frameAvailable = false
-            hasFirstCameraFrame = true
-            runCatching {
+        runCatching {
+            if (frameAvailable) {
+                frameAvailable = false
+                hasFirstCameraFrame = true
                 camSt.updateTexImage()
                 camSt.getTransformMatrix(stMatrix)
             }
-        }
-        if (!hasFirstCameraFrame) return
+            if (!hasFirstCameraFrame) return
 
-        uploadPendingMaskIfNeeded()
+            uploadPendingMaskIfNeeded()
 
-        // Smooth 60 fps optical slew
-        animPresence += (targetPresence - animPresence) * 0.28f
-        if (abs(targetPresence - animPresence) < 0.005f) animPresence = targetPresence
-        animFocusGain += (targetFocusGain - animFocusGain) * 0.22f
-        animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.22f
-        animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.28f
-        animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.34f
-        animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.34f
+            // Smooth 60 fps optical slew
+            animPresence += (targetPresence - animPresence) * 0.28f
+            if (abs(targetPresence - animPresence) < 0.005f) animPresence = targetPresence
+            animFocusGain += (targetFocusGain - animFocusGain) * 0.22f
+            animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.22f
+            animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.28f
+            animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.34f
+            animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.34f
 
-        val cropParams = computeCenterCropParams()
-        val cropScaleX = cropParams[0]
-        val cropScaleY = cropParams[1]
-        val cropOffX = cropParams[2]
-        val cropOffY = cropParams[3]
-        val rotMode = when (displayRotation) {
-            Surface.ROTATION_90 -> 1
-            Surface.ROTATION_180 -> 2
-            Surface.ROTATION_270 -> 3
-            else -> 0
-        }
+            val cropParams = computeCenterCropParams()
+            val cropScaleX = cropParams[0]
+            val cropScaleY = cropParams[1]
+            val cropOffX = cropParams[2]
+            val cropOffY = cropParams[3]
+            val rotMode = when (displayRotation) {
+                Surface.ROTATION_90 -> 1
+                Surface.ROTATION_180 -> 2
+                Surface.ROTATION_270 -> 3
+                else -> 0
+            }
 
-        val activeLens = lensProfile
-        val normAperture = 1f - ((animApertureFStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
-        val curved = normAperture.pow(1.15f)
-        val focusDofScale = (0.80f + 0.32f * animFocusDistanceNorm) * activeLens.bokehScale
-        val liveStrength = ((0.16f + curved * 0.80f) * animFocusGain * focusDofScale).coerceIn(0.08f, 0.96f)
-        val viewAspect = viewWidth.toFloat() / viewHeight.toFloat().coerceAtLeast(1f)
-        val effectivePresence = if (hasValidMask) animPresence else 0f
-        val apertureVignette = activeLens.vignetteStrength * (0.55f + 0.45f * curved) * effectivePresence
+            val activeLens = lensProfile
+            val normAperture = 1f - ((animApertureFStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
+            val curved = normAperture.pow(1.15f)
+            val focusDofScale = (0.80f + 0.32f * animFocusDistanceNorm) * activeLens.bokehScale
+            val liveStrength = ((0.16f + curved * 0.80f) * animFocusGain * focusDofScale).coerceIn(0.08f, 0.96f)
+            val viewAspect = viewWidth.toFloat() / viewHeight.toFloat().coerceAtLeast(1f)
+            val effectivePresence = if (hasValidMask) animPresence else 0f
+            val apertureVignette = activeLens.vignetteStrength * (0.55f + 0.45f * curved) * effectivePresence
 
-        val base = baseFbo
-        val mSnap = maskSnapFbo
-        val bgClean = bgCleanFbo
-        val kDown = kawaseDownFbo
-        val kUp = kawaseUpFbo
+            val base = baseFbo
+            val mSnap = maskSnapFbo
+            val bgClean = bgCleanFbo
+            val kDown = kawaseDownFbo
+            val kUp = kawaseUpFbo
 
-        if (base != null && mSnap != null && bgClean != null && kDown != null && kUp != null) {
-            // Pass 0: Live T_n frame upright + CenterCrop into 1/2 res baseFbo
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, base.fboId)
-            GLES20.glViewport(0, 0, base.width, base.height)
-            GLES20.glUseProgram(baseProgram)
-            bindQuad(basePosLoc, baseTexLoc)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
-            GLES20.glUniform1i(baseCameraTexLoc, 0)
-            GLES20.glUniformMatrix4fv(baseTexMatrixLoc, 1, false, stMatrix, 0)
-            GLES20.glUniform4f(baseCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
-            GLES20.glUniform1i(baseRotModeLoc, rotMode)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            val canRenderFullBokeh = bokehProgramsReady &&
+                base != null && mSnap != null && bgClean != null && kDown != null && kUp != null
 
-            // Pass 1: Live GPU 13-tap joint-bilateral contour snap locks MediaPipe mask onto live T_n edges
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mSnap.fboId)
-            GLES20.glViewport(0, 0, mSnap.width, mSnap.height)
-            GLES20.glUseProgram(maskSnapProgram)
-            bindQuad(snapPosLoc, snapTexLoc)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
-            GLES20.glUniform1i(snapBaseTexLoc, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
-            GLES20.glUniform1i(snapMaskTexLoc, 1)
-            GLES20.glUniform4f(snapCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
-            GLES20.glUniform2f(
-                snapTexelStepLoc,
-                1.0f / base.width.coerceAtLeast(1).toFloat(),
-                1.0f / base.height.coerceAtLeast(1).toFloat(),
-            )
-            GLES20.glUniform1f(snapPresenceAlphaLoc, effectivePresence)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            if (canRenderFullBokeh) {
+                // Pass 0: Live T_n frame upright + CenterCrop into 1/2 res baseFbo
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, base!!.fboId)
+                GLES20.glViewport(0, 0, base.width, base.height)
+                GLES20.glUseProgram(baseProgram)
+                bindQuad(basePosLoc, baseTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+                GLES20.glUniform1i(baseCameraTexLoc, 0)
+                GLES20.glUniformMatrix4fv(baseTexMatrixLoc, 1, false, stMatrix, 0)
+                GLES20.glUniform4f(baseCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+                GLES20.glUniform1i(baseRotModeLoc, rotMode)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 2: Pure-background isolation removes foreground colors before Kawase blur
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgClean.fboId)
-            GLES20.glViewport(0, 0, bgClean.width, bgClean.height)
-            GLES20.glUseProgram(bgIsolateProgram)
-            bindQuad(bgIsoPosLoc, bgIsoTexLoc)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
-            GLES20.glUniform1i(bgIsoBaseTexLoc, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap.texId)
-            GLES20.glUniform1i(bgIsoMaskSnapTexLoc, 1)
-            GLES20.glUniform2f(
-                bgIsoTexelStepLoc,
-                1.0f / bgClean.width.coerceAtLeast(1).toFloat(),
-                1.0f / bgClean.height.coerceAtLeast(1).toFloat(),
-            )
-            GLES20.glUniform1f(bgIsoPresenceAlphaLoc, effectivePresence)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                // Pass 1: Live GPU 13-tap joint-bilateral contour snap locks MediaPipe mask onto live T_n edges
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, mSnap!!.fboId)
+                GLES20.glViewport(0, 0, mSnap.width, mSnap.height)
+                GLES20.glUseProgram(maskSnapProgram)
+                bindQuad(snapPosLoc, snapTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
+                GLES20.glUniform1i(snapBaseTexLoc, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
+                GLES20.glUniform1i(snapMaskTexLoc, 1)
+                GLES20.glUniform4f(snapCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+                GLES20.glUniform2f(
+                    snapTexelStepLoc,
+                    1.0f / base.width.coerceAtLeast(1).toFloat(),
+                    1.0f / base.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(snapPresenceAlphaLoc, effectivePresence)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Dual-Kawase Pass 1: 5-tap Downsample into 1/4 res
-            val kawaseDownOffset = (1.15f + curved * 2.15f) * focusDofScale
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown.fboId)
-            GLES20.glViewport(0, 0, kDown.width, kDown.height)
-            GLES20.glUseProgram(kawaseDownProgram)
-            bindQuad(downPosLoc, downTexLoc)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
-            GLES20.glUniform1i(downUTexLoc, 0)
-            GLES20.glUniform2f(
-                downUHalfPixelLoc,
-                0.5f / bgClean.width.coerceAtLeast(1).toFloat(),
-                0.5f / bgClean.height.coerceAtLeast(1).toFloat(),
-            )
-            GLES20.glUniform1f(downUOffsetLoc, kawaseDownOffset)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                // Pass 2: Pure-background isolation removes foreground colors before Kawase blur
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgClean!!.fboId)
+                GLES20.glViewport(0, 0, bgClean.width, bgClean.height)
+                GLES20.glUseProgram(bgIsolateProgram)
+                bindQuad(bgIsoPosLoc, bgIsoTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, base.texId)
+                GLES20.glUniform1i(bgIsoBaseTexLoc, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap.texId)
+                GLES20.glUniform1i(bgIsoMaskSnapTexLoc, 1)
+                GLES20.glUniform2f(
+                    bgIsoTexelStepLoc,
+                    1.0f / bgClean.width.coerceAtLeast(1).toFloat(),
+                    1.0f / bgClean.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(bgIsoPresenceAlphaLoc, effectivePresence)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Dual-Kawase Pass 2: 9-tap Tent Upsample + specular bloom back into 1/2 res
-            val kawaseUpOffset = (1.35f + curved * 2.65f) * focusDofScale
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp.fboId)
-            GLES20.glViewport(0, 0, kUp.width, kUp.height)
-            GLES20.glUseProgram(kawaseUpProgram)
-            bindQuad(upPosLoc, upTexLoc)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown.texId)
-            GLES20.glUniform1i(upUTexLoc, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
-            GLES20.glUniform1i(upUBgFallbackTexLoc, 1)
-            GLES20.glUniform2f(
-                upUHalfPixelLoc,
-                0.5f / kDown.width.coerceAtLeast(1).toFloat(),
-                0.5f / kDown.height.coerceAtLeast(1).toFloat(),
-            )
-            GLES20.glUniform1f(upUOffsetLoc, kawaseUpOffset)
-            GLES20.glUniform1f(upUBloomGainLoc, 0.85f + curved * 0.75f)
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        }
+                // Dual-Kawase Pass 1: 5-tap Downsample into 1/4 res
+                val kawaseDownOffset = (1.15f + curved * 2.15f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown!!.fboId)
+                GLES20.glViewport(0, 0, kDown.width, kDown.height)
+                GLES20.glUseProgram(kawaseDownProgram)
+                bindQuad(downPosLoc, downTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
+                GLES20.glUniform1i(downUTexLoc, 0)
+                GLES20.glUniform2f(
+                    downUHalfPixelLoc,
+                    0.5f / bgClean.width.coerceAtLeast(1).toFloat(),
+                    0.5f / bgClean.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(downUOffsetLoc, kawaseDownOffset)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-        // Final full-res composite onto SurfaceTexture / TextureView
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, viewWidth, viewHeight)
-        GLES20.glUseProgram(compositeProgram)
-        bindQuad(compPosLoc, compTexLoc)
+                // Dual-Kawase Pass 2: 9-tap Tent Upsample + specular bloom back into 1/2 res
+                val kawaseUpOffset = (1.35f + curved * 2.65f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp!!.fboId)
+                GLES20.glViewport(0, 0, kUp.width, kUp.height)
+                GLES20.glUseProgram(kawaseUpProgram)
+                bindQuad(upPosLoc, upTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown.texId)
+                GLES20.glUniform1i(upUTexLoc, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
+                GLES20.glUniform1i(upUBgFallbackTexLoc, 1)
+                GLES20.glUniform2f(
+                    upUHalfPixelLoc,
+                    0.5f / kDown.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(upUOffsetLoc, kawaseUpOffset)
+                GLES20.glUniform1f(upUBloomGainLoc, 0.85f + curved * 0.75f)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
-        GLES20.glUniform1i(compCameraTexLoc, 0)
+                // Final full-res composite onto SurfaceTexture / TextureView
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, viewWidth, viewHeight)
+                GLES20.glUseProgram(compositeProgram)
+                bindQuad(compPosLoc, compTexLoc)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean?.texId ?: 0)
-        GLES20.glUniform1i(compNearBlurTexLoc, 1)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+                GLES20.glUniform1i(compCameraTexLoc, 0)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp?.texId ?: 0)
-        GLES20.glUniform1i(compFarBlurTexLoc, 2)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
+                GLES20.glUniform1i(compNearBlurTexLoc, 1)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap?.texId ?: 0)
-        GLES20.glUniform1i(compMaskSnapTexLoc, 3)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp.texId)
+                GLES20.glUniform1i(compFarBlurTexLoc, 2)
 
-        GLES20.glUniformMatrix4fv(compTexMatrixLoc, 1, false, stMatrix, 0)
-        GLES20.glUniform4f(compCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
-        GLES20.glUniform1i(compRotModeLoc, rotMode)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mSnap.texId)
+                GLES20.glUniform1i(compMaskSnapTexLoc, 3)
 
-        GLES20.glUniform1f(compLiveStrengthLoc, liveStrength)
-        GLES20.glUniform1f(compPresenceAlphaLoc, effectivePresence)
-        GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
-        GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
-        GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
-        GLES20.glUniform1f(compEdgeSoftLoLoc, activeLens.edgeFeatherLo + 0.04f)
-        GLES20.glUniform1f(compEdgeSoftHiLoc, activeLens.edgeFeatherHi - 0.02f)
-        GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
+                GLES20.glUniformMatrix4fv(compTexMatrixLoc, 1, false, stMatrix, 0)
+                GLES20.glUniform4f(compCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+                GLES20.glUniform1i(compRotModeLoc, rotMode)
 
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
-        if (!notifiedFirstFrame) {
-            notifiedFirstFrame = true
-            mainHandler.post {
-                if (!released) {
-                    onFirstFrameRendered?.invoke()
+                GLES20.glUniform1f(compLiveStrengthLoc, liveStrength)
+                GLES20.glUniform1f(compPresenceAlphaLoc, effectivePresence)
+                GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
+                GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
+                GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
+                GLES20.glUniform1f(compEdgeSoftLoLoc, activeLens.edgeFeatherLo + 0.04f)
+                GLES20.glUniform1f(compEdgeSoftHiLoc, activeLens.edgeFeatherHi - 0.02f)
+                GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
+
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            } else if (passthroughProgram != 0 && passPosLoc >= 0 && passTexLoc >= 0) {
+                // Safe passthrough ES 2.0 fallback if FBO or bokeh shaders fail on any legacy ROM
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, viewWidth, viewHeight)
+                GLES20.glUseProgram(passthroughProgram)
+                bindQuad(passPosLoc, passTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+                GLES20.glUniform1i(passCameraTexLoc, 0)
+                GLES20.glUniformMatrix4fv(passTexMatrixLoc, 1, false, stMatrix, 0)
+                GLES20.glUniform4f(passCropScaleOffsetLoc, cropScaleX, cropScaleY, cropOffX, cropOffY)
+                GLES20.glUniform1i(passRotModeLoc, rotMode)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            }
+
+            EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+            if (!notifiedFirstFrame) {
+                notifiedFirstFrame = true
+                mainHandler.post {
+                    if (!released) {
+                        onFirstFrameRendered?.invoke()
+                    }
                 }
             }
         }
@@ -832,6 +929,7 @@ class PortraitPreviewGLRenderer(
     }
 
     private fun bindQuad(posLoc: Int, texLoc: Int) {
+        if (posLoc < 0 || texLoc < 0) return
         quadBuffer.position(0)
         GLES20.glEnableVertexAttribArray(posLoc)
         GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 16, quadBuffer)
@@ -896,6 +994,7 @@ class PortraitPreviewGLRenderer(
         deleteAllFbos()
         if (cameraTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(cameraTexId), 0)
         if (maskTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(maskTexId), 0)
+        if (passthroughProgram != 0) GLES20.glDeleteProgram(passthroughProgram)
         if (baseProgram != 0) GLES20.glDeleteProgram(baseProgram)
         if (maskSnapProgram != 0) GLES20.glDeleteProgram(maskSnapProgram)
         if (bgIsolateProgram != 0) GLES20.glDeleteProgram(bgIsolateProgram)
@@ -904,12 +1003,14 @@ class PortraitPreviewGLRenderer(
         if (compositeProgram != 0) GLES20.glDeleteProgram(compositeProgram)
         cameraTexId = 0
         maskTexId = 0
+        passthroughProgram = 0
         baseProgram = 0
         maskSnapProgram = 0
         bgIsolateProgram = 0
         kawaseDownProgram = 0
         kawaseUpProgram = 0
         compositeProgram = 0
+        bokehProgramsReady = false
     }
 
     private fun releaseEgl() {

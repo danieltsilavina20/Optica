@@ -46,27 +46,31 @@ data class SegmentationMaskData(
 
 /**
  * Dual-mode Portrait & Subject Segmentation Engine:
- * 1) Live 60fps pipeline: MediaPipe ImageSegmenter (selfie_segmenter.tflite) running with Delegate.GPU
- *    on a dedicated single-thread GPU context (zero Google Play Services required).
- * 2) High-precision 12MP still capture:
+ * 1) Live 60fps pipeline: Bundled ML Kit Selfie Segmentation (STREAM_MODE, zero GMS required)
+ *    with MediaPipe ImageSegmenter (selfie_segmenter.tflite, Delegate.CPU) fallback so custom ROMs
+ *    and Adreno drivers never hit MediaPipe Delegate.GPU SIGABRTs on non-EGL threads.
+ * 2) High-precision still capture:
  *    - Automatically uses GMS ML Kit Subject Segmentation when Google Play Services + module are present
  *    - Seamlessly runs standalone offline fusion (MediaPipe selfie_multiclass_256x256.tflite +
- *      ONNX Runtime u2netp.onnx salient object/portrait network) on ROMs without Google Apps.
+ *      ONNX Runtime u2netp.onnx CPU inference) on ROMs without Google Apps.
  * 3) Enforces morphological core closing + exterior-BFS interior hole filling so arms, hands,
  *    clothing, and ears never get smeared with background bokeh.
  */
 class PortraitSegmentationEngine(
     private val context: Context?,
 ) {
-    private val mediaPipeGpuExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "OpticaMediaPipeGPU").apply { isDaemon = true }
+    private val liveSegExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "OpticaLiveSeg").apply { isDaemon = true }
     }
-    private val mediaPipeGpuDispatcher = mediaPipeGpuExecutor.asCoroutineDispatcher()
+    private val liveSegDispatcher = liveSegExecutor.asCoroutineDispatcher()
 
     private val stillInferenceExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "OpticaStillSeg").apply { isDaemon = true }
     }
     private val stillInferenceDispatcher = stillInferenceExecutor.asCoroutineDispatcher()
+
+    @Volatile
+    private var isClosed = false
 
     @Volatile
     private var liveMediaPipeInitialized = false
@@ -107,45 +111,13 @@ class PortraitSegmentationEngine(
         SubjectSegmentation.getClient(options)
     }
 
-    suspend fun segmentLiveFrame(bitmap: Bitmap): SegmentationMaskData? = withContext(mediaPipeGpuDispatcher) {
-        val segmenter = ensureLiveMediaPipeSegmenter()
-        if (segmenter != null) {
-            val mpResult = runCatching {
-                val argb = ensureArgb8888(bitmap)
-                try {
-                    val mpImg = BitmapImageBuilder(argb).build()
-                    val res = segmenter.segment(mpImg)
-                    val masks = res.confidenceMasks().orElse(null)
-                    if (!masks.isNullOrEmpty()) {
-                        val targetIdx = if (masks.size >= 2) 1 else 0
-                        val maskImg = masks[targetIdx]
-                        val mw = maskImg.width
-                        val mh = maskImg.height
-                        val buf = ByteBufferExtractor.extract(maskImg).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                        val raw = FloatArray(mw * mh)
-                        for (i in raw.indices) {
-                            val v = if (buf.hasRemaining()) buf.get() else 0f
-                            raw[i] = (if (targetIdx == 0 && masks.size == 1) 1f - v else v).coerceIn(0f, 1f)
-                        }
-                        SegmentationMaskData(
-                            alpha = raw,
-                            width = mw,
-                            height = mh,
-                            engineLabel = "MediaPipe GPU",
-                            isHumanDetected = hasHumanPresence(raw),
-                        )
-                    } else {
-                        null
-                    }
-                } finally {
-                    if (argb !== bitmap) argb.recycle()
-                }
-            }.getOrNull()
-            if (mpResult != null) return@withContext mpResult
+    suspend fun segmentLiveFrame(bitmap: Bitmap): SegmentationMaskData? = withContext(liveSegDispatcher) {
+        if (isClosed || bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) {
+            return@withContext null
         }
 
-        // Fallback to bundled ML Kit Selfie Segmentation (also zero GMS)
-        runCatching {
+        // Primary live path: Bundled ML Kit Selfie Segmentation (STREAM_MODE, zero GMS required, ~8-15ms at 320px)
+        val mlkitResult = runCatching {
             val mask = awaitMlkitSelfie(mlkitStreamFallback, bitmap)
             val mw = mask.width
             val mh = mask.height
@@ -163,6 +135,43 @@ class PortraitSegmentationEngine(
                 isHumanDetected = hasHumanPresence(raw),
             )
         }.getOrNull()
+        if (mlkitResult != null) return@withContext mlkitResult
+
+        if (isClosed || bitmap.isRecycled) return@withContext null
+
+        // Secondary fallback: MediaPipe CPU Selfie Segmenter (strictly Delegate.CPU, zero GMS, never GPU SIGABRT)
+        val segmenter = ensureLiveMediaPipeSegmenter() ?: return@withContext null
+        runCatching {
+            val argb = ensureArgb8888(bitmap) ?: return@runCatching null
+            try {
+                val mpImg = BitmapImageBuilder(argb).build()
+                val res = segmenter.segment(mpImg)
+                val masks = res.confidenceMasks().orElse(null)
+                if (!masks.isNullOrEmpty()) {
+                    val targetIdx = if (masks.size >= 2) 1 else 0
+                    val maskImg = masks[targetIdx]
+                    val mw = maskImg.width
+                    val mh = maskImg.height
+                    val buf = ByteBufferExtractor.extract(maskImg).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    val raw = FloatArray(mw * mh)
+                    for (i in raw.indices) {
+                        val v = if (buf.hasRemaining()) buf.get() else 0f
+                        raw[i] = (if (targetIdx == 0 && masks.size == 1) 1f - v else v).coerceIn(0f, 1f)
+                    }
+                    SegmentationMaskData(
+                        alpha = raw,
+                        width = mw,
+                        height = mh,
+                        engineLabel = "MediaPipe CPU",
+                        isHumanDetected = hasHumanPresence(raw),
+                    )
+                } else {
+                    null
+                }
+            } finally {
+                if (argb !== bitmap && !argb.isRecycled) argb.recycle()
+            }
+        }.getOrNull()
     }
 
     suspend fun segmentStillPortrait(
@@ -172,6 +181,15 @@ class PortraitSegmentationEngine(
         focusGain: Float,
         hasDetectedFaces: Boolean,
     ): SegmentationMaskData = withContext(stillInferenceDispatcher) {
+        if (isClosed || analysisBitmap.isRecycled) {
+            return@withContext SegmentationMaskData(
+                alpha = FloatArray(64 * 64),
+                width = 64,
+                height = 64,
+                engineLabel = "Closed",
+                isHumanDetected = hasDetectedFaces,
+            )
+        }
         val w = analysisBitmap.width
         val h = analysisBitmap.height
 
@@ -318,18 +336,21 @@ class PortraitSegmentationEngine(
         )
     }
 
+    @Synchronized
     private fun ensureLiveMediaPipeSegmenter(): ImageSegmenter? {
+        if (isClosed) return null
         if (liveMediaPipeInitialized) return liveMediaPipeSegmenter
         liveMediaPipeInitialized = true
         val ctx = context ?: return null
 
-        // Try GPU delegate first on dedicated MediaPipe GPU thread, then CPU fallback
-        liveMediaPipeSegmenter = createMediaPipeSegmenter(ctx, "selfie_segmenter.tflite", Delegate.GPU)
-            ?: createMediaPipeSegmenter(ctx, "selfie_segmenter.tflite", Delegate.CPU)
+        // Strictly use CPU delegate to avoid MediaPipe native SIGABRT on non-EGL threads / custom Adreno drivers
+        liveMediaPipeSegmenter = createMediaPipeSegmenter(ctx, "selfie_segmenter.tflite", Delegate.CPU)
         return liveMediaPipeSegmenter
     }
 
+    @Synchronized
     private fun ensureMulticlassSegmenter(): ImageSegmenter? {
+        if (isClosed) return null
         if (multiclassInitialized) return multiclassSegmenter
         multiclassInitialized = true
         val ctx = context ?: return null
@@ -337,7 +358,9 @@ class PortraitSegmentationEngine(
         return multiclassSegmenter
     }
 
+    @Synchronized
     private fun ensureU2NetSession(): Pair<OrtEnvironment, OrtSession>? {
+        if (isClosed) return null
         if (u2netInitialized) {
             val env = ortEnv
             val sess = u2netSession
@@ -351,7 +374,6 @@ class PortraitSegmentationEngine(
             val opts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(4)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                runCatching { addNnapi() }
             }
             val session = env.createSession(modelBytes, opts)
             u2netInputName = session.inputNames.firstOrNull() ?: "input.1"
@@ -389,8 +411,9 @@ class PortraitSegmentationEngine(
     )
 
     private fun runMediaPipeMulticlass(bitmap: Bitmap): MulticlassResult? {
+        if (isClosed || bitmap.isRecycled) return null
         val segmenter = ensureMulticlassSegmenter() ?: return null
-        val argb = ensureArgb8888(bitmap)
+        val argb = ensureArgb8888(bitmap) ?: return null
         return try {
             runCatching {
                 val mpImg = BitmapImageBuilder(argb).build()
@@ -450,6 +473,7 @@ class PortraitSegmentationEngine(
     )
 
     private fun runU2NetOnnx(bitmap: Bitmap): FloatMask2D? {
+        if (isClosed || bitmap.isRecycled) return null
         val (env, session) = ensureU2NetSession() ?: return null
         val size = 320
         val scaled = if (bitmap.width != size || bitmap.height != size) {
@@ -592,11 +616,12 @@ class PortraitSegmentationEngine(
         }
     }
 
-    private fun ensureArgb8888(bitmap: Bitmap): Bitmap {
+    private fun ensureArgb8888(bitmap: Bitmap): Bitmap? {
+        if (bitmap.isRecycled) return null
         return if (bitmap.config == Bitmap.Config.ARGB_8888) {
             bitmap
         } else {
-            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
+            runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
         }
     }
 
@@ -615,6 +640,7 @@ class PortraitSegmentationEngine(
     }
 
     fun close() {
+        isClosed = true
         runCatching { liveMediaPipeSegmenter?.close() }
         runCatching { multiclassSegmenter?.close() }
         runCatching { u2netSession?.close() }
@@ -626,7 +652,7 @@ class PortraitSegmentationEngine(
         multiclassSegmenter = null
         u2netSession = null
         ortEnv = null
-        mediaPipeGpuExecutor.shutdownNow()
+        liveSegExecutor.shutdownNow()
         stillInferenceExecutor.shutdownNow()
     }
 
