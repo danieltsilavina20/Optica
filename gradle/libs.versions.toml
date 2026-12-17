@@ -95,8 +95,12 @@ androidx-credentials = { group = "androidx.credentials", name = "credentials", v
 androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 mlkit-segmentation-selfie = { group = "com.google.mlkit", name = "segmentation-selfie", version = "16.0.0-beta6" }
+mlkit-subject-segmentation = { group = "com.google.android.gms", name = "play-services-mlkit-subject-segmentation", version = "16.0.0-beta1" }
 mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version = "17.0.9" }
 mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", version = "16.1.7" }
+mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version = "0.10.21" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version = "1.21.0" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version = "1.4.0" }
 
 
 [plugins]

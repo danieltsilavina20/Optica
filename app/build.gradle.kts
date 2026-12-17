@@ -74,6 +74,9 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += listOf("tflite", "onnx")
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -123,8 +126,12 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.mlkit.segmentation.selfie)
+  implementation(libs.mlkit.subject.segmentation)
   implementation(libs.mlkit.image.labeling)
   implementation(libs.mlkit.face.detection)
+  implementation(libs.mediapipe.tasks.vision)
+  implementation(libs.onnxruntime.android)
+  implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)

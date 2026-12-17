@@ -85,6 +85,7 @@ data class OpticaUiState(
     val logs: List<SessionLogEntry> = emptyList(),
     val showSettingsSheet: Boolean = false,
     val showInspectorSheet: Boolean = false,
+    val showPortraitEditor: Boolean = false,
     val lastCapturedPhoto: CapturedPhoto? = null,
     val statusBannerMessage: String? = null,
     val captureFlashTick: Long = 0L,
@@ -244,6 +245,17 @@ data class OpticaUiState(
             }
         }
 
+        fun defaultRearLensForPortrait(
+            rearLenses: List<CameraNodeInfo>,
+            isFrontCameraSelected: Boolean,
+            currentId: String,
+        ): String = when {
+            isFrontCameraSelected -> currentId
+            rearLenses.any { it.id == "2" } -> "2"
+            rearLenses.any { it.id == "0" } -> "0"
+            else -> currentId
+        }
+
         fun shouldDismissTransitionSnapshot(
             state: OpticaUiState,
             minCompletedFrames: Long = 2L,
@@ -255,6 +267,19 @@ data class OpticaUiState(
         }
     }
 }
+
+data class PortraitEditorState(
+    val sourceUri: Uri? = null,
+    val sharpPreviewBitmap: Bitmap? = null,
+    val bokehPreviewBitmap: Bitmap? = null,
+    val apertureFStop: Float = 2.8f,
+    val focusNormX: Float = 0.5f,
+    val focusNormY: Float = 0.45f,
+    val lensId: String = "2",
+    val isLoading: Boolean = false,
+    val isRenderingPreview: Boolean = false,
+    val isSaving: Boolean = false,
+)
 
 class OpticaViewModel(
     application: Application,
@@ -281,6 +306,13 @@ class OpticaViewModel(
 
     private val _aiCamDetection = MutableStateFlow(AiCamDetectionState())
     val aiCamDetection: StateFlow<AiCamDetectionState> = _aiCamDetection.asStateFlow()
+
+    private val _portraitEditorState = MutableStateFlow(PortraitEditorState())
+    val portraitEditorState: StateFlow<PortraitEditorState> = _portraitEditorState.asStateFlow()
+
+    private var activeEditorBundle: EditablePortraitBundle? = null
+    private var editorPreviewRenderJob: Job? = null
+    private val editorBokehProcessor by lazy { PortraitBokehProcessor(getApplication()) }
 
     private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var currentDisplayRotation: Int = Surface.ROTATION_0
@@ -667,11 +699,11 @@ class OpticaViewModel(
         val currentId = state.selectedCameraId ?: "0"
         val nextId = when (mode) {
             OpticaCameraMode.PRO_108MP -> if (state.rearLenses.any { it.id == "0" }) "0" else currentId
-            OpticaCameraMode.PORTRAIT -> when {
-                state.isFrontCameraSelected -> currentId
-                currentId == "0" || currentId == "2" -> currentId
-                else -> "0"
-            }
+            OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
+                rearLenses = state.rearLenses,
+                isFrontCameraSelected = state.isFrontCameraSelected,
+                currentId = currentId,
+            )
             else -> currentId
         }
         val nextZoom = if (nextId != currentId) {
@@ -1442,13 +1474,249 @@ class OpticaViewModel(
     }
 
     fun setPortraitAperture(fStop: Float) {
-        val clamped = fStop.coerceIn(1.4f, 16f)
+        val clamped = fStop.coerceIn(1.4f, 8.0f)
         controller.updatePortraitAperture(clamped)
         _uiState.update {
             it.copy(userSettings = it.userSettings.copy(portraitApertureFStop = clamped))
         }
         viewModelScope.launch {
             userPrefsRepo.setPortraitAperture(clamped)
+        }
+    }
+
+    fun openPortraitEditor(uri: Uri) {
+        editorPreviewRenderJob?.cancel()
+        releaseEditorBitmaps()
+        _uiState.update { it.copy(showPortraitEditor = true) }
+        _portraitEditorState.value = PortraitEditorState(
+            sourceUri = uri,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            val appCtx = getApplication<Application>()
+            val bundle = withContext(Dispatchers.IO) {
+                PortraitMetadataHelper.loadEditablePortraitBundle(appCtx, uri)
+            }
+            if (bundle == null) {
+                _uiState.update { it.copy(showPortraitEditor = false) }
+                _portraitEditorState.value = PortraitEditorState()
+                showTemporaryBanner("Données bokeh non-destructives indisponibles")
+                return@launch
+            }
+            activeEditorBundle = bundle
+            val previewSharp = withContext(Dispatchers.Default) {
+                val src = bundle.sharpBitmap
+                val maxSide = 1280f
+                val longSide = maxOf(src.width, src.height).coerceAtLeast(1)
+                if (longSide > maxSide) {
+                    val s = maxSide / longSide.toFloat()
+                    Bitmap.createScaledBitmap(
+                        src,
+                        (src.width * s).toInt().coerceAtLeast(1),
+                        (src.height * s).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                } else {
+                    src.copy(Bitmap.Config.ARGB_8888, false)
+                }
+            }
+            val initialBokeh = withContext(Dispatchers.Default) {
+                editorBokehProcessor.renderStillBokehWithMask(
+                    sharpBitmap = previewSharp,
+                    alphaMap = bundle.alphaMap,
+                    maskW = bundle.maskWidth,
+                    maskH = bundle.maskHeight,
+                    apertureFStop = bundle.metadata.apertureFStop,
+                    focusNormX = bundle.metadata.focusNormX,
+                    focusNormY = bundle.metadata.focusNormY,
+                    lensId = bundle.metadata.lensId,
+                )
+            }
+            _portraitEditorState.value = PortraitEditorState(
+                sourceUri = uri,
+                sharpPreviewBitmap = previewSharp,
+                bokehPreviewBitmap = initialBokeh,
+                apertureFStop = bundle.metadata.apertureFStop.coerceIn(1.4f, 8.0f),
+                focusNormX = bundle.metadata.focusNormX.coerceIn(0.05f, 0.95f),
+                focusNormY = bundle.metadata.focusNormY.coerceIn(0.05f, 0.95f),
+                lensId = bundle.metadata.lensId,
+                isLoading = false,
+                isRenderingPreview = false,
+                isSaving = false,
+            )
+        }
+    }
+
+    fun updatePortraitEditorAperture(fStop: Float) {
+        val clamped = fStop.coerceIn(1.4f, 8.0f)
+        val cur = _portraitEditorState.value
+        _portraitEditorState.value = cur.copy(apertureFStop = clamped)
+        scheduleEditorPreviewRender(
+            apertureFStop = clamped,
+            focusNormX = cur.focusNormX,
+            focusNormY = cur.focusNormY,
+        )
+    }
+
+    fun updatePortraitEditorFocus(normX: Float, normY: Float) {
+        val fx = normX.coerceIn(0.05f, 0.95f)
+        val fy = normY.coerceIn(0.05f, 0.95f)
+        val cur = _portraitEditorState.value
+        _portraitEditorState.value = cur.copy(focusNormX = fx, focusNormY = fy)
+        scheduleEditorPreviewRender(
+            apertureFStop = cur.apertureFStop,
+            focusNormX = fx,
+            focusNormY = fy,
+        )
+    }
+
+    private fun scheduleEditorPreviewRender(
+        apertureFStop: Float,
+        focusNormX: Float,
+        focusNormY: Float,
+    ) {
+        val bundle = activeEditorBundle ?: return
+        val sharpPreview = _portraitEditorState.value.sharpPreviewBitmap ?: return
+        editorPreviewRenderJob?.cancel()
+        editorPreviewRenderJob = viewModelScope.launch {
+            delay(42L)
+            _portraitEditorState.update { it.copy(isRenderingPreview = true) }
+            val rendered = withContext(Dispatchers.Default) {
+                editorBokehProcessor.renderStillBokehWithMask(
+                    sharpBitmap = sharpPreview,
+                    alphaMap = bundle.alphaMap,
+                    maskW = bundle.maskWidth,
+                    maskH = bundle.maskHeight,
+                    apertureFStop = apertureFStop,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    lensId = bundle.metadata.lensId,
+                )
+            }
+            val oldPreview = _portraitEditorState.value.bokehPreviewBitmap
+            _portraitEditorState.update {
+                it.copy(
+                    bokehPreviewBitmap = rendered,
+                    isRenderingPreview = false,
+                )
+            }
+            if (oldPreview != null && oldPreview !== rendered && oldPreview !== sharpPreview && !oldPreview.isRecycled) {
+                oldPreview.recycle()
+            }
+        }
+    }
+
+    fun saveEditedPortraitCopy() {
+        val bundle = activeEditorBundle ?: return
+        val edState = _portraitEditorState.value
+        if (edState.isSaving) return
+        _portraitEditorState.update { it.copy(isSaving = true) }
+        viewModelScope.launch {
+            val appCtx = getApplication<Application>()
+            val saveRes = withContext(Dispatchers.Default) {
+                runCatching {
+                    val fullRendered = editorBokehProcessor.renderStillBokehWithMask(
+                        sharpBitmap = bundle.sharpBitmap,
+                        alphaMap = bundle.alphaMap,
+                        maskW = bundle.maskWidth,
+                        maskH = bundle.maskHeight,
+                        apertureFStop = edState.apertureFStop,
+                        focusNormX = edState.focusNormX,
+                        focusNormY = edState.focusNormY,
+                        lensId = bundle.metadata.lensId,
+                    )
+                    val editId = PortraitMetadataHelper.newEditId()
+                    val newMeta = PortraitXmpMetadata(
+                        apertureFStop = edState.apertureFStop,
+                        focusNormX = edState.focusNormX,
+                        focusNormY = edState.focusNormY,
+                        lensId = bundle.metadata.lensId,
+                        maskWidth = bundle.maskWidth,
+                        maskHeight = bundle.maskHeight,
+                        editId = editId,
+                    )
+                    val rawJpeg = MediaStorageHelper.compressBitmapToJpeg(fullRendered, quality = 95)
+                    val xmpJpeg = PortraitMetadataHelper.injectXmpIntoJpeg(
+                        rawJpeg,
+                        PortraitMetadataHelper.buildPortraitXmpXml(newMeta),
+                    )
+                    val sizeLabel = "${fullRendered.width}×${fullRendered.height}"
+                    val thumb = Bitmap.createScaledBitmap(
+                        fullRendered,
+                        220.coerceAtMost(fullRendered.width),
+                        ((220f / fullRendered.width.coerceAtLeast(1)) * fullRendered.height).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                    if (fullRendered !== bundle.sharpBitmap && !fullRendered.isRecycled) {
+                        fullRendered.recycle()
+                    }
+                    val badge = if (bundle.metadata.lensId == "2") "2x" else if (bundle.metadata.lensId == "1") "Front" else "1x"
+                    val uri = MediaStorageHelper.saveJpegCapture(
+                        context = appCtx,
+                        jpegBytes = xmpJpeg,
+                        cameraId = bundle.metadata.lensId,
+                        badge = badge,
+                        suffix = "Portrait_Edit",
+                    ).getOrThrow()
+                    PortraitMetadataHelper.saveEditablePortraitBundle(
+                        context = appCtx,
+                        savedUri = uri,
+                        sharpBaseBitmap = bundle.sharpBitmap,
+                        alphaMap = bundle.alphaMap,
+                        maskW = bundle.maskWidth,
+                        maskH = bundle.maskHeight,
+                        meta = newMeta,
+                    )
+                    CapturedPhoto(
+                        uri = uri,
+                        cameraId = bundle.metadata.lensId,
+                        resolutionLabel = sizeLabel,
+                        byteSize = xmpJpeg.size,
+                        thumbnail = thumb,
+                        isPortraitEditable = true,
+                        portraitApertureFStop = edState.apertureFStop,
+                        portraitLensId = bundle.metadata.lensId,
+                    )
+                }
+            }
+            saveRes.onSuccess { newPhoto ->
+                _uiState.update { it.copy(lastCapturedPhoto = newPhoto) }
+                closePortraitEditor()
+                showTemporaryBanner("Portrait ré-édité enregistré (${String.format(Locale.US, "f/%.1f", edState.apertureFStop)})")
+            }.onFailure { err ->
+                _portraitEditorState.update { it.copy(isSaving = false) }
+                showTemporaryBanner("Échec sauvegarde édition : ${err.message}")
+            }
+        }
+    }
+
+    fun closePortraitEditor() {
+        editorPreviewRenderJob?.cancel()
+        _uiState.update { it.copy(showPortraitEditor = false) }
+        _portraitEditorState.value = PortraitEditorState()
+        releaseEditorBitmaps()
+    }
+
+    private fun releaseEditorBitmaps() {
+        val prev = _portraitEditorState.value
+        val bundle = activeEditorBundle
+        activeEditorBundle = null
+        runCatching {
+            if (prev.bokehPreviewBitmap != null &&
+                prev.bokehPreviewBitmap !== prev.sharpPreviewBitmap &&
+                !prev.bokehPreviewBitmap.isRecycled
+            ) {
+                prev.bokehPreviewBitmap.recycle()
+            }
+            if (prev.sharpPreviewBitmap != null &&
+                prev.sharpPreviewBitmap !== bundle?.sharpBitmap &&
+                !prev.sharpPreviewBitmap.isRecycled
+            ) {
+                prev.sharpPreviewBitmap.recycle()
+            }
+            if (bundle != null && !bundle.sharpBitmap.isRecycled) {
+                bundle.sharpBitmap.recycle()
+            }
         }
     }
 
@@ -1573,6 +1841,8 @@ class OpticaViewModel(
         closeJob?.cancel()
         closingBadgeJob?.cancel()
         watchdogJob?.cancel()
+        editorPreviewRenderJob?.cancel()
+        releaseEditorBitmaps()
         controller.release()
         super.onCleared()
     }

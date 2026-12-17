@@ -89,9 +89,9 @@ fun HyperOsApertureControl(
         }
     }
 
-    val fStops = remember { listOf(1.4f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11f, 16f) }
+    val fStops = remember { listOf(1.4f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f) }
     val minF = 1.4f
-    val maxF = 16f
+    val maxF = 8.0f
     val logMin = remember { ln(minF.toDouble()) }
     val logMax = remember { ln(maxF.toDouble()) }
 

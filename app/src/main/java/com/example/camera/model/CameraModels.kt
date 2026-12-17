@@ -319,6 +319,9 @@ data class CapturedPhoto(
     val thumbnail: Bitmap? = null,
     val isVideo: Boolean = false,
     val extraRawUri: Uri? = null,
+    val isPortraitEditable: Boolean = false,
+    val portraitApertureFStop: Float? = null,
+    val portraitLensId: String? = null,
 )
 
 enum class AiCamScene(val label: String) {

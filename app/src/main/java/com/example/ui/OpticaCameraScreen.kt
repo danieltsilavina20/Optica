@@ -60,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
@@ -138,6 +139,7 @@ import com.example.ui.components.CameraPreviewSurface
 import com.example.ui.components.HyperOsApertureControl
 import com.example.ui.components.HyperOsZoomControl
 import com.example.ui.components.OpticaSettingsScreen
+import com.example.ui.components.PortraitRefocusEditorSheet
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -152,6 +154,7 @@ fun OpticaCameraScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val aiCamDetection by viewModel.aiCamDetection.collectAsStateWithLifecycle()
+    val portraitEditorState by viewModel.portraitEditorState.collectAsStateWithLifecycle()
     var permissionPromptCompleted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -291,7 +294,9 @@ fun OpticaCameraScreen(
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
                 onOpenGallery = {
                     val last = uiState.lastCapturedPhoto
-                    if (last != null) {
+                    if (last != null && !last.isVideo && last.isPortraitEditable) {
+                        viewModel.openPortraitEditor(last.uri)
+                    } else if (last != null) {
                         val mime = if (last.isVideo) "video/mp4" else "image/jpeg"
                         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(last.uri, mime)
@@ -360,6 +365,47 @@ fun OpticaCameraScreen(
                     saveDocumentLauncher.launch("optica_tucana_diagnostic.txt")
                 },
                 onDismiss = { viewModel.setInspectorOpen(false) },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.showPortraitEditor,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+        ) {
+            PortraitRefocusEditorSheet(
+                sharpPreviewBitmap = portraitEditorState.sharpPreviewBitmap,
+                bokehPreviewBitmap = portraitEditorState.bokehPreviewBitmap,
+                apertureFStop = portraitEditorState.apertureFStop,
+                focusNormX = portraitEditorState.focusNormX,
+                focusNormY = portraitEditorState.focusNormY,
+                lensId = portraitEditorState.lensId,
+                isLoading = portraitEditorState.isLoading,
+                isRenderingPreview = portraitEditorState.isRenderingPreview,
+                isSaving = portraitEditorState.isSaving,
+                onApertureChange = viewModel::updatePortraitEditorAperture,
+                onRefocusPoint = viewModel::updatePortraitEditorFocus,
+                onSaveCopy = viewModel::saveEditedPortraitCopy,
+                onOpenSystemGallery = {
+                    val uri = portraitEditorState.sourceUri ?: uiState.lastCapturedPhoto?.uri
+                    if (uri != null) {
+                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "image/jpeg")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val launched = runCatching { context.startActivity(viewIntent) }.isSuccess
+                        if (!launched) {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
+                    } else {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    }
+                },
+                onDismiss = viewModel::closePortraitEditor,
             )
         }
     }
@@ -1664,6 +1710,23 @@ private fun GalleryThumbnailButton(
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(14.dp),
+                        )
+                    }
+                } else if (lastCapturedPhoto.isPortraitEditable) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BlurOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }

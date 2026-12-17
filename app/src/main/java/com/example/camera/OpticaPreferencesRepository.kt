@@ -37,7 +37,7 @@ class OpticaPreferencesRepository(private val context: Context) {
                 outputFormat = enumOrDefault(prefs[KEY_OUTPUT_FORMAT], OpticaOutputFormat.JPEG),
                 videoResolution = enumOrDefault(prefs[KEY_VIDEO_RES], OpticaVideoResolution.FHD_1080P),
                 showGrid = prefs[KEY_SHOW_GRID] ?: false,
-                portraitApertureFStop = (prefs[KEY_PORTRAIT_FSTOP] ?: 2.8f).coerceIn(1.4f, 16f),
+                portraitApertureFStop = (prefs[KEY_PORTRAIT_FSTOP] ?: 2.8f).coerceIn(1.4f, 8.0f),
                 hdrMode = enumOrDefault(prefs[KEY_HDR_MODE], OpticaHdrMode.HDR),
             )
         }
@@ -67,7 +67,7 @@ class OpticaPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPortraitAperture(fStop: Float) {
-        context.opticaDataStore.edit { it[KEY_PORTRAIT_FSTOP] = fStop.coerceIn(1.4f, 16f) }
+        context.opticaDataStore.edit { it[KEY_PORTRAIT_FSTOP] = fStop.coerceIn(1.4f, 8.0f) }
     }
 
     suspend fun setHdrMode(mode: OpticaHdrMode) {

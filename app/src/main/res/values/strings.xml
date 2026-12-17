@@ -22,4 +22,11 @@
     <string name="bind_log_folder_label">Lier sdcard/OPTICA/LOG</string>
     <string name="retry_camera_label">Réessayer</string>
     <string name="ai_cam_badge_cd">Détection AI Cam en direct</string>
+    <string name="portrait_editor_title">Éditeur Portrait optique</string>
+    <string name="portrait_editor_save">Enregistrer</string>
+    <string name="portrait_editor_saving">Rendu…</string>
+    <string name="portrait_editor_gallery">Galerie</string>
+    <string name="portrait_editor_original">Original</string>
+    <string name="portrait_editor_close_cd">Fermer l\'éditeur Portrait</string>
+    <string name="portrait_tap_refocus_hint">Touchez pour déplacer la mise au point</string>
 </resources>

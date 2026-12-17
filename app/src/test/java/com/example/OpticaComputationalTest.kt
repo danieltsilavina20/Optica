@@ -5,10 +5,15 @@ import com.example.camera.HdrProcessor
 import com.example.camera.AiScenePixelMetrics
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
+import com.example.camera.PortraitMetadataHelper
 import com.example.camera.PortraitOpticalLens
+import com.example.camera.PortraitSegmentationEngine
+import com.example.camera.PortraitXmpMetadata
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
+import com.example.camera.model.CameraFacingKind
+import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
 import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaHdrMode
@@ -16,6 +21,7 @@ import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.SessionVisualState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -387,5 +393,106 @@ class OpticaComputationalTest {
         val frameTwo = frameOne.copy(telemetry = LiveTelemetry(completedFrames = 2L))
         assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = true))
         assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = false))
+    }
+
+    @Test
+    fun `fillInteriorSubjectHoles seals enclosed torso holes without bleeding exterior background`() {
+        val w = 24
+        val h = 24
+        val mask = FloatArray(w * h) { 0.0f }
+
+        // Solid subject ring from x=6..17, y=6..17
+        for (y in 6..17) {
+            for (x in 6..17) {
+                mask[y * w + x] = 0.96f
+            }
+        }
+        // Carve an enclosed interior hole (e.g. skin/shirt false negative) at x=10..13, y=10..13
+        for (y in 10..13) {
+            for (x in 10..13) {
+                mask[y * w + x] = 0.12f
+            }
+        }
+
+        PortraitSegmentationEngine.fillInteriorSubjectHoles(mask, w, h)
+
+        // Interior hole must be filled solid while corners outside subject stay background (0.0)
+        assertTrue("Expected enclosed hole filled, got ${mask[11 * w + 11]}", mask[11 * w + 11] >= 0.92f)
+        assertEquals(0.0f, mask[1 * w + 1], 0.001f)
+        assertEquals(0.0f, mask[22 * w + 22], 0.001f)
+    }
+
+    @Test
+    fun `portrait XMP metadata injects into JPEG APP1 and round-trips cleanly`() {
+        val fakeJpeg = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xDA.toByte(),
+            0x00, 0x04, 0x11, 0x22,
+            0xFF.toByte(), 0xD9.toByte(),
+        )
+        val meta = PortraitXmpMetadata(
+            apertureFStop = 2.0f,
+            focusNormX = 0.42f,
+            focusNormY = 0.38f,
+            lensId = "2",
+            maskWidth = 768,
+            maskHeight = 1024,
+            editId = "abc123def456",
+        )
+        val xmpXml = PortraitMetadataHelper.buildPortraitXmpXml(meta)
+        val injected = PortraitMetadataHelper.injectXmpIntoJpeg(fakeJpeg, xmpXml)
+        val extracted = PortraitMetadataHelper.extractXmpFromJpeg(injected)
+        val parsed = PortraitMetadataHelper.parsePortraitXmpMetadata(extracted)
+
+        assertNotNull(parsed)
+        assertEquals(2.0f, parsed!!.apertureFStop, 0.01f)
+        assertEquals(0.42f, parsed.focusNormX, 0.001f)
+        assertEquals(0.38f, parsed.focusNormY, 0.001f)
+        assertEquals("2", parsed.lensId)
+        assertEquals(768, parsed.maskWidth)
+        assertEquals(1024, parsed.maskHeight)
+        assertEquals("abc123def456", parsed.editId)
+    }
+
+    @Test
+    fun `defaultRearLensForPortrait prioritizes 2x tele ID 2 and preserves front camera`() {
+        fun node(id: String, facing: CameraFacingKind) = CameraNodeInfo(
+            id = id,
+            inPublicList = true,
+            shortBadge = id,
+            displayName = id,
+            tucanaHint = id,
+            facing = facing,
+            hardwareLevel = "FULL",
+            focalLengthsMm = listOf(5f),
+            apertures = listOf(2f),
+            sensorOrientation = 90,
+            activeArrayWidth = 4000,
+            activeArrayHeight = 3000,
+            minFocusDistance = 10f,
+            hasOis = false,
+            supportsZslControl = true,
+            supportsRaw = false,
+            isLogicalMultiCamera = false,
+            physicalCameraIds = emptyList(),
+            maxDigitalZoom = 10f,
+            zoomRatioRange = 1f to 10f,
+            selectedPreviewSize = null,
+            selectedCaptureSize = null,
+            availablePreviewSizes = emptyList(),
+            availableJpegSizes = emptyList(),
+            capabilities = emptyList(),
+            availableAfModes = emptyList(),
+            availableAeModes = emptyList(),
+            vendorKeyCount = 0,
+            vendorKeySample = emptyList(),
+        )
+
+        val rearWith2x = listOf(node("0", CameraFacingKind.BACK), node("2", CameraFacingKind.BACK))
+        assertEquals("2", OpticaUiState.defaultRearLensForPortrait(rearWith2x, isFrontCameraSelected = false, currentId = "0"))
+        assertEquals("1", OpticaUiState.defaultRearLensForPortrait(rearWith2x, isFrontCameraSelected = true, currentId = "1"))
+
+        val rearWithout2x = listOf(node("0", CameraFacingKind.BACK))
+        assertEquals("0", OpticaUiState.defaultRearLensForPortrait(rearWithout2x, isFrontCameraSelected = false, currentId = "3"))
     }
 }

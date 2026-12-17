@@ -106,7 +106,7 @@ class TucanaCameraController(
     private val cameraExecutor = Executor { command -> cameraHandler.post(command) }
     private val yuvPreviewExecutor = Executors.newSingleThreadExecutor()
     private val portraitScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val portraitBokehProcessor = PortraitBokehProcessor()
+    private val portraitBokehProcessor = PortraitBokehProcessor(context)
     private val aiCamAnalyzer = AiCamAnalyzer()
 
     private val cameraMutex = Mutex()
@@ -178,6 +178,9 @@ class TucanaCameraController(
 
     @Volatile
     private var userManualFocusTimestampMs: Long = 0L
+
+    @Volatile
+    private var isPortraitCapturePaused: Boolean = false
 
     private val native108MpRejectedIds = mutableSetOf<String>()
 
@@ -619,6 +622,7 @@ class TucanaCameraController(
             activePortraitMaskCallback = onPortraitLiveMask
             activeAiDetectionCallback = onAiCamDetection
             activeDisplayRotation = displayRotation
+            isPortraitCapturePaused = false
 
             val previewSurface: Surface?
             if (yuvOnlyPreview) {
@@ -701,13 +705,22 @@ class TucanaCameraController(
             }
             activeImageReader = imageReader
 
-            // Live analysis reader (Portrait segmentation OR AI Cam offline scene/subject recognition)
+            // Live analysis reader (Portrait segmentation at 320x240 <=15fps OR AI Cam scene recognition)
             var portraitAnalysisReader: ImageReader? = null
             val needsLiveAnalysis = options.cameraMode == OpticaCameraMode.PORTRAIT ||
                 options.cameraMode == OpticaCameraMode.AI_CAM
             if (needsLiveAnalysis && tele5xProfile == null && !yuvOnlyPreview) {
-                val pSize = TucanaRoleClassifier.resolveSizeByMaxWidth(node.availableYuvSizes, 640, CameraSize(640, 480))
-                    ?: CameraSize(640, 480)
+                val analysisTargetWidth = if (options.cameraMode == OpticaCameraMode.PORTRAIT) 320 else 640
+                val analysisDefaultSize = if (options.cameraMode == OpticaCameraMode.PORTRAIT) {
+                    CameraSize(320, 240)
+                } else {
+                    CameraSize(640, 480)
+                }
+                val pSize = TucanaRoleClassifier.resolveSizeByMaxWidth(
+                    node.availableYuvSizes,
+                    analysisTargetWidth,
+                    analysisDefaultSize,
+                ) ?: analysisDefaultSize
                 val lastPortraitTickMs = AtomicLong(0L)
                 var reusableAnalysisBmp: Bitmap? = null
                 portraitAnalysisReader = runCatching {
@@ -720,12 +733,13 @@ class TucanaCameraController(
                                     modeNow == OpticaCameraMode.AI_CAM
                                 if (generation.get() != currentGen ||
                                     !isAnalysisActive ||
-                                    pendingCaptureDeferred != null
+                                    pendingCaptureDeferred != null ||
+                                    (modeNow == OpticaCameraMode.PORTRAIT && isPortraitCapturePaused)
                                 ) {
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 140L else 18L
+                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 140L else 66L
                                 if (now - lastPortraitTickMs.get() < minIntervalMs ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
@@ -1084,7 +1098,7 @@ class TucanaCameraController(
     }
 
     fun updatePortraitAperture(fStop: Float) {
-        activePortraitAperture = fStop.coerceIn(1.4f, 16f)
+        activePortraitAperture = fStop.coerceIn(1.4f, 8.0f)
     }
 
     fun updatePortraitFocusDisplayNorm(nx: Float, ny: Float) {
@@ -1262,9 +1276,18 @@ class TucanaCameraController(
             }
         }
 
+        var portraitLockUsed = false
+        if (cameraMode == OpticaCameraMode.PORTRAIT) {
+            isPortraitCapturePaused = true
+        }
         return@withLock try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val wantsRaw = rawReader != null && outputFormat != OpticaOutputFormat.JPEG
+
+            if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                onPortraitStage("Verrouillage Dual Pixel AF…")
+                portraitLockUsed = runAfLockPrecaptureLocked(device, session, node, chars, onLog)
+            }
 
             // Run flash precapture if Flash ON or AUTO
             if (node.hasFlash &&
@@ -1440,9 +1463,10 @@ class TucanaCameraController(
             val capturedLongSide = activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 0
             val alreadyNative108Mp = cameraMode == OpticaCameraMode.PRO_108MP && capturedLongSide >= 10000
 
-            val finalBytes: ByteArray
+            var finalBytes: ByteArray
             val finalSizeLabel: String
             val thumbBitmap: Bitmap?
+            var portraitEditPayload: Pair<Bitmap, PortraitStillResult>? = null
 
             val applyHdrSingle = (hdrMode == OpticaHdrMode.HDR || hdrMode == OpticaHdrMode.HDR_PLUS) &&
                 (cameraMode == OpticaCameraMode.PHOTO || cameraMode == OpticaCameraMode.PORTRAIT)
@@ -1463,9 +1487,28 @@ class TucanaCameraController(
                         oriented
                     }
 
+                    if (cameraMode == OpticaCameraMode.PORTRAIT && targetAspectFloat != null) {
+                        val croppedSharp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                            bitmap = baseProcessed,
+                            targetAspectWidthOverHeight = targetAspectFloat,
+                            upscaleTargetLongSide = null,
+                        )
+                        if (croppedSharp !== baseProcessed) {
+                            baseProcessed.recycle()
+                            baseProcessed = croppedSharp
+                        }
+                    }
+
+                    var portraitResult: PortraitStillResult? = null
+                    var sharpCopyForEdit: Bitmap? = null
                     var processed = if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                        sharpCopyForEdit = if (outputFormat != OpticaOutputFormat.RAW_DNG) {
+                            baseProcessed.copy(Bitmap.Config.ARGB_8888, false)
+                        } else {
+                            null
+                        }
                         val (fx, fy) = activeFocusDisplayNorm
-                        portraitBokehProcessor.processStillPortrait(
+                        val res = portraitBokehProcessor.processStillPortraitWithData(
                             fullResBitmap = baseProcessed,
                             apertureFStop = portraitApertureFStop,
                             focusNormX = fx,
@@ -1473,7 +1516,10 @@ class TucanaCameraController(
                             focusDistanceGain = activeFocusDofGain,
                             lensId = node.id,
                             onStage = onPortraitStage,
-                        ).also { if (it !== baseProcessed) baseProcessed.recycle() }
+                        )
+                        portraitResult = res
+                        if (res.renderedBitmap !== baseProcessed) baseProcessed.recycle()
+                        res.renderedBitmap
                     } else {
                         baseProcessed
                     }
@@ -1483,19 +1529,29 @@ class TucanaCameraController(
                     } else {
                         null
                     }
-                    val ratioProcessed = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
-                        bitmap = processed,
-                        targetAspectWidthOverHeight = targetAspectFloat,
-                        upscaleTargetLongSide = upscale108Target,
-                    )
-                    if (ratioProcessed !== processed) {
-                        processed.recycle()
-                        processed = ratioProcessed
+                    val ratioProcessed = if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                        processed
+                    } else {
+                        MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                            bitmap = processed,
+                            targetAspectWidthOverHeight = targetAspectFloat,
+                            upscaleTargetLongSide = upscale108Target,
+                        ).also {
+                            if (it !== processed) processed.recycle()
+                        }
                     }
+                    processed = ratioProcessed
                     finalSizeLabel = "${processed.width}×${processed.height}"
                     finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 94)
                     thumbBitmap = createScaledThumbnail(processed)
-                    processed.recycle()
+                    if (processed !== sharpCopyForEdit) {
+                        processed.recycle()
+                    }
+                    if (portraitResult != null && sharpCopyForEdit != null) {
+                        portraitEditPayload = sharpCopyForEdit to portraitResult
+                    } else {
+                        sharpCopyForEdit?.recycle()
+                    }
                 } else {
                     finalBytes = rawJpegBytes
                     finalSizeLabel = activeCaptureSize?.label ?: "${reader.width}×${reader.height}"
@@ -1505,6 +1561,25 @@ class TucanaCameraController(
                 finalBytes = rawJpegBytes
                 finalSizeLabel = activeCaptureSize?.label ?: "${reader.width}×${reader.height}"
                 thumbBitmap = decodeThumbnailBitmap(finalBytes, decodeRotation)
+            }
+
+            var portraitMetaForSave: PortraitXmpMetadata? = null
+            if (portraitEditPayload != null) {
+                val pRes = portraitEditPayload.second
+                val meta = PortraitXmpMetadata(
+                    apertureFStop = pRes.apertureFStop,
+                    focusNormX = pRes.focusNormX,
+                    focusNormY = pRes.focusNormY,
+                    lensId = pRes.lensId,
+                    maskWidth = pRes.maskWidth,
+                    maskHeight = pRes.maskHeight,
+                    editId = PortraitMetadataHelper.newEditId(),
+                )
+                portraitMetaForSave = meta
+                finalBytes = PortraitMetadataHelper.injectXmpIntoJpeg(
+                    finalBytes,
+                    PortraitMetadataHelper.buildPortraitXmpXml(meta),
+                )
             }
 
             val suffix = when {
@@ -1527,6 +1602,24 @@ class TucanaCameraController(
                 ).getOrThrow()
             }
 
+            if (portraitEditPayload != null && portraitMetaForSave != null &&
+                !(outputFormat == OpticaOutputFormat.RAW_DNG && dngUri != null)
+            ) {
+                val (sharpBmp, pRes) = portraitEditPayload
+                PortraitMetadataHelper.saveEditablePortraitBundle(
+                    context = context,
+                    savedUri = savedUri,
+                    sharpBaseBitmap = sharpBmp,
+                    alphaMap = pRes.alphaMap,
+                    maskW = pRes.maskWidth,
+                    maskH = pRes.maskHeight,
+                    meta = portraitMetaForSave,
+                )
+                if (!sharpBmp.isRecycled) sharpBmp.recycle()
+            } else {
+                portraitEditPayload?.first?.let { if (!it.isRecycled) it.recycle() }
+            }
+
             onLog(
                 logEntry(
                     node.id,
@@ -1542,6 +1635,9 @@ class TucanaCameraController(
                     byteSize = finalBytes.size,
                     thumbnail = thumbBitmap,
                     extraRawUri = dngUri,
+                    isPortraitEditable = portraitMetaForSave != null,
+                    portraitApertureFStop = portraitMetaForSave?.apertureFStop,
+                    portraitLensId = portraitMetaForSave?.lensId,
                 ),
             )
         } catch (t: Throwable) {
@@ -1549,6 +1645,13 @@ class TucanaCameraController(
             pendingCaptureTotalResult = null
             onLog(logEntry(node.id, LogLevel.ERROR, "Échec capture: ${t.message}"))
             Result.failure(t)
+        } finally {
+            if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                if (portraitLockUsed) {
+                    releaseAfLockLocked(device, session, node, chars)
+                }
+                isPortraitCapturePaused = false
+            }
         }
     }
 
@@ -1991,10 +2094,19 @@ class TucanaCameraController(
         suffixOverride: String? = null,
         aiSceneOrdinal: Int? = null,
     ): Result<CapturedPhoto> {
+        var portraitLockUsed = false
+        if (cameraMode == OpticaCameraMode.PORTRAIT) {
+            isPortraitCapturePaused = true
+        }
         return try {
             val jpegOrientation = computeJpegOrientation(chars, displayRotation)
             val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
             val decodeRot = if (isYuvOriented) 0 else jpegOrientation
+
+            if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                onPortraitStage("Verrouillage Dual Pixel AF…")
+                portraitLockUsed = runAfLockPrecaptureLocked(device, session, node, chars, onLog)
+            }
 
             if (node.hasFlash &&
                 activeFlashMode != OpticaFlashMode.OFF &&
@@ -2093,9 +2205,25 @@ class TucanaCameraController(
                 if (bmp !== hdrBitmap) bmp.recycle()
             }
 
+            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
+            if (cameraMode == OpticaCameraMode.PORTRAIT && targetAspectFloat != null) {
+                val croppedSharp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                    bitmap = hdrBitmap,
+                    targetAspectWidthOverHeight = targetAspectFloat,
+                    upscaleTargetLongSide = null,
+                )
+                if (croppedSharp !== hdrBitmap) {
+                    hdrBitmap.recycle()
+                    hdrBitmap = croppedSharp
+                }
+            }
+
+            var portraitResult: PortraitStillResult? = null
+            var sharpCopyForEdit: Bitmap? = null
             if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                sharpCopyForEdit = hdrBitmap.copy(Bitmap.Config.ARGB_8888, false)
                 val (fx, fy) = activeFocusDisplayNorm
-                val portraitHdr = portraitBokehProcessor.processStillPortrait(
+                val pRes = portraitBokehProcessor.processStillPortraitWithData(
                     fullResBitmap = hdrBitmap,
                     apertureFStop = portraitApertureFStop,
                     focusNormX = fx,
@@ -2104,28 +2232,51 @@ class TucanaCameraController(
                     lensId = node.id,
                     onStage = onPortraitStage,
                 )
-                if (portraitHdr !== hdrBitmap) {
+                portraitResult = pRes
+                if (pRes.renderedBitmap !== hdrBitmap) {
                     hdrBitmap.recycle()
-                    hdrBitmap = portraitHdr
+                    hdrBitmap = pRes.renderedBitmap
                 }
             } else if (aiSceneOrdinal != null) {
                 OpticaNativeEngine.applyAiSceneGrading(hdrBitmap, aiSceneOrdinal)
             }
 
-            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
-            val finalBmp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
-                bitmap = hdrBitmap,
-                targetAspectWidthOverHeight = targetAspectFloat,
-                upscaleTargetLongSide = null,
-            )
-            if (finalBmp !== hdrBitmap) {
-                hdrBitmap.recycle()
+            val finalBmp = if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                hdrBitmap
+            } else {
+                MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                    bitmap = hdrBitmap,
+                    targetAspectWidthOverHeight = targetAspectFloat,
+                    upscaleTargetLongSide = null,
+                ).also {
+                    if (it !== hdrBitmap) hdrBitmap.recycle()
+                }
             }
 
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 95)
+            var finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 95)
             val thumb = createScaledThumbnail(finalBmp)
             val sizeLabel = "${finalBmp.width}×${finalBmp.height}"
-            finalBmp.recycle()
+            if (finalBmp !== sharpCopyForEdit) {
+                finalBmp.recycle()
+            }
+
+            var portraitMetaForSave: PortraitXmpMetadata? = null
+            if (portraitResult != null && sharpCopyForEdit != null) {
+                val meta = PortraitXmpMetadata(
+                    apertureFStop = portraitResult.apertureFStop,
+                    focusNormX = portraitResult.focusNormX,
+                    focusNormY = portraitResult.focusNormY,
+                    lensId = portraitResult.lensId,
+                    maskWidth = portraitResult.maskWidth,
+                    maskHeight = portraitResult.maskHeight,
+                    editId = PortraitMetadataHelper.newEditId(),
+                )
+                portraitMetaForSave = meta
+                finalBytes = PortraitMetadataHelper.injectXmpIntoJpeg(
+                    finalBytes,
+                    PortraitMetadataHelper.buildPortraitXmpXml(meta),
+                )
+            }
 
             val suffix = suffixOverride ?: if (cameraMode == OpticaCameraMode.PORTRAIT) "Portrait_HDR+" else "HDR+"
             val uri = MediaStorageHelper.saveJpegCapture(
@@ -2135,6 +2286,21 @@ class TucanaCameraController(
                 badge = node.shortBadge,
                 suffix = suffix,
             ).getOrThrow()
+
+            if (portraitResult != null && sharpCopyForEdit != null && portraitMetaForSave != null) {
+                PortraitMetadataHelper.saveEditablePortraitBundle(
+                    context = context,
+                    savedUri = uri,
+                    sharpBaseBitmap = sharpCopyForEdit,
+                    alphaMap = portraitResult.alphaMap,
+                    maskW = portraitResult.maskWidth,
+                    maskH = portraitResult.maskHeight,
+                    meta = portraitMetaForSave,
+                )
+                if (!sharpCopyForEdit.isRecycled) sharpCopyForEdit.recycle()
+            } else {
+                sharpCopyForEdit?.recycle()
+            }
 
             onLog(
                 logEntry(
@@ -2150,12 +2316,22 @@ class TucanaCameraController(
                     resolutionLabel = sizeLabel,
                     byteSize = finalBytes.size,
                     thumbnail = thumb,
+                    isPortraitEditable = portraitMetaForSave != null,
+                    portraitApertureFStop = portraitMetaForSave?.apertureFStop,
+                    portraitLensId = portraitMetaForSave?.lensId,
                 ),
             )
         } catch (t: Throwable) {
             pendingCaptureDeferred = null
             onLog(logEntry(node.id, LogLevel.ERROR, "Échec capture HDR+: ${t.message}"))
             Result.failure(t)
+        } finally {
+            if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                if (portraitLockUsed) {
+                    releaseAfLockLocked(device, session, node, chars)
+                }
+                isPortraitCapturePaused = false
+            }
         }
     }
 
@@ -2641,6 +2817,85 @@ class TucanaCameraController(
             retriever.release()
         }
     }.getOrNull()
+
+    private suspend fun runAfLockPrecaptureLocked(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        node: CameraNodeInfo,
+        chars: CameraCharacteristics,
+        onLog: (SessionLogEntry) -> Unit,
+    ): Boolean {
+        if (node.minFocusDistance <= 0f) return false
+        val previewTarget = activePreviewSurface ?: return false
+        if (!activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AF_TRIGGER.name)) return false
+        return runCatching {
+            val locked = CompletableDeferred<Boolean>()
+            val lockBuilder = buildSafeRequest(
+                device = device,
+                template = CameraDevice.TEMPLATE_PREVIEW,
+                node = node,
+                requestKeySet = activeSupportedRequestKeys,
+                chars = chars,
+                targets = listOf(previewTarget),
+                tele5xProfile = activeTeleProfile,
+                zoomRatio = activeZoomRatio,
+                flashMode = activeFlashMode,
+                cameraMode = activeSessionOptions.cameraMode,
+            )
+            lockBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+            session.capture(
+                lockBuilder.build(),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult,
+                    ) {
+                        val af = result.get(CaptureResult.CONTROL_AF_STATE)
+                        if (af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                            af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
+                            af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
+                        ) {
+                            locked.complete(true)
+                        }
+                    }
+                },
+                cameraHandler,
+            )
+            withTimeoutOrNull(650L) { locked.await() } ?: false
+        }.getOrElse {
+            onLog(logEntry(node.id, LogLevel.WARN, "Verrouillage Dual Pixel AF ignoré: ${it.message}"))
+            false
+        }
+    }
+
+    private fun releaseAfLockLocked(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        node: CameraNodeInfo,
+        chars: CameraCharacteristics,
+    ) {
+        val previewTarget = activePreviewSurface ?: return
+        runCatching {
+            if (activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AF_TRIGGER.name)) {
+                val cancelBuilder = buildSafeRequest(
+                    device = device,
+                    template = CameraDevice.TEMPLATE_PREVIEW,
+                    node = node,
+                    requestKeySet = activeSupportedRequestKeys,
+                    chars = chars,
+                    targets = listOf(previewTarget),
+                    tele5xProfile = activeTeleProfile,
+                    zoomRatio = activeZoomRatio,
+                    flashMode = activeFlashMode,
+                    cameraMode = activeSessionOptions.cameraMode,
+                )
+                cancelBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+                session.capture(cancelBuilder.build(), null, cameraHandler)
+            }
+            applyLiveRepeatingSettingsLocked()
+        }
+    }
 
     private suspend fun runAePrecaptureLocked(
         device: CameraDevice,
