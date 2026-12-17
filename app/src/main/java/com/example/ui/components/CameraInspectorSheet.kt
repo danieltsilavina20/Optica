@@ -56,6 +56,7 @@ import com.example.camera.model.CameraTestStatus
 import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.LogLevel
 import com.example.camera.model.SessionLogEntry
+import com.example.camera.model.TucanaHalCapabilities
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +64,7 @@ fun CameraInspectorSheet(
     selectedCamera: CameraNodeInfo?,
     allCameras: List<CameraNodeInfo>,
     telemetry: LiveTelemetry,
+    halCapabilities: TucanaHalCapabilities = TucanaHalCapabilities(),
     logs: List<SessionLogEntry>,
     activeLogPath: String,
     isSafLogFolderBound: Boolean,
@@ -149,7 +151,7 @@ fun CameraInspectorSheet(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
-                    0 -> ActiveCameraDetailsTab(selectedCamera, telemetry)
+                    0 -> ActiveCameraDetailsTab(selectedCamera, telemetry, halCapabilities)
                     1 -> AllCamerasMatrixTab(
                         cameras = allCameras,
                         selectedId = selectedCamera?.id,
@@ -213,6 +215,7 @@ fun CameraInspectorSheet(
 private fun ActiveCameraDetailsTab(
     camera: CameraNodeInfo?,
     telemetry: LiveTelemetry,
+    halCapabilities: TucanaHalCapabilities,
 ) {
     if (camera == null) {
         Box(
@@ -293,6 +296,20 @@ private fun ActiveCameraDetailsTab(
                     "Focus min" to if (camera.minFocusDistance > 0f) String.format("%.1f dpt", camera.minFocusDistance) else "Focale fixe",
                     "Aperçu / Rôle" to "${if (camera.supportsPreview) "Oui" else "Non"} (role=${camera.xiaomiCameraRole ?: "-"}, ltype=${camera.logicalCameraType ?: "-"})",
                     "Zoom max" to "${String.format("%.1f", camera.zoomRatioRange.first)}–${String.format("%.1f", camera.zoomRatioRange.second)}x",
+                ),
+            )
+        }
+
+        item {
+            SectionTitle(stringResource(R.string.hal_camx_section_title))
+            SpecGrid(
+                items = listOf(
+                    "Mode Privilège" to halCapabilities.privilegeLabel,
+                    "SAT CamX" to halCapabilities.satStatusLabel,
+                    "Dual Bokeh HAL" to halCapabilities.bokehHalLabel,
+                    "Caméras Concurrentes" to halCapabilities.concurrentLabel,
+                    "Contrôle Zoom API30" to if (halCapabilities.supportsZoomRatioControl) "CONTROL_ZOOM_RATIO" else "SCALER_CROP_REGION",
+                    "Vendor Prefixes" to halCapabilities.vendorTagPrefixes.joinToString(", ").ifEmpty { "Standard" },
                 ),
             )
         }

@@ -156,6 +156,7 @@ object OpticaNativeEngine {
         focusGain: Float,
         outWidth: Int,
         outHeight: Int,
+        allowTapObject: Boolean,
         outRgbaMask: ByteArray,
     ): Float {
         if (!isBokehLoaded || sessionHandle <= 0L) return -1f
@@ -171,6 +172,7 @@ object OpticaNativeEngine {
                 focusGain,
                 outWidth,
                 outHeight,
+                allowTapObject,
                 outRgbaMask,
             )
         }.getOrDefault(-1f)
@@ -331,6 +333,7 @@ object OpticaNativeEngine {
         focusGain: Float,
         outW: Int,
         outH: Int,
+        allowTapObject: Boolean,
         outRgbaMask: ByteArray,
     ): Float
 

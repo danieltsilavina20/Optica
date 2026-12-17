@@ -7,6 +7,7 @@ import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
 import com.example.camera.model.SessionLogEntry
+import com.example.camera.model.TucanaHalCapabilities
 import kotlin.math.abs
 
 object TucanaRoleClassifier {
@@ -349,6 +350,7 @@ object TucanaRoleClassifier {
         packageName: String,
         cameras: List<CameraNodeInfo>,
         logs: List<SessionLogEntry>,
+        halCapabilities: TucanaHalCapabilities? = null,
     ): String = buildString {
         appendLine("====================================================")
         appendLine("OPTICA - RAPPORT DIAGNOSTIC CAMERA2 (TUCANA STEP 1)")
@@ -358,6 +360,15 @@ object TucanaRoleClassifier {
         appendLine("Android      : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         appendLine("Build ID     : ${Build.DISPLAY}")
         appendLine("Total IDs    : ${cameras.size} (${cameras.count { it.supportsPreview }} avec aperçu)")
+        if (halCapabilities != null) {
+            appendLine("CamX Privilege: ${halCapabilities.privilegeLabel}")
+            appendLine("CamX SAT IDs  : ${halCapabilities.satStatusLabel}")
+            appendLine("Dual Bokeh ID : ${halCapabilities.bokehHalLabel}")
+            appendLine("Concurrent    : ${halCapabilities.concurrentLabel}")
+            if (halCapabilities.vendorTagPrefixes.isNotEmpty()) {
+                appendLine("Vendor Prefixes: ${halCapabilities.vendorTagPrefixes.joinToString(", ")}")
+            }
+        }
         appendLine()
         appendLine("--- RESUME DES TESTS PAR ID ---")
         cameras.forEach { cam ->

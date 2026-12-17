@@ -133,6 +133,7 @@ import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaFlashMode
 import com.example.camera.model.OpticaHdrMode
+import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SessionVisualState
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
@@ -290,6 +291,7 @@ fun OpticaCameraScreen(
                 onCycleRatio = viewModel::cycleAspectRatio,
                 onToggleGrid = viewModel::toggleGrid,
                 onApertureChange = viewModel::setPortraitAperture,
+                onClearPortraitObjectFocus = viewModel::clearPortraitObjectFocus,
                 onOpenSettings = { viewModel.setSettingsOpen(true) },
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
                 onOpenGallery = {
@@ -342,6 +344,7 @@ fun OpticaCameraScreen(
                 selectedCamera = uiState.selectedCamera,
                 allCameras = uiState.cameras,
                 telemetry = uiState.telemetry,
+                halCapabilities = uiState.halCapabilities,
                 logs = uiState.logs,
                 activeLogPath = uiState.activeLogPath,
                 isSafLogFolderBound = uiState.isSafLogFolderBound,
@@ -436,6 +439,7 @@ private fun OpticaViewfinderWorkspace(
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,
     onApertureChange: (Float) -> Unit,
+    onClearPortraitObjectFocus: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInspector: () -> Unit,
     onOpenGallery: () -> Unit,
@@ -688,10 +692,19 @@ private fun OpticaViewfinderWorkspace(
                 exit = fadeOut(),
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
-                HyperOsApertureControl(
-                    apertureFStop = uiState.portraitApertureFStop,
-                    onApertureChange = onApertureChange,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PortraitSubjectStatusPill(
+                        subjectMode = uiState.portraitSubjectMode,
+                        onResetObjectFocus = onClearPortraitObjectFocus,
+                    )
+                    HyperOsApertureControl(
+                        apertureFStop = uiState.portraitApertureFStop,
+                        onApertureChange = onApertureChange,
+                    )
+                }
             }
 
             HyperOsZoomControl(
@@ -1947,6 +1960,80 @@ private fun CameraPermissionGate(
                         color = Color.White,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitSubjectStatusPill(
+    subjectMode: PortraitSubjectMode,
+    onResetObjectFocus: () -> Unit,
+) {
+    val labelText = when (subjectMode) {
+        PortraitSubjectMode.STANDBY_SHARP -> stringResource(R.string.portrait_standby_sharp_pill)
+        PortraitSubjectMode.HUMAN_ACTIVE -> stringResource(R.string.portrait_human_active_pill)
+        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> stringResource(R.string.portrait_tap_object_active_pill)
+    }
+    val tintColor = when (subjectMode) {
+        PortraitSubjectMode.STANDBY_SHARP -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+        PortraitSubjectMode.HUMAN_ACTIVE -> MaterialTheme.colorScheme.primary
+        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> MaterialTheme.colorScheme.secondary
+    }
+    val pillBg = when (subjectMode) {
+        PortraitSubjectMode.STANDBY_SHARP -> MaterialTheme.colorScheme.surface.copy(alpha = 0.56f)
+        PortraitSubjectMode.HUMAN_ACTIVE -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.56f)
+    }
+    val pillModifier = if (subjectMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
+        Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = stringResource(R.string.portrait_tap_object_reset_cd),
+                onClick = onResetObjectFocus,
+            )
+            .testTag("portrait_subject_pill")
+    } else {
+        Modifier
+            .clip(CircleShape)
+            .testTag("portrait_subject_pill")
+    }
+
+    Surface(
+        color = pillBg,
+        shape = CircleShape,
+        border = BorderStroke(0.75.dp, tintColor.copy(alpha = 0.45f)),
+        modifier = pillModifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = when (subjectMode) {
+                    PortraitSubjectMode.HUMAN_ACTIVE -> Icons.Outlined.Portrait
+                    PortraitSubjectMode.TAP_OBJECT_ACTIVE -> Icons.Outlined.CenterFocusStrong
+                    PortraitSubjectMode.STANDBY_SHARP -> Icons.Outlined.BlurOn
+                },
+                contentDescription = null,
+                tint = tintColor,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+            )
+            if (subjectMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.portrait_tap_object_reset_cd),
+                    tint = tintColor,
+                    modifier = Modifier.size(13.dp),
+                )
             }
         }
     }

@@ -29,4 +29,9 @@
     <string name="portrait_editor_original">Original</string>
     <string name="portrait_editor_close_cd">Fermer l\'éditeur Portrait</string>
     <string name="portrait_tap_refocus_hint">Touchez pour déplacer la mise au point</string>
+    <string name="portrait_standby_sharp_pill">Net · Cadrez un sujet ou touchez</string>
+    <string name="portrait_human_active_pill">Portrait optique actif</string>
+    <string name="portrait_tap_object_active_pill">Objet ciblé · Réinitialiser</string>
+    <string name="portrait_tap_object_reset_cd">Réinitialiser le flou objet et repasser en mode net</string>
+    <string name="hal_camx_section_title">Architecture CamX / camera.qcom.so</string>
 </resources>

@@ -2,6 +2,7 @@ package com.example.camera
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.example.camera.model.PortraitSubjectMode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -43,6 +44,7 @@ data class LivePortraitMaskFrame(
     val focusNormY: Float = 0.45f,
     val focusDistanceNorm: Float = 0.5f,
     val detectedEyeFocusNorm: Pair<Float, Float>? = null,
+    val subjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
 )
 
 enum class PortraitOpticalLens(
@@ -173,6 +175,7 @@ class PortraitBokehProcessor(
         focusNormX: Float = 0.5f,
         focusNormY: Float = 0.45f,
         focusDistanceNorm: Float = 0.5f,
+        allowTapObject: Boolean = false,
     ): LivePortraitMaskFrame? {
         return runCatching {
             val shouldRunFaces = (liveFrameCounter % 4 == 0) || cachedLiveFaces.isEmpty()
@@ -236,9 +239,17 @@ class PortraitBokehProcessor(
                         focusGain = focusGain,
                         outWidth = outW,
                         outHeight = outH,
+                        allowTapObject = allowTapObject,
                         outRgbaMask = rgbaOut,
                     )
                     if (presence >= 0f) {
+                        val resolvedMode = when {
+                            presence <= 0.02f -> PortraitSubjectMode.STANDBY_SHARP
+                            rgbaOut.size >= 3 && (rgbaOut[2].toInt() and 0xFF) >= 200 -> PortraitSubjectMode.HUMAN_ACTIVE
+                            rgbaOut.size >= 3 && (rgbaOut[2].toInt() and 0xFF) >= 100 -> PortraitSubjectMode.TAP_OBJECT_ACTIVE
+                            faces.isNotEmpty() || segResult.isHumanDetected -> PortraitSubjectMode.HUMAN_ACTIVE
+                            else -> PortraitSubjectMode.STANDBY_SHARP
+                        }
                         return@runCatching LivePortraitMaskFrame(
                             rgbaBytes = rgbaOut,
                             width = outW,
@@ -249,6 +260,7 @@ class PortraitBokehProcessor(
                             focusNormY = effectiveFocusY,
                             focusDistanceNorm = focusDistanceNorm,
                             detectedEyeFocusNorm = eyeAnchor,
+                            subjectMode = resolvedMode,
                         )
                     }
                 }
@@ -268,6 +280,7 @@ class PortraitBokehProcessor(
                 afFocused = afFocused,
                 focusDistanceNorm = focusDistanceNorm,
                 detectedEyeFocusNorm = eyeAnchor,
+                allowTapObject = allowTapObject,
                 outRgba = rgbaOut,
             )
         }.getOrNull()
@@ -286,6 +299,7 @@ class PortraitBokehProcessor(
         afFocused: Boolean,
         focusDistanceNorm: Float,
         detectedEyeFocusNorm: Pair<Float, Float>? = null,
+        allowTapObject: Boolean = false,
         outRgba: ByteArray,
     ): LivePortraitMaskFrame {
         var fgHits = 0
@@ -300,6 +314,32 @@ class PortraitBokehProcessor(
         val purity = strongCore.toFloat() / fgHits.coerceAtLeast(1)
         val validHuman = cov in 0.045f..0.84f && core >= 0.026f && purity >= 0.36f
 
+        if (!validHuman && !allowTapObject) {
+            prevMask = null
+            prevLuma = null
+            kotlinConfirmStreak = 0
+            kotlinPresenceFade = 0f
+            for (i in 0 until outW * outH) {
+                val p = i * 4
+                outRgba[p] = 0
+                outRgba[p + 1] = 0
+                outRgba[p + 2] = 0
+                outRgba[p + 3] = 255.toByte()
+            }
+            return LivePortraitMaskFrame(
+                rgbaBytes = outRgba,
+                width = outW,
+                height = outH,
+                presenceAlpha = 0f,
+                afFocused = afFocused,
+                focusNormX = focusNormX,
+                focusNormY = focusNormY,
+                focusDistanceNorm = focusDistanceNorm,
+                detectedEyeFocusNorm = detectedEyeFocusNorm,
+                subjectMode = PortraitSubjectMode.STANDBY_SHARP,
+            )
+        }
+
         val scaledBmp = if (sourceBitmap.width != outW || sourceBitmap.height != outH) {
             Bitmap.createScaledBitmap(sourceBitmap, outW, outH, true)
         } else {
@@ -310,25 +350,46 @@ class PortraitBokehProcessor(
         if (scaledBmp !== sourceBitmap) scaledBmp.recycle()
 
         val guideLuma = computeLumaArray(pixels)
-        val geodesicObj = buildGeodesicObjectMask(pixels, outW, outH, focusNormX, focusNormY, focusGain)
-
         val rawSource: FloatArray
+        val activeMode: PortraitSubjectMode
         if (validHuman) {
             kotlinMissingFrames = 0
             kotlinConfirmStreak = (kotlinConfirmStreak + 1).coerceAtMost(12)
             kotlinPresenceFade = (kotlinPresenceFade + 0.25f).coerceAtMost(1f)
-            val coarse = bilinearUpscaleMask(rawMask, maskW, maskH, outW, outH)
-            // Rescue held props/accessories at focus anchor without eroding human silhouette
-            for (i in coarse.indices) {
-                val rescued = coarse[i] + (1f - coarse[i]) * geodesicObj[i] * 0.42f
-                coarse[i] = maxOf(coarse[i], rescued)
-            }
-            rawSource = coarse
+            rawSource = bilinearUpscaleMask(rawMask, maskW, maskH, outW, outH)
+            activeMode = PortraitSubjectMode.HUMAN_ACTIVE
         } else {
+            val geodesicObj = buildGeodesicObjectMask(pixels, outW, outH, focusNormX, focusNormY, focusGain)
+            if (!isValidTapObjectMask(geodesicObj, pixels, outW, outH)) {
+                prevMask = null
+                prevLuma = null
+                kotlinConfirmStreak = 0
+                kotlinPresenceFade = 0f
+                for (i in 0 until outW * outH) {
+                    val p = i * 4
+                    outRgba[p] = 0
+                    outRgba[p + 1] = 0
+                    outRgba[p + 2] = 0
+                    outRgba[p + 3] = 255.toByte()
+                }
+                return LivePortraitMaskFrame(
+                    rgbaBytes = outRgba,
+                    width = outW,
+                    height = outH,
+                    presenceAlpha = 0f,
+                    afFocused = afFocused,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    focusDistanceNorm = focusDistanceNorm,
+                    detectedEyeFocusNorm = detectedEyeFocusNorm,
+                    subjectMode = PortraitSubjectMode.STANDBY_SHARP,
+                )
+            }
             kotlinConfirmStreak = 0
             kotlinMissingFrames = 0
-            kotlinPresenceFade = 1f
+            kotlinPresenceFade = (kotlinPresenceFade + 0.28f).coerceAtMost(1f)
             rawSource = geodesicObj
+            activeMode = PortraitSubjectMode.TAP_OBJECT_ACTIVE
         }
 
         val focusJumped = kotlin.math.abs(focusNormX - prevFocusX) > 0.08f ||
@@ -365,23 +426,25 @@ class PortraitBokehProcessor(
         prevMaskH = outH
 
         val depth = buildContinuousDepthFalloff(refined, outW, outH, focusNormY)
+        val roleByte = if (activeMode == PortraitSubjectMode.HUMAN_ACTIVE) 255.toByte() else 128.toByte()
         for (i in refined.indices) {
             val p = i * 4
             outRgba[p] = (refined[i] * 255f).roundToInt().coerceIn(0, 255).toByte()
             outRgba[p + 1] = (depth[i] * 255f).roundToInt().coerceIn(0, 255).toByte()
-            outRgba[p + 2] = 0
+            outRgba[p + 2] = roleByte
             outRgba[p + 3] = 255.toByte()
         }
         return LivePortraitMaskFrame(
             rgbaBytes = outRgba,
             width = outW,
             height = outH,
-            presenceAlpha = if (validHuman) kotlinPresenceFade else 1f,
+            presenceAlpha = kotlinPresenceFade.coerceIn(0f, 1f),
             afFocused = afFocused,
             focusNormX = focusNormX,
             focusNormY = focusNormY,
             focusDistanceNorm = focusDistanceNorm,
             detectedEyeFocusNorm = detectedEyeFocusNorm,
+            subjectMode = activeMode,
         )
     }
 
@@ -392,6 +455,7 @@ class PortraitBokehProcessor(
         focusNormY: Float = 0.45f,
         focusDistanceGain: Float = 1.0f,
         lensId: String = "0",
+        allowTapObject: Boolean = false,
         onStage: (String) -> Unit = {},
     ): Bitmap = processStillPortraitWithData(
         fullResBitmap = fullResBitmap,
@@ -400,6 +464,7 @@ class PortraitBokehProcessor(
         focusNormY = focusNormY,
         focusDistanceGain = focusDistanceGain,
         lensId = lensId,
+        allowTapObject = allowTapObject,
         onStage = onStage,
     ).renderedBitmap
 
@@ -410,6 +475,7 @@ class PortraitBokehProcessor(
         focusNormY: Float = 0.45f,
         focusDistanceGain: Float = 1.0f,
         lensId: String = "0",
+        allowTapObject: Boolean = false,
         onStage: (String) -> Unit = {},
     ): PortraitStillResult {
         val fallbackMaskW = 64
@@ -449,6 +515,7 @@ class PortraitBokehProcessor(
                 focusNormY = effectiveFocusY,
                 focusGain = dofGain,
                 hasDetectedFaces = faces.isNotEmpty(),
+                allowTapObject = allowTapObject,
             )
             val rawBuffer = segData.alpha
             if (faces.isNotEmpty()) {
@@ -459,6 +526,26 @@ class PortraitBokehProcessor(
             analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
             if (analysisBitmap !== fullResBitmap) {
                 analysisBitmap.recycle()
+            }
+
+            val hasSubject = when {
+                faces.isNotEmpty() || segData.isHumanDetected -> rawBuffer.any { it >= 0.42f }
+                allowTapObject -> isValidTapObjectMask(rawBuffer, analysisPixels, aW, aH)
+                else -> false
+            }
+
+            if (!hasSubject) {
+                return@runCatching PortraitStillResult(
+                    renderedBitmap = fullResBitmap,
+                    alphaMap = FloatArray(fallbackMaskW * fallbackMaskH),
+                    maskWidth = fallbackMaskW,
+                    maskHeight = fallbackMaskH,
+                    focusNormX = effectiveFocusX,
+                    focusNormY = effectiveFocusY,
+                    apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
+                    lensId = lensId,
+                    engineLabel = "StandbySharp",
+                )
             }
 
             val guideLuma = computeLumaArray(analysisPixels)
@@ -474,7 +561,7 @@ class PortraitBokehProcessor(
             val colorPolished = refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
             val alphaMap = FloatArray(colorPolished.size) { i ->
                 val rawEdge = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
-                if (rawEdge >= 0.80f) 1.0f else rawEdge
+                if (rawEdge >= 0.86f) 1.0f else rawEdge
             }
             if (faces.isNotEmpty()) {
                 reinforceFacesInMask(alphaMap, aW, aH, faces, aW, aH, minAlpha = 0.98f)
@@ -1513,6 +1600,62 @@ class PortraitBokehProcessor(
         private fun smoothStepCompanion(edge0: Float, edge1: Float, x: Float): Float {
             val t = ((x - edge0) / (edge1 - edge0).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
             return t * t * (3f - 2f * t)
+        }
+
+        /**
+         * Validates that an explicit Tap-to-Focus object mask isolates a real distinct foreground
+         * object (coverage in 2.5%..68% and foreground-vs-background RGB contrast >= 0.06) rather
+         * than a uniform wall, locker, or background texture.
+         */
+        fun isValidTapObjectMask(
+            alpha: FloatArray,
+            pixels: IntArray,
+            w: Int,
+            h: Int,
+        ): Boolean {
+            val n = w * h
+            if (w <= 0 || h <= 0 || alpha.size < n || pixels.size < n) return false
+
+            var objHits = 0
+            var fgCount = 0
+            var bgCount = 0
+            var fgR = 0.0
+            var fgG = 0.0
+            var fgB = 0.0
+            var bgR = 0.0
+            var bgG = 0.0
+            var bgB = 0.0
+
+            for (i in 0 until n) {
+                val a = alpha[i]
+                if (a >= 0.55f) objHits++
+                if (a < 0.65f && a > 0.30f) continue
+
+                val c = pixels[i]
+                val r = ((c shr 16) and 0xFF) / 255.0
+                val g = ((c shr 8) and 0xFF) / 255.0
+                val b = (c and 0xFF) / 255.0
+                if (a >= 0.65f) {
+                    fgR += r
+                    fgG += g
+                    fgB += b
+                    fgCount++
+                } else {
+                    bgR += r
+                    bgG += g
+                    bgB += b
+                    bgCount++
+                }
+            }
+
+            val objCov = objHits.toFloat() / n.coerceAtLeast(1)
+            if (objCov < 0.025f || objCov > 0.68f || fgCount < 16 || bgCount < 16) return false
+
+            val dr = (fgR / fgCount) - (bgR / bgCount)
+            val dg = (fgG / fgCount) - (bgG / bgCount)
+            val db = (fgB / fgCount) - (bgB / bgCount)
+            val colorSep = sqrt(dr * dr + dg * dg + db * db)
+            return colorSep >= 0.06
         }
 
         /**

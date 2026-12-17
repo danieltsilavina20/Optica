@@ -359,6 +359,56 @@ data class AiCamDetectionState(
         get() = scene.label
 }
 
+enum class PortraitSubjectMode(val label: String) {
+    STANDBY_SHARP("Net · Cadrez ou touchez"),
+    HUMAN_ACTIVE("Portrait actif"),
+    TAP_OBJECT_ACTIVE("Objet ciblé"),
+}
+
+data class TucanaHalCapabilities(
+    val isSystemApp: Boolean = false,
+    val satLogicalIds: List<String> = emptyList(),
+    val preferredSatId: String? = null,
+    val dualBokehLogicalIds: List<String> = emptyList(),
+    val preferredBokehId: String? = null,
+    val concurrentRearPairs: List<Set<String>> = emptyList(),
+    val supportsConcurrentWideTele: Boolean = false,
+    val supportsDepthOutput: Boolean = false,
+    val supportsZoomRatioControl: Boolean = false,
+    val vendorTagPrefixes: List<String> = emptyList(),
+    val blockedLogicalIds: Set<String> = emptySet(),
+) {
+    fun canUseLogicalSatZoom(): Boolean {
+        val satId = preferredSatId ?: return false
+        return isSystemApp && !blockedLogicalIds.contains(satId)
+    }
+
+    val satStatusLabel: String
+        get() = when {
+            satLogicalIds.isEmpty() -> "Non exposé"
+            preferredSatId != null && blockedLogicalIds.contains(preferredSatId) -> "Bloqué HAL (Repli physique)"
+            isSystemApp && preferredSatId != null -> "CamX SAT #$preferredSatId actif"
+            else -> "CamX SAT ${satLogicalIds.joinToString(",")} (PrivApp requis)"
+        }
+
+    val bokehHalLabel: String
+        get() = when {
+            dualBokehLogicalIds.isEmpty() -> "Optique + GLSL/NEON"
+            isSystemApp && preferredBokehId != null -> "CamX Dual Bokeh #$preferredBokehId"
+            else -> "CamX Bokeh ${dualBokehLogicalIds.joinToString(",")} + Optique"
+        }
+
+    val concurrentLabel: String
+        get() = if (concurrentRearPairs.isEmpty()) {
+            "Non exposé (handover rapide)"
+        } else {
+            concurrentRearPairs.joinToString(" | ") { it.sorted().joinToString("+") }
+        }
+
+    val privilegeLabel: String
+        get() = if (isSystemApp) "App système (/system/priv-app)" else "Espace utilisateur"
+}
+
 sealed interface SessionVisualState {
     data object Idle : SessionVisualState
     data class Opening(val cameraId: String) : SessionVisualState

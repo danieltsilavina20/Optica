@@ -466,11 +466,17 @@ object StillBokehGLRenderer {
                     sumRgb += texture(uSharpTex, uv2).rgb * w2;
                     sumW += w2;
                 }
+                vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
+                float w3 = (1.0 - smoothstep(0.06, 0.30, texture(uMaskTex, uv3).r)) * 0.42;
+                if (w3 > 0.02) {
+                    sumRgb += texture(uSharpTex, uv3).rgb * w3;
+                    sumW += w3;
+                }
             }
             if (sumW > 0.02) {
                 fragColor = vec4(sumRgb / sumW, 1.0);
             } else {
-                fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+                fragColor = vec4(c0, 0.0);
             }
         }
     """
@@ -507,11 +513,17 @@ object StillBokehGLRenderer {
                     sumRgb += texture2D(uSharpTex, uv2).rgb * w2;
                     sumW += w2;
                 }
+                vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
+                float w3 = (1.0 - smoothstep(0.06, 0.30, texture2D(uMaskTex, uv3).r)) * 0.42;
+                if (w3 > 0.02) {
+                    sumRgb += texture2D(uSharpTex, uv3).rgb * w3;
+                    sumW += w3;
+                }
             }
             if (sumW > 0.02) {
                 gl_FragColor = vec4(sumRgb / sumW, 1.0);
             } else {
-                gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+                gl_FragColor = vec4(c0, 0.0);
             }
         }
     """
@@ -596,9 +608,9 @@ object StillBokehGLRenderer {
             float sumW = 0.0;
             const float GOLDEN_ANGLE = 2.39996323;
 
-            for (int i = 0; i < 40; i++) {
+            for (int i = 0; i < 48; i++) {
                 float fi = float(i);
-                float rNorm = sqrt((fi + 0.5) / 40.0);
+                float rNorm = sqrt((fi + 0.5) / 48.0);
                 float theta = fi * GOLDEN_ANGLE;
                 vec2 offset = vec2(cos(theta), sin(theta)) * rNorm;
                 float radProj = dot(offset, radialDir);
@@ -639,9 +651,9 @@ object StillBokehGLRenderer {
             float sumW = 0.0;
             const float GOLDEN_ANGLE = 2.39996323;
 
-            for (int i = 0; i < 40; i++) {
+            for (int i = 0; i < 48; i++) {
                 float fi = float(i);
-                float rNorm = sqrt((fi + 0.5) / 40.0);
+                float rNorm = sqrt((fi + 0.5) / 48.0);
                 float theta = fi * GOLDEN_ANGLE;
                 vec2 offset = vec2(cos(theta), sin(theta)) * rNorm;
                 float radProj = dot(offset, radialDir);
@@ -681,11 +693,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 sharp = texture(uSharpTex, vUv).rgb;
             vec2 mask = texture(uMaskTex, vUv).rg;
-            if (mask.r >= 0.80) {
-                fragColor = vec4(sharp, 1.0);
-                return;
-            }
-            float bgMix = 1.0 - smoothstep(0.06, 0.80, mask.r);
+            float bgMix = 1.0 - smoothstep(0.04, 0.92, mask.r);
             float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
             float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
             float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
@@ -700,9 +708,10 @@ object StillBokehGLRenderer {
             vec3 linNear = nearB * nearB;
             vec3 linFar = farB * farB;
 
-            vec3 outLin = (coc < 0.30)
-                ? mix(linSharp, linNear, smoothstep(0.0, 0.30, coc))
-                : mix(linNear, linFar, smoothstep(0.30, 1.0, coc));
+            float nearT = smoothstep(0.02, 0.42, coc);
+            float farT = smoothstep(0.28, 0.95, coc);
+            vec3 stage1 = mix(linSharp, linNear, nearT);
+            vec3 outLin = mix(stage1, linFar, farT);
 
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
             float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.18);
@@ -727,11 +736,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 sharp = texture2D(uSharpTex, vUv).rgb;
             vec2 mask = texture2D(uMaskTex, vUv).rg;
-            if (mask.r >= 0.80) {
-                gl_FragColor = vec4(sharp, 1.0);
-                return;
-            }
-            float bgMix = 1.0 - smoothstep(0.06, 0.80, mask.r);
+            float bgMix = 1.0 - smoothstep(0.04, 0.92, mask.r);
             float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
             float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
             float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
@@ -746,9 +751,10 @@ object StillBokehGLRenderer {
             vec3 linNear = nearB * nearB;
             vec3 linFar = farB * farB;
 
-            vec3 outLin = (coc < 0.30)
-                ? mix(linSharp, linNear, smoothstep(0.0, 0.30, coc))
-                : mix(linNear, linFar, smoothstep(0.30, 1.0, coc));
+            float nearT = smoothstep(0.02, 0.42, coc);
+            float farT = smoothstep(0.28, 0.95, coc);
+            vec3 stage1 = mix(linSharp, linNear, nearT);
+            vec3 outLin = mix(stage1, linFar, farT);
 
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
             float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.18);

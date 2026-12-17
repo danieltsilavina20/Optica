@@ -43,6 +43,7 @@ import com.example.camera.model.LogLevel
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaFlashMode
+import com.example.camera.model.TucanaHalCapabilities
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
@@ -182,6 +183,14 @@ class TucanaCameraController(
     @Volatile
     private var isPortraitCapturePaused: Boolean = false
 
+    @Volatile
+    private var isPortraitObjectFocusArmed: Boolean = false
+
+    @Volatile
+    private var cachedHalCapabilities: TucanaHalCapabilities = TucanaHalCapabilities()
+
+    private val blockedLogicalIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
     private val native108MpRejectedIds = mutableSetOf<String>()
 
     // Video recording state
@@ -200,7 +209,26 @@ class TucanaCameraController(
         val (primary, primaryLogs) = discoverPrimaryCameras()
         val (extra, extraLogs) = discoverRemainingCameras(primary.map { it.id }.toSet())
         val all = (primary + extra).sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+        probeHalCapabilities(all)
         return all to (primaryLogs + extraLogs)
+    }
+
+    fun probeHalCapabilities(allCameras: List<CameraNodeInfo>): TucanaHalCapabilities {
+        val blockedSnapshot = synchronized(blockedLogicalIds) { blockedLogicalIds.toSet() }
+        val caps = TucanaHalBridge.probeCapabilities(
+            context = context,
+            cameraManager = cameraManager,
+            cameras = allCameras,
+            blockedLogicalIds = blockedSnapshot,
+        )
+        cachedHalCapabilities = caps
+        return caps
+    }
+
+    fun getHalCapabilities(): TucanaHalCapabilities = cachedHalCapabilities
+
+    fun clearPortraitObjectFocus() {
+        isPortraitObjectFocusArmed = false
     }
 
     fun discoverPrimaryCameras(
@@ -487,6 +515,7 @@ class TucanaCameraController(
         activeExposureTimeNs = null
         activeFocusDiopters = null
         userManualFocusTimestampMs = 0L
+        isPortraitObjectFocusArmed = false
         activeAiDetection = AiCamDetectionState()
         portraitBokehProcessor.resetTemporalState()
         aiCamAnalyzer.reset()
@@ -847,6 +876,7 @@ class TucanaCameraController(
                                                             focusNormX = fx,
                                                             focusNormY = fy,
                                                             focusDistanceNorm = activeFocusDistanceNorm,
+                                                            allowTapObject = isPortraitObjectFocusArmed,
                                                         )
                                                         if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
                                                             activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
@@ -1133,6 +1163,13 @@ class TucanaCameraController(
             Result.success(currentGen to previewSize)
         } catch (t: Throwable) {
             closeInternalLocked(onLog)
+            val isLogicalId = (node.id.toIntOrNull() ?: -1) >= 6
+            if (isLogicalId && (t is SecurityException || t is CameraAccessException ||
+                    t.message?.contains("onConfigureFailed", ignoreCase = true) == true)
+            ) {
+                blockedLogicalIds.add(node.id)
+                onLog(logEntry(node.id, LogLevel.WARN, "ID logique CamX bloqué (${t::class.java.simpleName}) -> bascule physique."))
+            }
             val detail = "${t::class.java.simpleName}: ${t.message ?: "échec ouverture"}"
             onLog(logEntry(node.id, LogLevel.ERROR, detail))
             onSessionState(SessionVisualState.Error(node.id, "Échec ouverture ID ${node.id}", detail))
@@ -1574,9 +1611,16 @@ class TucanaCameraController(
                             focusNormY = fy,
                             focusDistanceGain = activeFocusDofGain,
                             lensId = node.id,
+                            allowTapObject = isPortraitObjectFocusArmed,
                             onStage = onPortraitStage,
                         )
-                        portraitResult = res
+                        val hasBokehMask = res.alphaMap.any { it > 0.05f }
+                        if (hasBokehMask) {
+                            portraitResult = res
+                        } else {
+                            sharpCopyForEdit?.recycle()
+                            sharpCopyForEdit = null
+                        }
                         if (res.renderedBitmap !== baseProcessed) baseProcessed.recycle()
                         res.renderedBitmap
                     } else {
@@ -2289,9 +2333,15 @@ class TucanaCameraController(
                     focusNormY = fy,
                     focusDistanceGain = activeFocusDofGain,
                     lensId = node.id,
+                    allowTapObject = isPortraitObjectFocusArmed,
                     onStage = onPortraitStage,
                 )
-                portraitResult = pRes
+                if (pRes.alphaMap.any { it > 0.05f }) {
+                    portraitResult = pRes
+                } else {
+                    sharpCopyForEdit?.recycle()
+                    sharpCopyForEdit = null
+                }
                 if (pRes.renderedBitmap !== hdrBitmap) {
                     hdrBitmap.recycle()
                     hdrBitmap = pRes.renderedBitmap
@@ -3196,6 +3246,9 @@ class TucanaCameraController(
     ): Boolean = cameraMutex.withLock {
         userManualFocusTimestampMs = SystemClock.elapsedRealtime()
         activeFocusNorm = normX.coerceIn(0.1f, 0.9f) to normY.coerceIn(0.1f, 0.9f)
+        if (activeSessionOptions.cameraMode == OpticaCameraMode.PORTRAIT) {
+            isPortraitObjectFocusArmed = true
+        }
         val device = activeDevice ?: return@withLock false
         val session = activeSession ?: return@withLock false
         val repeatingTarget = if (activeTeleProfile?.yuvOnlyPreview == true) {

@@ -709,9 +709,68 @@ struct BokehLiveSession {
     float last_focus_x = 0.5f;
     float last_focus_y = 0.45f;
     bool prev_was_human = false;
+    bool prev_allow_tap = false;
     int human_missing_frames = 0;
     int human_confirm_streak = 0;
 };
+
+bool validate_tap_object_mask(
+    const uint8_t* rgba,
+    int aw,
+    int ah,
+    int stride_bytes,
+    const std::vector<float>& alpha,
+    int w,
+    int h
+) {
+    const int n = w * h;
+    if (n <= 0 || static_cast<int>(alpha.size()) < n || aw <= 0 || ah <= 0) return false;
+
+    int obj_hits = 0;
+    int fg_count = 0;
+    int bg_count = 0;
+    double fg_r = 0.0, fg_g = 0.0, fg_b = 0.0;
+    double bg_r = 0.0, bg_g = 0.0, bg_b = 0.0;
+
+    for (int y = 0; y < h; ++y) {
+        const int sy = std::clamp((y * ah) / h, 0, ah - 1);
+        const uint8_t* row = rgba + static_cast<size_t>(sy) * stride_bytes;
+        const int off = y * w;
+        for (int x = 0; x < w; ++x) {
+            const float a = alpha[off + x];
+            if (a >= 0.55f) ++obj_hits;
+            if (a < 0.65f && a > 0.30f) continue;
+
+            const int sx = std::clamp((x * aw) / w, 0, aw - 1);
+            const int p = sx * 4;
+            const double r = row[p] * (1.0 / 255.0);
+            const double g = row[p + 1] * (1.0 / 255.0);
+            const double b = row[p + 2] * (1.0 / 255.0);
+            if (a >= 0.65f) {
+                fg_r += r;
+                fg_g += g;
+                fg_b += b;
+                ++fg_count;
+            } else {
+                bg_r += r;
+                bg_g += g;
+                bg_b += b;
+                ++bg_count;
+            }
+        }
+    }
+
+    const float obj_cov = static_cast<float>(obj_hits) / static_cast<float>(std::max(1, n));
+    if (obj_cov < 0.025f || obj_cov > 0.68f || fg_count < 16 || bg_count < 16) {
+        return false;
+    }
+
+    const double dr = (fg_r / fg_count) - (bg_r / bg_count);
+    const double dg = (fg_g / fg_count) - (bg_g / bg_count);
+    const double db = (fg_b / fg_count) - (bg_b / bg_count);
+    const double color_sep = std::sqrt(dr * dr + dg * dg + db * db);
+    return color_sep >= 0.06;
+}
 
 std::mutex g_bokeh_mutex;
 jlong g_next_bokeh_id = 1;
@@ -851,6 +910,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     jfloat focus_gain,
     jint out_w,
     jint out_h,
+    jboolean allow_tap_object,
     jbyteArray out_rgba_mask
 ) {
     if (!analysis_bitmap || !raw_mask_array || !out_rgba_mask || mask_w <= 0 || mask_h <= 0 || out_w <= 0 || out_h <= 0) {
@@ -884,6 +944,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     const float core_purity = static_cast<float>(strong_core) / static_cast<float>(std::max(1, fg_hits));
     const bool valid_human = (coverage >= 0.042f && coverage <= 0.86f &&
                               core_ratio >= 0.024f && core_purity >= 0.35f);
+    const bool tap_allowed = (allow_tap_object == JNI_TRUE);
 
     bool use_human_mode = valid_human;
     {
@@ -906,9 +967,41 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
                 env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
                 return sess.presence_fade;
             }
-            sess.prev_was_human = use_human_mode;
-            sess.presence_fade = std::min(1.0f, sess.presence_fade + (use_human_mode ? 0.24f : 0.22f));
+            if (!use_human_mode && !tap_allowed) {
+                sess.prev_was_human = false;
+                sess.prev_allow_tap = false;
+                sess.presence_fade = 0.0f;
+                sess.prev_alpha.clear();
+                sess.prev_luma.clear();
+            } else {
+                if (tap_allowed != sess.prev_allow_tap) {
+                    sess.prev_alpha.clear();
+                    sess.prev_luma.clear();
+                }
+                sess.prev_was_human = use_human_mode;
+                sess.prev_allow_tap = tap_allowed;
+                sess.presence_fade = std::min(1.0f, sess.presence_fade + (use_human_mode ? 0.24f : 0.28f));
+            }
         }
+    }
+
+    auto write_standby_zero_mask = [&]() {
+        std::vector<uint8_t> standby(static_cast<size_t>(n) * 4, 0);
+        for (int i = 0; i < n; ++i) {
+            standby[i * 4 + 3] = 255;
+        }
+        env->SetByteArrayRegion(
+            out_rgba_mask,
+            0,
+            n * 4,
+            reinterpret_cast<const jbyte*>(standby.data())
+        );
+    };
+
+    if (!use_human_mode && !tap_allowed) {
+        env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
+        write_standby_zero_mask();
+        return 0.0f;
     }
 
     std::vector<float> coarse(n);
@@ -941,28 +1034,35 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     });
 
     std::vector<float> refined(n);
+    bool valid_tap_object = false;
     if (use_human_mode) {
         const int guide_r = std::clamp(std::min(out_w, out_h) / 38, 4, 8);
         optica_guided_filter(guide.data(), coarse.data(), refined.data(), out_w, out_h, guide_r, 0.0014f);
-        // Subtle geodesic rescue for held foreground objects or occluded accessories in uncertain fringe
-        std::vector<float> geo;
-        build_geodesic_object_mask(
-            src_base, aw, ah, static_cast<int>(info.stride),
-            focus_norm_x, focus_norm_y, focus_gain, out_w, out_h, geo
-        );
-        for (int i = 0; i < n; ++i) {
-            if (refined[i] > 0.25f && refined[i] < 0.78f && geo[i] > refined[i]) {
-                refined[i] = std::max(refined[i], geo[i] * 0.85f);
-            }
-        }
     } else {
-        // Non-human scene: true Geodesic Color-Barrier Subject Mask anchored at AF focus point (zero circle blur!)
+        // Explicit tap-to-focus non-human object: segment via geodesic color barrier and verify contrast
         build_geodesic_object_mask(
             src_base, aw, ah, static_cast<int>(info.stride),
             focus_norm_x, focus_norm_y, focus_gain, out_w, out_h, refined
         );
+        valid_tap_object = validate_tap_object_mask(
+            src_base, aw, ah, static_cast<int>(info.stride), refined, out_w, out_h
+        );
     }
     AndroidBitmap_unlockPixels(env, analysis_bitmap);
+
+    if (!use_human_mode && !valid_tap_object) {
+        {
+            std::lock_guard<std::mutex> lock(g_bokeh_mutex);
+            auto it = g_bokeh_sessions.find(session_handle);
+            if (it != g_bokeh_sessions.end()) {
+                it->second->presence_fade = 0.0f;
+                it->second->prev_alpha.clear();
+                it->second->prev_luma.clear();
+            }
+        }
+        write_standby_zero_mask();
+        return 0.0f;
+    }
 
     // Motion-adaptive temporal anti-jitter + instant tap-to-focus snap
     float presence = 1.0f;

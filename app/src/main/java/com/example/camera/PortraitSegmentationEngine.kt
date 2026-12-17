@@ -180,6 +180,7 @@ class PortraitSegmentationEngine(
         focusNormY: Float,
         focusGain: Float,
         hasDetectedFaces: Boolean,
+        allowTapObject: Boolean = false,
     ): SegmentationMaskData = withContext(stillInferenceDispatcher) {
         if (isClosed || analysisBitmap.isRecycled) {
             return@withContext SegmentationMaskData(
@@ -200,7 +201,11 @@ class PortraitSegmentationEngine(
         val multiclass = runMediaPipeMulticlass(analysisBitmap)
 
         // 3) Standalone ONNX U2Net-P (salient foreground objects, arms, hands, held props, pets)
-        val u2netMask = runU2NetOnnx(analysisBitmap)
+        val u2netMask = if (hasDetectedFaces || multiclass?.humanDetected == true || allowTapObject) {
+            runU2NetOnnx(analysisBitmap)
+        } else {
+            null
+        }
 
         val fusedAlpha: FloatArray
         val fusedHair: FloatArray?
@@ -220,13 +225,20 @@ class PortraitSegmentationEngine(
                     it
                 }
             }
-            fusedAlpha = FloatArray(w * h) { i ->
-                val hVal = hair?.get(i) ?: 0f
-                maxOf(gmsResized[i], hVal * 0.90f).coerceIn(0f, 1f)
+            val humanPresent = hasDetectedFaces || (multiclass?.humanDetected == true) || hasHumanPresence(gmsResized)
+            isHuman = humanPresent
+            if (humanPresent || allowTapObject) {
+                fusedAlpha = FloatArray(w * h) { i ->
+                    val hVal = hair?.get(i) ?: 0f
+                    maxOf(gmsResized[i], hVal * 0.90f).coerceIn(0f, 1f)
+                }
+                fusedHair = hair
+                engineLabel = "GMS Subject + Hair"
+            } else {
+                fusedAlpha = FloatArray(w * h)
+                fusedHair = null
+                engineLabel = "StandbySharp"
             }
-            fusedHair = hair
-            engineLabel = "GMS Subject + Hair"
-            isHuman = hasDetectedFaces || (multiclass?.humanDetected == true) || hasHumanPresence(fusedAlpha)
         } else if (multiclass != null || u2netMask != null) {
             val multiFg = multiclass?.fgAlpha?.let {
                 if (multiclass.width != w || multiclass.height != h) {
@@ -250,8 +262,10 @@ class PortraitSegmentationEngine(
                 }
             }
 
-            val humanPresent = hasDetectedFaces || (multiclass?.humanDetected == true)
-            isHuman = humanPresent || (u2Fg != null && hasHumanPresence(u2Fg))
+            val humanPresent = hasDetectedFaces ||
+                (multiclass?.humanDetected == true) ||
+                (multiFg != null && hasHumanPresence(multiFg))
+            isHuman = humanPresent
 
             fusedAlpha = when {
                 multiFg != null && u2Fg != null && humanPresent -> {
@@ -267,12 +281,14 @@ class PortraitSegmentationEngine(
                         }
                     }
                 }
-                u2Fg != null -> u2Fg
-                multiFg != null -> multiFg
+                humanPresent && multiFg != null -> multiFg
+                allowTapObject && u2Fg != null -> u2Fg
+                allowTapObject && multiFg != null -> multiFg
                 else -> FloatArray(w * h)
             }
-            fusedHair = multiHair
+            fusedHair = if (humanPresent) multiHair else null
             engineLabel = when {
+                !humanPresent && !allowTapObject -> "StandbySharp"
                 multiFg != null && u2Fg != null -> "MultiClass + U2Net ONNX"
                 u2Fg != null -> "U2Net ONNX"
                 else -> "MediaPipe MultiClass"
@@ -298,15 +314,15 @@ class PortraitSegmentationEngine(
                 isHuman = hasDetectedFaces
             }
             fusedHair = null
-            engineLabel = "Bundled Fallback"
+            engineLabel = if (isHuman) "Bundled Fallback" else "StandbySharp"
         }
 
         // Seal interior holes/blotches inside foreground silhouettes (forearm, hand, ear, polo shirt)
         val hasAnySubject = fusedAlpha.any { it >= 0.58f }
-        if (hasAnySubject) {
+        if (hasAnySubject && (isHuman || allowTapObject)) {
             fillInteriorSubjectHoles(fusedAlpha, w, h)
-        } else {
-            // Salient non-human fallback anchored cleanly on AF focal point
+        } else if (!isHuman && allowTapObject) {
+            // Salient non-human fallback anchored cleanly on explicit user tap-to-focus point
             val geoW = (w / 3).coerceIn(120, 320)
             val geoH = ((geoW.toFloat() * h) / w.coerceAtLeast(1)).roundToInt().coerceIn(90, 320)
             val geoBmp = Bitmap.createScaledBitmap(analysisBitmap, geoW, geoH, true)

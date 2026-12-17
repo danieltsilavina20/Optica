@@ -24,9 +24,11 @@ import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
 import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.OpticaVideoResolution
+import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
 import com.example.camera.model.Tele5xProfile
+import com.example.camera.model.TucanaHalCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,6 +95,8 @@ data class OpticaUiState(
     val focusReticle: FocusReticleState? = null,
     val activeLogPath: String = "Initialisation…",
     val isSafLogFolderBound: Boolean = false,
+    val halCapabilities: TucanaHalCapabilities = TucanaHalCapabilities(),
+    val portraitSubjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
 ) {
     val showGrid: Boolean
         get() = userSettings.showGrid
@@ -421,6 +425,11 @@ class OpticaViewModel(
                 controller.discoverRemainingCameras(primaryIds)
             }
             fileLogger.enqueue(extraLogs)
+            val mergedAll = (_uiState.value.cameras + extra.filter { e -> _uiState.value.cameras.none { it.id == e.id } })
+                .sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+            val halCaps = withContext(Dispatchers.IO) {
+                controller.probeHalCapabilities(mergedAll)
+            }
             _uiState.update { state ->
                 val existingIds = state.cameras.map { it.id }.toSet()
                 val mergedCameras = (state.cameras + extra.filter { it.id !in existingIds })
@@ -433,6 +442,7 @@ class OpticaViewModel(
                     isDiscovering = false,
                     cameras = mergedCameras,
                     selectedCameraId = fallbackId,
+                    halCapabilities = halCaps,
                     logs = (state.logs + extraLogs).takeLast(350),
                 )
             }
@@ -686,6 +696,17 @@ class OpticaViewModel(
         val has2x = state.rearLenses.any { it.id == "2" }
         val has5x = state.rearLenses.any { it.id == "5" }
 
+        // Hybrid CamX SAT continuous zoom (0.6x..50x) when app holds privileged system role and logical SAT is exposed
+        val satId = state.halCapabilities.preferredSatId
+        if (satId != null &&
+            state.halCapabilities.canUseLogicalSatZoom() &&
+            state.cameraMode != OpticaCameraMode.PORTRAIT &&
+            currentId == satId &&
+            targetGlobalZoom >= (if (hasMacro) 0.52f else 0.4f)
+        ) {
+            return satId to targetGlobalZoom.coerceAtLeast(0.6f)
+        }
+
         if (state.cameraMode == OpticaCameraMode.PORTRAIT) {
             val use2x = has2x && (
                 (currentId == "2" && targetGlobalZoom >= 1.90f) ||
@@ -778,6 +799,7 @@ class OpticaViewModel(
                 isZoomRulerExpanded = false,
                 isZoomActive = false,
                 showModesDrawer = false,
+                portraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
             )
         }
         if (canReuseWithoutReopen) {
@@ -881,6 +903,7 @@ class OpticaViewModel(
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
+                portraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
             )
         }
         if (newKey == oldKey) {
@@ -1014,6 +1037,10 @@ class OpticaViewModel(
                     onPortraitLiveMask = { maskFrame ->
                         if (_uiState.value.cameraMode == OpticaCameraMode.PORTRAIT) {
                             _livePortraitMask.value = maskFrame
+                            val nextSubjectMode = maskFrame?.subjectMode ?: PortraitSubjectMode.STANDBY_SHARP
+                            if (_uiState.value.portraitSubjectMode != nextSubjectMode) {
+                                _uiState.update { it.copy(portraitSubjectMode = nextSubjectMode) }
+                            }
                         }
                     },
                     onAiCamDetection = { detection ->
@@ -1091,6 +1118,21 @@ class OpticaViewModel(
                     CameraTestStatus.FAILED,
                     error = err.message ?: err::class.java.simpleName,
                 )
+                val updatedCaps = controller.probeHalCapabilities(_uiState.value.cameras)
+                _uiState.update { it.copy(halCapabilities = updatedCaps) }
+                if ((cameraId.toIntOrNull() ?: -1) >= 6) {
+                    val physicalFallback = _uiState.value.rearLenses.firstOrNull { it.id == "0" }?.id
+                    if (physicalFallback != null) {
+                        showTemporaryBanner("CamX logique refusé · Bascule capteur physique")
+                        switchCameraInternal(
+                            cameraId = physicalFallback,
+                            initialSensorZoom = 1.0f,
+                            transitionSnapshot = null,
+                            forceReopenSameCamera = true,
+                        )
+                        return@launch
+                    }
+                }
                 if (cameraId == "5" && profileForNode != null) {
                     trySilentFallbackForId5(profileForNode)
                 }
@@ -1453,6 +1495,12 @@ class OpticaViewModel(
         }
     }
 
+    fun clearPortraitObjectFocus() {
+        controller.clearPortraitObjectFocus()
+        _livePortraitMask.value = null
+        _uiState.update { it.copy(portraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP) }
+    }
+
     fun cycleFlashMode() {
         val state = _uiState.value
         val hasFlash = state.selectedCamera?.hasFlash == true
@@ -1792,6 +1840,7 @@ class OpticaViewModel(
             packageName = getApplication<Application>().packageName,
             cameras = state.cameras,
             logs = state.logs,
+            halCapabilities = state.halCapabilities,
         )
     }
 

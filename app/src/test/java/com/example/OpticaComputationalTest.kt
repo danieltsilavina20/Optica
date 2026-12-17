@@ -19,6 +19,7 @@ import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.SessionVisualState
+import com.example.camera.model.TucanaHalCapabilities
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -500,5 +501,55 @@ class OpticaComputationalTest {
 
         val rearWithout2x = listOf(node("0", CameraFacingKind.BACK))
         assertEquals("0", OpticaUiState.defaultRearLensForPortrait(rearWithout2x, isFrontCameraSelected = false, currentId = "3"))
+    }
+
+    @Test
+    fun `isValidTapObjectMask rejects uniform surfaces and accepts distinct contrast objects`() {
+        val w = 32
+        val h = 32
+        val n = w * h
+
+        // Case 1: Uniform gray locker / wall surface (should be rejected -> StandbySharp)
+        val uniformPixels = IntArray(n) { 0xFF9A9A9A.toInt() }
+        val centerBlobAlpha = FloatArray(n) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 10..21 && y in 10..21) 0.95f else 0.0f
+        }
+        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, uniformPixels, w, h))
+
+        // Case 2: Clear distinct foreground object over contrasting background (should be accepted)
+        val distinctPixels = IntArray(n) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 10..21 && y in 10..21) 0xFFE65100.toInt() else 0xFF1A237E.toInt()
+        }
+        assertTrue(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, distinctPixels, w, h))
+    }
+
+    @Test
+    fun `TucanaHalCapabilities only enables logical SAT zoom when privileged and unblocked`() {
+        val userAppCaps = TucanaHalCapabilities(
+            isSystemApp = false,
+            satLogicalIds = listOf("6"),
+            preferredSatId = "6",
+        )
+        assertFalse(userAppCaps.canUseLogicalSatZoom())
+
+        val privAppBlockedCaps = TucanaHalCapabilities(
+            isSystemApp = true,
+            satLogicalIds = listOf("6"),
+            preferredSatId = "6",
+            blockedLogicalIds = setOf("6"),
+        )
+        assertFalse(privAppBlockedCaps.canUseLogicalSatZoom())
+
+        val privAppReadyCaps = TucanaHalCapabilities(
+            isSystemApp = true,
+            satLogicalIds = listOf("6"),
+            preferredSatId = "6",
+            blockedLogicalIds = emptySet(),
+        )
+        assertTrue(privAppReadyCaps.canUseLogicalSatZoom())
     }
 }
