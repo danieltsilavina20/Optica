@@ -226,7 +226,7 @@ object StillBokehGLRenderer {
             val normAp = 1f - ((apertureFStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
             val curvedAp = normAp.pow(1.15f)
             val dofScale = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.65f, 1.45f)
-            val discRadiusPx = ((1.2f + curvedAp * 14.5f) * (bw / 800f).coerceIn(0.65f, 1.6f) * dofScale).coerceIn(1.0f, 26f)
+            val discRadiusPx = ((1.4f + curvedAp * 18.5f) * (bw / 800f).coerceIn(0.65f, 1.75f) * dofScale).coerceIn(1.2f, 38f)
             val bloomGain = if (apertureFStop <= 4.8f) 1.55f * (0.4f + 0.6f * curvedAp) else 0.15f
             val strength = (0.14f + 0.86f * (normAp * normAp * 0.50f + normAp * 0.50f)).coerceIn(0.14f, 1.0f)
 
@@ -608,9 +608,9 @@ object StillBokehGLRenderer {
             float sumW = 0.0;
             const float GOLDEN_ANGLE = 2.39996323;
 
-            for (int i = 0; i < 48; i++) {
+            for (int i = 0; i < 64; i++) {
                 float fi = float(i);
-                float rNorm = sqrt((fi + 0.5) / 48.0);
+                float rNorm = sqrt((fi + 0.5) / 64.0);
                 float theta = fi * GOLDEN_ANGLE;
                 vec2 offset = vec2(cos(theta), sin(theta)) * rNorm;
                 float radProj = dot(offset, radialDir);
@@ -623,7 +623,7 @@ object StillBokehGLRenderer {
                 if (lum > 0.42) {
                     lin *= (1.0 + (lum - 0.42) * uBloomGain);
                 }
-                float rimW = 0.94 + 0.12 * rNorm;
+                float rimW = 0.88 + 0.22 * rNorm;
                 sumLin += lin * rimW;
                 sumW += rimW;
             }
@@ -651,9 +651,9 @@ object StillBokehGLRenderer {
             float sumW = 0.0;
             const float GOLDEN_ANGLE = 2.39996323;
 
-            for (int i = 0; i < 48; i++) {
+            for (int i = 0; i < 64; i++) {
                 float fi = float(i);
-                float rNorm = sqrt((fi + 0.5) / 48.0);
+                float rNorm = sqrt((fi + 0.5) / 64.0);
                 float theta = fi * GOLDEN_ANGLE;
                 vec2 offset = vec2(cos(theta), sin(theta)) * rNorm;
                 float radProj = dot(offset, radialDir);
@@ -666,7 +666,7 @@ object StillBokehGLRenderer {
                 if (lum > 0.42) {
                     lin *= (1.0 + (lum - 0.42) * uBloomGain);
                 }
-                float rimW = 0.94 + 0.12 * rNorm;
+                float rimW = 0.88 + 0.22 * rNorm;
                 sumLin += lin * rimW;
                 sumW += rimW;
             }

@@ -230,6 +230,27 @@ object OpticaNativeEngine {
         }.getOrDefault(false)
     }
 
+    fun refinePortraitMatte(
+        analysisBitmap: Bitmap,
+        inMaskArray: FloatArray,
+        outMaskArray: FloatArray,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        if (!isBokehLoaded || width <= 0 || height <= 0) return false
+        val n = width * height
+        if (inMaskArray.size < n || outMaskArray.size < n) return false
+        return runCatching {
+            nativeRefinePortraitMatte(
+                analysisBitmap,
+                inMaskArray,
+                outMaskArray,
+                width,
+                height,
+            )
+        }.getOrDefault(false)
+    }
+
     fun createMfsrSession(): Long = if (isMfsrLoaded) {
         runCatching { nativeCreateMfsrSession() }.getOrDefault(-1L)
     } else {
@@ -358,6 +379,14 @@ object OpticaNativeEngine {
         focusNormY: Float,
         liveOverlayMode: Boolean,
         focusGain: Float,
+    ): Boolean
+
+    private external fun nativeRefinePortraitMatte(
+        analysisBitmap: Bitmap,
+        inMaskArray: FloatArray,
+        outMaskArray: FloatArray,
+        maskW: Int,
+        maskH: Int,
     ): Boolean
 
     private external fun nativeCreateMfsrSession(): Long

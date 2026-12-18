@@ -281,6 +281,121 @@ void refine_alpha_contours_rgb(
     });
 }
 
+// Fast Color-Line RGB Trimap Alpha Matting inside contour unknown band [0.025, 0.965]:
+// Projects each fringe pixel onto local pure-Foreground (F) and pure-Background (B) RGB rays
+// so fine hair wisps, glasses, and clothing textures separate cleanly without GMS dependency.
+void refine_portrait_matte_rgb(
+    const uint8_t* rgba,
+    int aw,
+    int ah,
+    int stride_bytes,
+    const float* in_alpha,
+    float* out_alpha,
+    int w,
+    int h
+) {
+    const int n = w * h;
+    std::vector<float> matted(n);
+    std::copy(in_alpha, in_alpha + n, matted.begin());
+    if (w < 16 || h < 16 || aw < 16 || ah < 16) {
+        std::copy(matted.begin(), matted.end(), out_alpha);
+        return;
+    }
+
+    static constexpr int kOffsets[] = {-4, -2, -1, 0, 1, 2, 4};
+    optica::parallel_for(4, h - 4, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const int sy = std::clamp((y * ah) / h, 0, ah - 1);
+            const uint8_t* srow = rgba + static_cast<size_t>(sy) * stride_bytes;
+            const int row_off = y * w;
+            for (int x = 4; x < w - 4; ++x) {
+                const int idx = row_off + x;
+                const float ca = in_alpha[idx];
+                if (ca >= 0.965f) {
+                    matted[idx] = 1.0f;
+                    continue;
+                }
+                if (ca <= 0.025f) {
+                    matted[idx] = 0.0f;
+                    continue;
+                }
+
+                float f_r = 0.0f, f_g = 0.0f, f_b = 0.0f, w_f = 0.0f;
+                float b_r = 0.0f, b_g = 0.0f, b_b = 0.0f, w_b = 0.0f;
+                for (int ky : kOffsets) {
+                    const int ny = y + ky;
+                    const int nsy = std::clamp((ny * ah) / h, 0, ah - 1);
+                    const uint8_t* nrow = rgba + static_cast<size_t>(nsy) * stride_bytes;
+                    const int nrow_off = ny * w;
+                    for (int kx : kOffsets) {
+                        if (kx == 0 && ky == 0) continue;
+                        const int nx = x + kx;
+                        const float na = in_alpha[nrow_off + nx];
+                        if (na < 0.90f && na > 0.10f) continue;
+
+                        const float dist_w = 1.0f / (1.0f + 0.18f * static_cast<float>(kx * kx + ky * ky));
+                        const int nsx = std::clamp((nx * aw) / w, 0, aw - 1);
+                        const int np = nsx * 4;
+                        const float nr = nrow[np] * (1.0f / 255.0f);
+                        const float ng = nrow[np + 1] * (1.0f / 255.0f);
+                        const float nb = nrow[np + 2] * (1.0f / 255.0f);
+
+                        if (na >= 0.90f) {
+                            const float wf = dist_w * na;
+                            f_r += nr * wf;
+                            f_g += ng * wf;
+                            f_b += nb * wf;
+                            w_f += wf;
+                        } else {
+                            const float wb = dist_w * (1.0f - na);
+                            b_r += nr * wb;
+                            b_g += ng * wb;
+                            b_b += nb * wb;
+                            w_b += wb;
+                        }
+                    }
+                }
+
+                if (w_f > 0.05f && w_b > 0.05f) {
+                    const float inv_f = 1.0f / w_f;
+                    const float inv_b = 1.0f / w_b;
+                    const float fr = f_r * inv_f, fg_c = f_g * inv_f, fb_c = f_b * inv_f;
+                    const float br = b_r * inv_b, bg_c = b_g * inv_b, bb_c = b_b * inv_b;
+
+                    const float d_fb_r = fr - br;
+                    const float d_fb_g = fg_c - bg_c;
+                    const float d_fb_b = fb_c - bb_c;
+                    const float fb_d2 = d_fb_r * d_fb_r + d_fb_g * d_fb_g + d_fb_b * d_fb_b;
+
+                    if (fb_d2 > 0.008f) {
+                        const int sx = std::clamp((x * aw) / w, 0, aw - 1);
+                        const int cp = sx * 4;
+                        const float ir = srow[cp] * (1.0f / 255.0f);
+                        const float ig = srow[cp + 1] * (1.0f / 255.0f);
+                        const float ib = srow[cp + 2] * (1.0f / 255.0f);
+
+                        const float d_ib_r = ir - br;
+                        const float d_ib_g = ig - bg_c;
+                        const float d_ib_b = ib - bb_c;
+                        const float alpha_col = optica::clamp01(
+                            (d_ib_r * d_fb_r + d_ib_g * d_fb_g + d_ib_b * d_fb_b) / fb_d2
+                        );
+
+                        const float pr = br + alpha_col * d_fb_r - ir;
+                        const float pg = bg_c + alpha_col * d_fb_g - ig;
+                        const float pb = bb_c + alpha_col * d_fb_b - ib;
+                        const float res2 = pr * pr + pg * pg + pb * pb;
+                        const float conf = std::exp(-res2 * 18.0f) * optica::smoothstep(0.008f, 0.06f, fb_d2);
+                        matted[idx] = optica::clamp01(ca * (1.0f - 0.72f * conf) + alpha_col * (0.72f * conf));
+                    }
+                }
+            }
+        }
+    });
+
+    refine_alpha_contours_rgb(rgba, aw, ah, stride_bytes, matted.data(), out_alpha, w, h, 3);
+}
+
 void build_continuous_depth_falloff(
     const float* alpha,
     int w,
@@ -330,10 +445,10 @@ void build_continuous_depth_falloff(
     std::vector<float> raw_depth(n);
     for (int y = 0; y < h; ++y) {
         const float y_norm = static_cast<float>(y) / static_cast<float>(std::max(1, h));
-        // Perspective ground-plane continuity: pixels below the focal plane slope gradually out
+        // Perspective ground-plane continuity: keep waist/arm backdrops richly blurred while grounding gently
         const float ground_bias = std::clamp(
-            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.55f) * 0.65f,
-            0.52f,
+            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.65f) * 0.28f,
+            0.72f,
             1.0f
         );
         const int row = y * w;
@@ -727,18 +842,25 @@ bool validate_tap_object_mask(
     if (n <= 0 || static_cast<int>(alpha.size()) < n || aw <= 0 || ah <= 0) return false;
 
     int obj_hits = 0;
+    int border_hits = 0;
+    int border_total = 0;
     int fg_count = 0;
     int bg_count = 0;
     double fg_r = 0.0, fg_g = 0.0, fg_b = 0.0;
     double bg_r = 0.0, bg_g = 0.0, bg_b = 0.0;
 
     for (int y = 0; y < h; ++y) {
+        const bool is_y_border = (y == 0 || y == h - 1);
         const int sy = std::clamp((y * ah) / h, 0, ah - 1);
         const uint8_t* row = rgba + static_cast<size_t>(sy) * stride_bytes;
         const int off = y * w;
         for (int x = 0; x < w; ++x) {
             const float a = alpha[off + x];
             if (a >= 0.55f) ++obj_hits;
+            if (is_y_border || x == 0 || x == w - 1) {
+                ++border_total;
+                if (a >= 0.50f) ++border_hits;
+            }
             if (a < 0.65f && a > 0.30f) continue;
 
             const int sx = std::clamp((x * aw) / w, 0, aw - 1);
@@ -761,15 +883,31 @@ bool validate_tap_object_mask(
     }
 
     const float obj_cov = static_cast<float>(obj_hits) / static_cast<float>(std::max(1, n));
-    if (obj_cov < 0.025f || obj_cov > 0.68f || fg_count < 16 || bg_count < 16) {
+    const float border_ratio = static_cast<float>(border_hits) / static_cast<float>(std::max(1, border_total));
+    if (obj_cov < 0.030f || obj_cov > 0.58f || border_ratio > 0.42f || fg_count < 16 || bg_count < 16) {
         return false;
     }
 
-    const double dr = (fg_r / fg_count) - (bg_r / bg_count);
-    const double dg = (fg_g / fg_count) - (bg_g / bg_count);
-    const double db = (fg_b / fg_count) - (bg_b / bg_count);
+    const double fg_mr = fg_r / fg_count;
+    const double fg_mg = fg_g / fg_count;
+    const double fg_mb = fg_b / fg_count;
+    const double bg_mr = bg_r / bg_count;
+    const double bg_mg = bg_g / bg_count;
+    const double bg_mb = bg_b / bg_count;
+
+    const double dr = fg_mr - bg_mr;
+    const double dg = fg_mg - bg_mg;
+    const double db = fg_mb - bg_mb;
     const double color_sep = std::sqrt(dr * dr + dg * dg + db * db);
-    return color_sep >= 0.06;
+
+    const double fg_l = (fg_mr + fg_mg + fg_mb) * (1.0 / 3.0);
+    const double bg_l = (bg_mr + bg_mg + bg_mb) * (1.0 / 3.0);
+    const double cdr = (fg_mr - fg_l) - (bg_mr - bg_l);
+    const double cdg = (fg_mg - fg_l) - (bg_mg - bg_l);
+    const double cdb = (fg_mb - fg_l) - (bg_mb - bg_l);
+    const double chroma_sep = std::sqrt(cdr * cdr + cdg * cdg + cdb * cdb);
+
+    return (color_sep >= 0.22) || (chroma_sep >= 0.065 && color_sep >= 0.10);
 }
 
 std::mutex g_bokeh_mutex;
@@ -1269,6 +1407,57 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
 
     AndroidBitmap_unlockPixels(env, dst_bitmap);
     AndroidBitmap_unlockPixels(env, src_bitmap);
+    return JNI_TRUE;
+}
+
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeRefinePortraitMatte(
+    JNIEnv* env,
+    jobject,
+    jobject analysis_bitmap,
+    jfloatArray in_mask_array,
+    jfloatArray out_mask_array,
+    jint mask_w,
+    jint mask_h
+) {
+    if (!analysis_bitmap || !in_mask_array || !out_mask_array || mask_w <= 0 || mask_h <= 0) {
+        return JNI_FALSE;
+    }
+    const int n = mask_w * mask_h;
+    if (env->GetArrayLength(in_mask_array) < n || env->GetArrayLength(out_mask_array) < n) {
+        return JNI_FALSE;
+    }
+
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, analysis_bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return JNI_FALSE;
+
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, analysis_bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        return JNI_FALSE;
+    }
+
+    jfloat* in_ptr = env->GetFloatArrayElements(in_mask_array, nullptr);
+    if (!in_ptr) {
+        AndroidBitmap_unlockPixels(env, analysis_bitmap);
+        return JNI_FALSE;
+    }
+
+    std::vector<float> out_buf(n);
+    refine_portrait_matte_rgb(
+        static_cast<const uint8_t*>(pixels),
+        static_cast<int>(info.width),
+        static_cast<int>(info.height),
+        static_cast<int>(info.stride),
+        in_ptr,
+        out_buf.data(),
+        mask_w,
+        mask_h
+    );
+
+    env->ReleaseFloatArrayElements(in_mask_array, in_ptr, JNI_ABORT);
+    AndroidBitmap_unlockPixels(env, analysis_bitmap);
+    env->SetFloatArrayRegion(out_mask_array, 0, n, out_buf.data());
     return JNI_TRUE;
 }
 

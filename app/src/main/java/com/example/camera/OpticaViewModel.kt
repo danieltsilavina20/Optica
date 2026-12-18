@@ -332,6 +332,7 @@ class OpticaViewModel(
     private var bannerClearJob: Job? = null
     private var recordingTimerJob: Job? = null
     private var transitionClearJob: Job? = null
+    private var transitionFallbackJob: Job? = null
     private var lensSwitchDebounceJob: Job? = null
     private var zoomIdleCollapseJob: Job? = null
     private var lastSnapshotProvider: (() -> Bitmap?)? = null
@@ -522,6 +523,7 @@ class OpticaViewModel(
         recordingTimerJob?.cancel()
         openJob?.cancel()
         watchdogJob?.cancel()
+        transitionFallbackJob?.cancel()
         scheduleCloseCameraAsync(resetToIdleOnFinish = true)
     }
 
@@ -570,7 +572,13 @@ class OpticaViewModel(
             return
         }
         val prevSurfaceKey = currentState.surfaceInstanceKey
-        val snapshot = (snapshotProvider ?: lastSnapshotProvider)?.invoke()
+        val preservePendingCover = currentState.transitionBitmap != null &&
+            (currentState.isAwaitingNewSessionFirstFrame || !OpticaUiState.isStreamingForSelected(currentState))
+        val snapshot = if (preservePendingCover) {
+            currentState.transitionBitmap
+        } else {
+            (snapshotProvider ?: lastSnapshotProvider)?.invoke()
+        }
         if (modeChanged) {
             _livePortraitMask.value = null
             _aiCamDetection.value = AiCamDetectionState()
@@ -629,10 +637,11 @@ class OpticaViewModel(
 
         if (targetLensId == currentId) {
             lensSwitchDebounceJob?.cancel()
-        } else if (lensSwitchDebounceJob?.isActive != true) {
-            // Fast 95ms handover so optical transition begins smoothly while user scales
+        } else {
+            // Reset settle-debounce while sweeping fast across lenses so we land directly on target sensor
+            lensSwitchDebounceJob?.cancel()
             lensSwitchDebounceJob = viewModelScope.launch {
-                delay(95L)
+                delay(115L)
                 val latest = _uiState.value
                 if (latest.sessionState is SessionVisualState.Recording) return@launch
                 val (settledLensId, settledSensorZoom) = resolveLensAndSensorZoom(
@@ -640,7 +649,13 @@ class OpticaViewModel(
                     targetGlobalZoom = latest.globalZoom,
                 )
                 if (settledLensId != latest.selectedCameraId) {
-                    val snap = lastSnapshotProvider?.invoke()
+                    val preservePendingCover = latest.transitionBitmap != null &&
+                        (latest.isAwaitingNewSessionFirstFrame || !OpticaUiState.isStreamingForSelected(latest))
+                    val snap = if (preservePendingCover) {
+                        latest.transitionBitmap
+                    } else {
+                        lastSnapshotProvider?.invoke()
+                    }
                     switchCameraInternal(
                         cameraId = settledLensId,
                         initialSensorZoom = settledSensorZoom,
@@ -790,7 +805,13 @@ class OpticaViewModel(
         val prevSurfaceKey = state.surfaceInstanceKey
         _livePortraitMask.value = null
         _aiCamDetection.value = AiCamDetectionState()
-        val snapshot = if (canReuseWithoutReopen) null else (snapshotProvider ?: lastSnapshotProvider)?.invoke()
+        val preservePendingCover = state.transitionBitmap != null &&
+            (state.isAwaitingNewSessionFirstFrame || !OpticaUiState.isStreamingForSelected(state))
+        val snapshot = when {
+            canReuseWithoutReopen -> null
+            preservePendingCover -> state.transitionBitmap
+            else -> (snapshotProvider ?: lastSnapshotProvider)?.invoke()
+        }
         _uiState.update {
             it.copy(
                 cameraMode = mode,
@@ -883,23 +904,36 @@ class OpticaViewModel(
         }
         pendingInitialSensorZoom = initialSensorZoom
 
+        val preservePendingCover = currentState.transitionBitmap != null &&
+            (currentState.isAwaitingNewSessionFirstFrame || !OpticaUiState.isStreamingForSelected(currentState))
+        val effectiveSnapshot = if (preservePendingCover) {
+            currentState.transitionBitmap
+        } else {
+            transitionSnapshot
+        }
+        val effectiveAnchorZoom = if (preservePendingCover) {
+            currentState.transitionAnchorZoom
+        } else {
+            currentState.globalZoom
+        }
+
         transitionClearJob?.cancel()
+        transitionFallbackJob?.cancel()
         _livePortraitMask.value = null
         _aiCamDetection.value = AiCamDetectionState()
-        // Always mark session Opening immediately so trailing frames from the outgoing sensor never dismiss transitionBitmap
+        // Mark session Opening immediately and keep outgoing activeSessionPreviewSize until new session streams
         _uiState.update {
             it.copy(
                 selectedCameraId = cameraId,
                 lastRearCameraId = if (isRear) cameraId else it.lastRearCameraId,
                 yuvFallbackBitmap = null,
-                transitionBitmap = transitionSnapshot,
-                transitionAnchorZoom = currentState.globalZoom,
-                isZoomHandoverActive = isZoomHandover,
-                isAwaitingNewSessionFirstFrame = transitionSnapshot != null,
+                transitionBitmap = effectiveSnapshot,
+                transitionAnchorZoom = effectiveAnchorZoom,
+                isZoomHandoverActive = isZoomHandover || (preservePendingCover && it.isZoomHandoverActive),
+                isAwaitingNewSessionFirstFrame = effectiveSnapshot != null,
                 transitionAlignDxNorm = 0f,
                 transitionAlignDyNorm = 0f,
                 sessionState = SessionVisualState.Opening(cameraId),
-                activeSessionPreviewSize = null,
                 telemetry = LiveTelemetry(),
                 focusReticle = null,
                 isPipelineStalled = false,
@@ -941,7 +975,6 @@ class OpticaViewModel(
                 focusReticle = null,
                 isPipelineStalled = false,
                 sessionState = SessionVisualState.Opening("5"),
-                activeSessionPreviewSize = null,
             )
         }
         appendLog(
@@ -1004,6 +1037,7 @@ class OpticaViewModel(
 
         openJob?.cancel()
         watchdogJob?.cancel()
+        transitionFallbackJob?.cancel()
         openJob = viewModelScope.launch {
             closeJob?.join()
             if (!isForegroundResumed) return@launch
@@ -1058,15 +1092,19 @@ class OpticaViewModel(
                             tele5xWorkingProfile = profileForNode
                             prefs.edit().putString(KEY_TELE5X_WORKING_PROFILE, profileForNode.name).apply()
                         }
-                        _uiState.update { state ->
+                        val latestState = _uiState.updateAndGet { state ->
+                            if (state.selectedCameraId != cameraId) return@updateAndGet state
+                            val readySurfaceView = state.usesSurfaceView &&
+                                OpticaUiState.isStreamingForSelected(state) &&
+                                telemetry.completedFrames >= 3L
                             state.copy(
                                 telemetry = telemetry,
                                 isPipelineStalled = false,
                                 isClosingHal = false,
+                                isAwaitingNewSessionFirstFrame = if (readySurfaceView) false else state.isAwaitingNewSessionFirstFrame,
                             )
                         }
-                        val latestState = _uiState.value
-                        if (OpticaUiState.shouldDismissTransitionSnapshot(latestState, minCompletedFrames = 2L)) {
+                        if (OpticaUiState.shouldDismissTransitionSnapshot(latestState, minCompletedFrames = 3L)) {
                             scheduleClearTransitionSnapshot()
                         }
                     },
@@ -1102,11 +1140,13 @@ class OpticaViewModel(
                 updateNodeStatus(cameraId, nextStatus, error = null)
                 startFrameStallWatchdog(cameraId, openGen, profileForNode)
                 if (_uiState.value.transitionBitmap != null) {
-                    viewModelScope.launch {
-                        delay(420L)
-                        if (_uiState.value.selectedCameraId == cameraId && _uiState.value.transitionBitmap != null) {
+                    transitionFallbackJob?.cancel()
+                    transitionFallbackJob = viewModelScope.launch {
+                        delay(1800L)
+                        val st = _uiState.value
+                        if (st.selectedCameraId == cameraId && st.transitionBitmap != null) {
                             _uiState.update { it.copy(isAwaitingNewSessionFirstFrame = false) }
-                            scheduleClearTransitionSnapshot(immediate = true)
+                            scheduleClearTransitionSnapshot(immediate = false)
                         }
                     }
                 }
@@ -1147,7 +1187,7 @@ class OpticaViewModel(
         if (!state.isAwaitingNewSessionFirstFrame && state.transitionBitmap == null) return
 
         val updated = _uiState.updateAndGet { it.copy(isAwaitingNewSessionFirstFrame = false) }
-        if (OpticaUiState.shouldDismissTransitionSnapshot(updated, minCompletedFrames = 2L)) {
+        if (OpticaUiState.shouldDismissTransitionSnapshot(updated, minCompletedFrames = 3L)) {
             scheduleClearTransitionSnapshot()
         }
     }
@@ -1155,31 +1195,11 @@ class OpticaViewModel(
     private fun scheduleClearTransitionSnapshot(immediate: Boolean = false) {
         if (transitionClearJob?.isActive == true && !immediate) return
         transitionClearJob?.cancel()
+        transitionFallbackJob?.cancel()
         transitionClearJob = viewModelScope.launch {
             if (!immediate) {
-                val outgoing = _uiState.value.transitionBitmap
-                val isZoomHandover = _uiState.value.isZoomHandoverActive
-                if (isZoomHandover && outgoing != null && OpticaNativeEngine.isFlowLoaded) {
-                    val incoming = lastSnapshotProvider?.invoke()
-                    if (incoming != null) {
-                        val alignParams = FloatArray(6)
-                        val aligned = withContext(Dispatchers.Default) {
-                            OpticaNativeEngine.estimateZoomHandoverParams(outgoing, incoming, alignParams)
-                        }
-                        if (incoming !== _uiState.value.yuvFallbackBitmap) incoming.recycle()
-                        if (aligned && alignParams[5] > 0.28f) {
-                            _uiState.update {
-                                it.copy(
-                                    transitionAlignDxNorm = alignParams[0],
-                                    transitionAlignDyNorm = alignParams[1],
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    // Wait 2 UI frames so configureTextureTransform / GL viewport has cleanly settled underneath
-                    delay(32L)
-                }
+                // Allow 2 display frames for the first live sensor frames to settle underneath before cross-dissolve
+                delay(24L)
             }
             _uiState.update {
                 it.copy(

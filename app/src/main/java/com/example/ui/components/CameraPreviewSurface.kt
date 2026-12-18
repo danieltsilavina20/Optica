@@ -17,6 +17,7 @@ import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -540,35 +541,40 @@ fun CameraPreviewSurface(
                 )
             }
 
+            // Instantaneous 1.0f cover when a snapshot arrives (zero black flash), followed by an
+            // in-place optical cross-dissolve locked to the outgoing sensor's zoom continuity (never a flying card).
             var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
+            var activeAnchorZoom by remember { mutableFloatStateOf(1.0f) }
+            var activeIsZoomHandover by remember { mutableStateOf(false) }
+            val transitionAlphaAnim = remember { Animatable(0f) }
+
             LaunchedEffect(transitionBitmap) {
                 if (transitionBitmap != null) {
                     activeTransitionBmp = transitionBitmap
+                    activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.05f)
+                    activeIsZoomHandover = isZoomHandoverActive
+                    transitionAlphaAnim.snapTo(1f)
+                } else if (activeTransitionBmp != null) {
+                    transitionAlphaAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                    )
+                    activeTransitionBmp = null
+                    activeIsZoomHandover = false
                 }
             }
-            val transitionAlpha by animateFloatAsState(
-                targetValue = if (transitionBitmap != null) 1f else 0f,
-                animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
-                finishedListener = { finalAlpha ->
-                    if (finalAlpha <= 0.01f && transitionBitmap == null) {
-                        activeTransitionBmp = null
-                    }
-                },
-                label = "lens_transition_alpha",
-            )
-            // Keep zoom-handover scaling ONLY for lens zoom transitions; mode switches stay at exact 1.0x
-            val targetZoomScale = if (isZoomHandoverActive && transitionBitmap != null && transitionAnchorZoom > 0.05f) {
-                (currentGlobalZoom / transitionAnchorZoom).coerceIn(0.65f, 1.85f)
+
+            val liveAnchor = if (transitionBitmap != null) transitionAnchorZoom.coerceAtLeast(0.05f) else activeAnchorZoom
+            val liveHandover = if (transitionBitmap != null) isZoomHandoverActive else activeIsZoomHandover
+            val lockedTransitionScale = if (liveHandover && liveAnchor > 0.05f) {
+                (currentGlobalZoom / liveAnchor).coerceIn(0.65f, 1.85f)
             } else {
                 1.0f
             }
-            val transitionScale by animateFloatAsState(
-                targetValue = targetZoomScale,
-                animationSpec = tween(durationMillis = if (transitionBitmap != null) 45 else 155),
-                label = "lens_transition_scale",
-            )
+
             val bmpToRender = transitionBitmap ?: activeTransitionBmp
-            if (bmpToRender != null && transitionAlpha > 0.01f) {
+            val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
+            if (bmpToRender != null && currentAlpha > 0.005f) {
                 val transImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
                 Image(
                     bitmap = transImage,
@@ -577,11 +583,9 @@ fun CameraPreviewSurface(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = transitionAlpha
-                            scaleX = transitionScale
-                            scaleY = transitionScale
-                            translationX = transitionAlignDxNorm * size.width * (1f - transitionAlpha)
-                            translationY = transitionAlignDyNorm * size.height * (1f - transitionAlpha)
+                            alpha = currentAlpha
+                            scaleX = lockedTransitionScale
+                            scaleY = lockedTransitionScale
                         },
                 )
             }
@@ -631,7 +635,7 @@ private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
             },
             pixelCopyHandler,
         )
-        latch.await(90L, TimeUnit.MILLISECONDS)
+        latch.await(150L, TimeUnit.MILLISECONDS)
         if (ok) bmp else {
             bmp.recycle()
             null

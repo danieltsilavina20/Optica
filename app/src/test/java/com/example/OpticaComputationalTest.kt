@@ -400,6 +400,10 @@ class OpticaComputationalTest {
         )
         assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = true))
         assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, hasSnapshot = false))
+        assertFalse(OpticaUiState.shouldDismissTransitionSnapshot(frameTwo, minCompletedFrames = 3L, hasSnapshot = true))
+
+        val frameThree = frameOne.copy(telemetry = LiveTelemetry(completedFrames = 3L))
+        assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameThree, minCompletedFrames = 3L, hasSnapshot = true))
     }
 
     @Test
@@ -518,7 +522,26 @@ class OpticaComputationalTest {
         }
         assertFalse(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, uniformPixels, w, h))
 
-        // Case 2: Clear distinct foreground object over contrasting background (should be accepted)
+        // Case 2: Gray locker with subtle lighting gradient (must still be rejected -> StandbySharp)
+        val gradientGrayLocker = IntArray(n) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 10..21 && y in 10..21) 0xFFA2A2A2.toInt() else 0xFF8C8C8C.toInt()
+        }
+        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, gradientGrayLocker, w, h))
+
+        // Case 3: Border-spilling wall/locker mask touching >42% of perimeter (must be rejected)
+        val borderSpillAlpha = FloatArray(n) { i ->
+            val y = i / w
+            if (y < 12) 0.92f else 0.0f
+        }
+        val borderSpillPixels = IntArray(n) { i ->
+            val y = i / w
+            if (y < 12) 0xFFE65100.toInt() else 0xFF1A237E.toInt()
+        }
+        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(borderSpillAlpha, borderSpillPixels, w, h))
+
+        // Case 4: Clear distinct foreground object over contrasting background (should be accepted)
         val distinctPixels = IntArray(n) { i ->
             val x = i % w
             val y = i / w

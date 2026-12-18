@@ -482,7 +482,7 @@ class PortraitBokehProcessor(
         val fallbackMaskH = 64
         return runCatching {
             onStage("Segmentation précision…")
-            val maxAnalysisDim = 1024
+            val maxAnalysisDim = 1280
             val scale = minOf(
                 1f,
                 maxAnalysisDim.toFloat() / maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1),
@@ -503,96 +503,113 @@ class PortraitBokehProcessor(
             val lensProfile = PortraitOpticalLens.fromLensId(lensId)
             val dofGain = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.60f, 1.48f)
 
-            val faces = runCatching { awaitFaces(stillFaceDetector, analysisBitmap) }.getOrDefault(emptyList())
-            val eyeAnchor = extractDominantEyeFocusNorm(faces, aW, aH)
-            val userOverrodeFocus = kotlin.math.abs(focusNormX - 0.5f) > 0.08f || kotlin.math.abs(focusNormY - 0.45f) > 0.10f
-            val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
-            val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
+            val alphaMap = try {
+                val faces = runCatching { awaitFaces(stillFaceDetector, analysisBitmap) }.getOrDefault(emptyList())
+                val eyeAnchor = extractDominantEyeFocusNorm(faces, aW, aH)
+                val userOverrodeFocus = kotlin.math.abs(focusNormX - 0.5f) > 0.08f || kotlin.math.abs(focusNormY - 0.45f) > 0.10f
+                val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
+                val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
 
-            val segData = segmentationEngine.segmentStillPortrait(
-                analysisBitmap = analysisBitmap,
-                focusNormX = effectiveFocusX,
-                focusNormY = effectiveFocusY,
-                focusGain = dofGain,
-                hasDetectedFaces = faces.isNotEmpty(),
-                allowTapObject = allowTapObject,
-            )
-            val rawBuffer = segData.alpha
-            if (faces.isNotEmpty()) {
-                reinforceFacesInMask(rawBuffer, segData.width, segData.height, faces, aW, aH, minAlpha = 0.96f)
-            }
+                val segData = segmentationEngine.segmentStillPortrait(
+                    analysisBitmap = analysisBitmap,
+                    focusNormX = effectiveFocusX,
+                    focusNormY = effectiveFocusY,
+                    focusGain = dofGain,
+                    hasDetectedFaces = faces.isNotEmpty(),
+                    allowTapObject = allowTapObject,
+                )
+                val rawBuffer = segData.alpha
+                if (faces.isNotEmpty()) {
+                    reinforceFacesInMask(rawBuffer, segData.width, segData.height, faces, aW, aH, minAlpha = 0.96f)
+                }
 
-            val analysisPixels = IntArray(aW * aH)
-            analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
-            if (analysisBitmap !== fullResBitmap) {
-                analysisBitmap.recycle()
-            }
+                val analysisPixels = IntArray(aW * aH)
+                analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
 
-            val hasSubject = when {
-                faces.isNotEmpty() || segData.isHumanDetected -> rawBuffer.any { it >= 0.42f }
-                allowTapObject -> isValidTapObjectMask(rawBuffer, analysisPixels, aW, aH)
-                else -> false
-            }
+                val hasSubject = when {
+                    faces.isNotEmpty() || segData.isHumanDetected -> rawBuffer.any { it >= 0.42f }
+                    allowTapObject -> isValidTapObjectMask(rawBuffer, analysisPixels, aW, aH)
+                    else -> false
+                }
 
-            if (!hasSubject) {
+                if (!hasSubject) {
+                    return@runCatching PortraitStillResult(
+                        renderedBitmap = fullResBitmap,
+                        alphaMap = FloatArray(fallbackMaskW * fallbackMaskH),
+                        maskWidth = fallbackMaskW,
+                        maskHeight = fallbackMaskH,
+                        focusNormX = effectiveFocusX,
+                        focusNormY = effectiveFocusY,
+                        apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
+                        lensId = lensId,
+                        engineLabel = "StandbySharp",
+                    )
+                }
+
+                val guideLuma = computeLumaArray(analysisPixels)
+                val coarseAnalysis = bilinearUpscaleMask(rawBuffer, segData.width, segData.height, aW, aH)
+                val fineAlpha = guidedFilter(
+                    guide = guideLuma,
+                    src = coarseAnalysis,
+                    w = aW,
+                    h = aH,
+                    radius = (min(aW, aH) / 56).coerceIn(5, 12),
+                    eps = 0.00075f,
+                )
+                val mattedAlpha = FloatArray(fineAlpha.size)
+                val nativeMatted = OpticaNativeEngine.refinePortraitMatte(
+                    analysisBitmap = analysisBitmap,
+                    inMaskArray = fineAlpha,
+                    outMaskArray = mattedAlpha,
+                    width = aW,
+                    height = aH,
+                )
+                val colorPolished = if (nativeMatted) {
+                    mattedAlpha
+                } else {
+                    refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
+                }
+                val outAlpha = FloatArray(colorPolished.size) { i ->
+                    val rawEdge = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
+                    if (rawEdge >= 0.86f) 1.0f else rawEdge
+                }
+                if (faces.isNotEmpty()) {
+                    reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
+                }
+                // Guarantee interior body/arm/clothing regions remain 100% crisp
+                PortraitSegmentationEngine.fillInteriorSubjectHoles(outAlpha, aW, aH)
+
+                val rendered = renderStillBokehWithMask(
+                    sharpBitmap = fullResBitmap,
+                    alphaMap = outAlpha,
+                    maskW = aW,
+                    maskH = aH,
+                    apertureFStop = apertureFStop,
+                    focusNormX = effectiveFocusX,
+                    focusNormY = effectiveFocusY,
+                    focusDistanceGain = focusDistanceGain,
+                    lensId = lensId,
+                    onStage = onStage,
+                )
+
                 return@runCatching PortraitStillResult(
-                    renderedBitmap = fullResBitmap,
-                    alphaMap = FloatArray(fallbackMaskW * fallbackMaskH),
-                    maskWidth = fallbackMaskW,
-                    maskHeight = fallbackMaskH,
+                    renderedBitmap = rendered,
+                    alphaMap = outAlpha,
+                    maskWidth = aW,
+                    maskHeight = aH,
                     focusNormX = effectiveFocusX,
                     focusNormY = effectiveFocusY,
                     apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
                     lensId = lensId,
-                    engineLabel = "StandbySharp",
+                    engineLabel = segData.engineLabel,
                 )
+            } finally {
+                if (analysisBitmap !== fullResBitmap && !analysisBitmap.isRecycled) {
+                    analysisBitmap.recycle()
+                }
             }
-
-            val guideLuma = computeLumaArray(analysisPixels)
-            val coarseAnalysis = bilinearUpscaleMask(rawBuffer, segData.width, segData.height, aW, aH)
-            val fineAlpha = guidedFilter(
-                guide = guideLuma,
-                src = coarseAnalysis,
-                w = aW,
-                h = aH,
-                radius = (min(aW, aH) / 56).coerceIn(5, 12),
-                eps = 0.00075f,
-            )
-            val colorPolished = refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
-            val alphaMap = FloatArray(colorPolished.size) { i ->
-                val rawEdge = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
-                if (rawEdge >= 0.86f) 1.0f else rawEdge
-            }
-            if (faces.isNotEmpty()) {
-                reinforceFacesInMask(alphaMap, aW, aH, faces, aW, aH, minAlpha = 0.98f)
-            }
-            // Guarantee interior body/arm/clothing regions remain 100% crisp
-            PortraitSegmentationEngine.fillInteriorSubjectHoles(alphaMap, aW, aH)
-
-            val rendered = renderStillBokehWithMask(
-                sharpBitmap = fullResBitmap,
-                alphaMap = alphaMap,
-                maskW = aW,
-                maskH = aH,
-                apertureFStop = apertureFStop,
-                focusNormX = effectiveFocusX,
-                focusNormY = effectiveFocusY,
-                focusDistanceGain = focusDistanceGain,
-                lensId = lensId,
-                onStage = onStage,
-            )
-
-            PortraitStillResult(
-                renderedBitmap = rendered,
-                alphaMap = alphaMap,
-                maskWidth = aW,
-                maskHeight = aH,
-                focusNormX = effectiveFocusX,
-                focusNormY = effectiveFocusY,
-                apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
-                lensId = lensId,
-                engineLabel = segData.engineLabel,
-            )
+            @Suppress("UNREACHABLE_CODE")
+            error("unreachable")
         }.getOrElse {
             PortraitStillResult(
                 renderedBitmap = fullResBitmap,
@@ -1216,7 +1233,7 @@ class PortraitBokehProcessor(
             val yNorm = (i / w).toFloat() / h.coerceAtLeast(1)
             val contourFactor = smoothStep(maxDist * 0.02f, maxDist * 0.85f, dist[i])
             val separatedFloor = 0.34f + 0.66f * contourFactor
-            val groundBias = (1f - (yNorm - focusNormY).coerceIn(0f, 0.55f) * 0.85f).coerceIn(0.45f, 1f)
+            val groundBias = (1f - (yNorm - focusNormY).coerceIn(0f, 0.65f) * 0.28f).coerceIn(0.72f, 1f)
             (separatedFloor * groundBias).coerceIn(0f, 1f)
         }
     }
@@ -1604,8 +1621,8 @@ class PortraitBokehProcessor(
 
         /**
          * Validates that an explicit Tap-to-Focus object mask isolates a real distinct foreground
-         * object (coverage in 2.5%..68% and foreground-vs-background RGB contrast >= 0.06) rather
-         * than a uniform wall, locker, or background texture.
+         * object (bounded coverage 3.0%..58%, border spill <= 42%, and clear RGB or chroma contrast)
+         * rather than a uniform wall, locker, or background texture.
          */
         fun isValidTapObjectMask(
             alpha: FloatArray,
@@ -1617,6 +1634,8 @@ class PortraitBokehProcessor(
             if (w <= 0 || h <= 0 || alpha.size < n || pixels.size < n) return false
 
             var objHits = 0
+            var borderHits = 0
+            var borderTotal = 0
             var fgCount = 0
             var bgCount = 0
             var fgR = 0.0
@@ -1626,36 +1645,61 @@ class PortraitBokehProcessor(
             var bgG = 0.0
             var bgB = 0.0
 
-            for (i in 0 until n) {
-                val a = alpha[i]
-                if (a >= 0.55f) objHits++
-                if (a < 0.65f && a > 0.30f) continue
+            for (y in 0 until h) {
+                val isYBorder = y == 0 || y == h - 1
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val i = rowOff + x
+                    val a = alpha[i]
+                    if (a >= 0.55f) objHits++
+                    if (isYBorder || x == 0 || x == w - 1) {
+                        borderTotal++
+                        if (a >= 0.50f) borderHits++
+                    }
+                    if (a < 0.65f && a > 0.30f) continue
 
-                val c = pixels[i]
-                val r = ((c shr 16) and 0xFF) / 255.0
-                val g = ((c shr 8) and 0xFF) / 255.0
-                val b = (c and 0xFF) / 255.0
-                if (a >= 0.65f) {
-                    fgR += r
-                    fgG += g
-                    fgB += b
-                    fgCount++
-                } else {
-                    bgR += r
-                    bgG += g
-                    bgB += b
-                    bgCount++
+                    val c = pixels[i]
+                    val r = ((c shr 16) and 0xFF) / 255.0
+                    val g = ((c shr 8) and 0xFF) / 255.0
+                    val b = (c and 0xFF) / 255.0
+                    if (a >= 0.65f) {
+                        fgR += r
+                        fgG += g
+                        fgB += b
+                        fgCount++
+                    } else {
+                        bgR += r
+                        bgG += g
+                        bgB += b
+                        bgCount++
+                    }
                 }
             }
 
             val objCov = objHits.toFloat() / n.coerceAtLeast(1)
-            if (objCov < 0.025f || objCov > 0.68f || fgCount < 16 || bgCount < 16) return false
+            val borderRatio = borderHits.toFloat() / borderTotal.coerceAtLeast(1)
+            if (objCov < 0.030f || objCov > 0.58f || borderRatio > 0.42f || fgCount < 16 || bgCount < 16) return false
 
-            val dr = (fgR / fgCount) - (bgR / bgCount)
-            val dg = (fgG / fgCount) - (bgG / bgCount)
-            val db = (fgB / fgCount) - (bgB / bgCount)
+            val fgMr = fgR / fgCount
+            val fgMg = fgG / fgCount
+            val fgMb = fgB / fgCount
+            val bgMr = bgR / bgCount
+            val bgMg = bgG / bgCount
+            val bgMb = bgB / bgCount
+
+            val dr = fgMr - bgMr
+            val dg = fgMg - bgMg
+            val db = fgMb - bgMb
             val colorSep = sqrt(dr * dr + dg * dg + db * db)
-            return colorSep >= 0.06
+
+            val fgL = (fgMr + fgMg + fgMb) / 3.0
+            val bgL = (bgMr + bgMg + bgMb) / 3.0
+            val cdr = (fgMr - fgL) - (bgMr - bgL)
+            val cdg = (fgMg - fgL) - (bgMg - bgL)
+            val cdb = (fgMb - fgL) - (bgMb - bgL)
+            val chromaSep = sqrt(cdr * cdr + cdg * cdg + cdb * cdb)
+
+            return (colorSep >= 0.22) || (chromaSep >= 0.065 && colorSep >= 0.10)
         }
 
         /**

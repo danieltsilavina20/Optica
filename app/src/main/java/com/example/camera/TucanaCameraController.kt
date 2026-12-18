@@ -145,6 +145,9 @@ class TucanaCameraController(
     private var activeZoomRatio: Float = 1.0f
 
     @Volatile
+    private var pendingOpenZoomRatio: Float? = null
+
+    @Volatile
     private var activeFlashMode: OpticaFlashMode = OpticaFlashMode.OFF
 
     @Volatile
@@ -504,7 +507,9 @@ class TucanaCameraController(
         onSessionState(SessionVisualState.Opening(node.id))
 
         activeSessionOptions = options
-        activeZoomRatio = options.initialZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        val initialClampedZoom = options.initialZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        activeZoomRatio = initialClampedZoom
+        pendingOpenZoomRatio = initialClampedZoom
         activeFlashMode = if (node.hasFlash) options.flashMode else OpticaFlashMode.OFF
         activePortraitAperture = options.portraitApertureFStop
         activeAfFocused = node.minFocusDistance <= 0f
@@ -1042,6 +1047,9 @@ class TucanaCameraController(
                     portraitAnalysisReader?.surface?.let { add(it) }
                 }
             }
+            val liveOpenZoom = (pendingOpenZoomRatio ?: activeZoomRatio).coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+            activeZoomRatio = liveOpenZoom
+            pendingOpenZoomRatio = null
             val previewRequestBuilder = buildSafeRequest(
                 device = openedDevice,
                 template = requestTemplate,
@@ -1050,7 +1058,7 @@ class TucanaCameraController(
                 chars = chars,
                 targets = repeatingTargets,
                 tele5xProfile = tele5xProfile,
-                zoomRatio = if (tele5xProfile != null) 1.0f else activeZoomRatio,
+                zoomRatio = if (tele5xProfile != null) 1.0f else liveOpenZoom,
                 flashMode = activeFlashMode,
                 cameraMode = options.cameraMode,
             )
@@ -1119,7 +1127,14 @@ class TucanaCameraController(
                     if (compIdx == 1) {
                         val dt = now - requestSubmittedMs
                         onLog(logEntry(node.id, LogLevel.SUCCESS, "1ère trame reçue en ${dt}ms"))
-                        if (tele5xProfile != null && activeZoomRatio > 1.02f) {
+                        val pendingAfterBuild = pendingOpenZoomRatio?.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+                        val zoomChangedDuringSetup = pendingAfterBuild != null &&
+                            kotlin.math.abs(pendingAfterBuild - activeZoomRatio) > 0.005f
+                        if (zoomChangedDuringSetup) {
+                            activeZoomRatio = pendingAfterBuild!!
+                            pendingOpenZoomRatio = null
+                        }
+                        if (zoomChangedDuringSetup || (tele5xProfile != null && activeZoomRatio > 1.02f)) {
                             cameraHandler.post {
                                 applyLiveRepeatingSettingsLocked()
                             }
@@ -1186,8 +1201,13 @@ class TucanaCameraController(
     }
 
     fun updateZoomRatio(sensorZoomRatio: Float) {
-        val node = activeNode ?: return
+        val node = activeNode
+        if (node == null) {
+            pendingOpenZoomRatio = sensorZoomRatio.coerceAtLeast(1.0f)
+            return
+        }
         val clamped = sensorZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        pendingOpenZoomRatio = clamped
         if (kotlin.math.abs(clamped - activeZoomRatio) < 0.005f) return
         activeZoomRatio = clamped
         cameraHandler.post {

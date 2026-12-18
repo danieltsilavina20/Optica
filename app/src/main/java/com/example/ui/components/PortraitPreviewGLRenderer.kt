@@ -65,8 +65,10 @@ class PortraitPreviewGLRenderer(
     private var baseFbo: FboTarget? = null
     private var maskSnapFbo: FboTarget? = null
     private var bgCleanFbo: FboTarget? = null
-    private var kawaseDownFbo: FboTarget? = null
-    private var kawaseUpFbo: FboTarget? = null
+    private var kawaseDown1Fbo: FboTarget? = null
+    private var kawaseDown2Fbo: FboTarget? = null
+    private var kawaseUp1Fbo: FboTarget? = null
+    private var kawaseUp2Fbo: FboTarget? = null
 
     private var baseProgram: Int = 0
     private var maskSnapProgram: Int = 0
@@ -571,22 +573,26 @@ class PortraitPreviewGLRenderer(
 
     private fun ensureKawaseFbos(vw: Int, vh: Int) {
         if (!bokehProgramsReady) return
-        val baseScale = minOf(0.5f, 480f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
-        val bw = (vw * baseScale).toInt().coerceAtLeast(128)
-        val bh = (vh * baseScale).toInt().coerceAtLeast(128)
+        val baseScale = minOf(0.5f, 640f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
+        val bw = (vw * baseScale).toInt().coerceAtLeast(160)
+        val bh = (vh * baseScale).toInt().coerceAtLeast(160)
         val currentBase = baseFbo
         if (currentBase != null && currentBase.width == bw && currentBase.height == bh) return
 
         deleteAllFbos()
 
-        val kw = (bw / 2).coerceAtLeast(64)
-        val kh = (bh / 2).coerceAtLeast(64)
+        val kw1 = (bw / 2).coerceAtLeast(80)
+        val kh1 = (bh / 2).coerceAtLeast(80)
+        val kw2 = (kw1 / 2).coerceAtLeast(40)
+        val kh2 = (kh1 / 2).coerceAtLeast(40)
 
         baseFbo = createFbo(bw, bh)
         maskSnapFbo = createFbo(bw, bh)
         bgCleanFbo = createFbo(bw, bh)
-        kawaseDownFbo = createFbo(kw, kh)
-        kawaseUpFbo = createFbo(bw, bh)
+        kawaseDown1Fbo = createFbo(kw1, kh1)
+        kawaseDown2Fbo = createFbo(kw2, kh2)
+        kawaseUp1Fbo = createFbo(kw1, kh1)
+        kawaseUp2Fbo = createFbo(bw, bh)
     }
 
     private fun createFbo(w: Int, h: Int): FboTarget? {
@@ -624,13 +630,17 @@ class PortraitPreviewGLRenderer(
         deleteFbo(baseFbo)
         deleteFbo(maskSnapFbo)
         deleteFbo(bgCleanFbo)
-        deleteFbo(kawaseDownFbo)
-        deleteFbo(kawaseUpFbo)
+        deleteFbo(kawaseDown1Fbo)
+        deleteFbo(kawaseDown2Fbo)
+        deleteFbo(kawaseUp1Fbo)
+        deleteFbo(kawaseUp2Fbo)
         baseFbo = null
         maskSnapFbo = null
         bgCleanFbo = null
-        kawaseDownFbo = null
-        kawaseUpFbo = null
+        kawaseDown1Fbo = null
+        kawaseDown2Fbo = null
+        kawaseUp1Fbo = null
+        kawaseUp2Fbo = null
     }
 
     private fun uploadPendingMaskIfNeeded() {
@@ -739,11 +749,14 @@ class PortraitPreviewGLRenderer(
             val base = baseFbo
             val mSnap = maskSnapFbo
             val bgClean = bgCleanFbo
-            val kDown = kawaseDownFbo
-            val kUp = kawaseUpFbo
+            val kDown1 = kawaseDown1Fbo
+            val kDown2 = kawaseDown2Fbo
+            val kUp1 = kawaseUp1Fbo
+            val kUp2 = kawaseUp2Fbo
 
             val canRenderFullBokeh = bokehProgramsReady &&
-                base != null && mSnap != null && bgClean != null && kDown != null && kUp != null
+                base != null && mSnap != null && bgClean != null &&
+                kDown1 != null && kDown2 != null && kUp1 != null && kUp2 != null
 
             if (canRenderFullBokeh) {
                 // Pass 0: Live T_n frame upright + CenterCrop into 1/2 res baseFbo
@@ -779,7 +792,7 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1f(snapPresenceAlphaLoc, effectivePresence)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Pass 2: Pure-background isolation removes foreground colors before Kawase blur
+                // Pass 2: Strict pure-background isolation removes foreground skin/hair colors before Kawase blur
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgClean!!.fboId)
                 GLES20.glViewport(0, 0, bgClean.width, bgClean.height)
                 GLES20.glUseProgram(bgIsolateProgram)
@@ -798,10 +811,10 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1f(bgIsoPresenceAlphaLoc, effectivePresence)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Dual-Kawase Pass 1: 5-tap Downsample into 1/4 res
-                val kawaseDownOffset = (1.15f + curved * 2.15f) * focusDofScale
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown!!.fboId)
-                GLES20.glViewport(0, 0, kDown.width, kDown.height)
+                // Dual-Kawase Downsample 1: 1/2 -> 1/4 res
+                val down1Offset = (1.10f + curved * 1.45f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown1!!.fboId)
+                GLES20.glViewport(0, 0, kDown1.width, kDown1.height)
                 GLES20.glUseProgram(kawaseDownProgram)
                 bindQuad(downPosLoc, downTexLoc)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -812,28 +825,66 @@ class PortraitPreviewGLRenderer(
                     0.5f / bgClean.width.coerceAtLeast(1).toFloat(),
                     0.5f / bgClean.height.coerceAtLeast(1).toFloat(),
                 )
-                GLES20.glUniform1f(downUOffsetLoc, kawaseDownOffset)
+                GLES20.glUniform1f(downUOffsetLoc, down1Offset)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Dual-Kawase Pass 2: 9-tap Tent Upsample + specular bloom back into 1/2 res
-                val kawaseUpOffset = (1.45f + curved * 2.85f) * focusDofScale
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp!!.fboId)
-                GLES20.glViewport(0, 0, kUp.width, kUp.height)
+                // Dual-Kawase Downsample 2: 1/4 -> 1/8 res (creamy far blur + broad interior fill)
+                val down2Offset = (1.35f + curved * 2.15f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown2!!.fboId)
+                GLES20.glViewport(0, 0, kDown2.width, kDown2.height)
+                GLES20.glUseProgram(kawaseDownProgram)
+                bindQuad(downPosLoc, downTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown1.texId)
+                GLES20.glUniform1i(downUTexLoc, 0)
+                GLES20.glUniform2f(
+                    downUHalfPixelLoc,
+                    0.5f / kDown1.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown1.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(downUOffsetLoc, down2Offset)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+                // Dual-Kawase Upsample 1: 1/8 -> 1/4 res
+                val up1Offset = (1.25f + curved * 2.10f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp1!!.fboId)
+                GLES20.glViewport(0, 0, kUp1.width, kUp1.height)
                 GLES20.glUseProgram(kawaseUpProgram)
                 bindQuad(upPosLoc, upTexLoc)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown.texId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown2.texId)
+                GLES20.glUniform1i(upUTexLoc, 0)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown1.texId)
+                GLES20.glUniform1i(upUBgFallbackTexLoc, 1)
+                GLES20.glUniform2f(
+                    upUHalfPixelLoc,
+                    0.5f / kDown2.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown2.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(upUOffsetLoc, up1Offset)
+                GLES20.glUniform1f(upUBloomGainLoc, 0.55f + curved * 0.45f)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+                // Dual-Kawase Upsample 2: 1/4 -> 1/2 res + optical specular bloom
+                val up2Offset = (1.35f + curved * 2.50f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp2!!.fboId)
+                GLES20.glViewport(0, 0, kUp2.width, kUp2.height)
+                GLES20.glUseProgram(kawaseUpProgram)
+                bindQuad(upPosLoc, upTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp1.texId)
                 GLES20.glUniform1i(upUTexLoc, 0)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgClean.texId)
                 GLES20.glUniform1i(upUBgFallbackTexLoc, 1)
                 GLES20.glUniform2f(
                     upUHalfPixelLoc,
-                    0.5f / kDown.width.coerceAtLeast(1).toFloat(),
-                    0.5f / kDown.height.coerceAtLeast(1).toFloat(),
+                    0.5f / kUp1.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kUp1.height.coerceAtLeast(1).toFloat(),
                 )
-                GLES20.glUniform1f(upUOffsetLoc, kawaseUpOffset)
-                GLES20.glUniform1f(upUBloomGainLoc, 0.85f + curved * 0.75f)
+                GLES20.glUniform1f(upUOffsetLoc, up2Offset)
+                GLES20.glUniform1f(upUBloomGainLoc, 0.70f + curved * 0.65f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
                 // Final full-res composite onto SurfaceTexture / TextureView
@@ -847,11 +898,11 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1i(compCameraTexLoc, 0)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown.texId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown1.texId)
                 GLES20.glUniform1i(compNearBlurTexLoc, 1)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp.texId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp2.texId)
                 GLES20.glUniform1i(compFarBlurTexLoc, 2)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
@@ -867,8 +918,8 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
                 GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
                 GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
-                GLES20.glUniform1f(compEdgeSoftLoLoc, activeLens.edgeFeatherLo + 0.04f)
-                GLES20.glUniform1f(compEdgeSoftHiLoc, activeLens.edgeFeatherHi - 0.02f)
+                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo + 0.02f).coerceIn(0.06f, 0.25f))
+                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi - 0.04f).coerceIn(0.75f, 0.94f))
                 GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
 
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -1105,7 +1156,7 @@ class PortraitPreviewGLRenderer(
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     vec3 dc1 = texture(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 14.0) * 0.85;
+                    float w1 = exp(-dot(dc1, dc1) * 24.0) * 0.85;
                     vec2 m1 = texture(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1113,7 +1164,7 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     vec3 dc2 = texture(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 14.0) * 0.45;
+                    float w2 = exp(-dot(dc2, dc2) * 24.0) * 0.45;
                     vec2 m2 = texture(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
@@ -1125,7 +1176,7 @@ class PortraitPreviewGLRenderer(
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     vec3 dcd = texture(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 14.0) * 0.65;
+                    float wd = exp(-dot(dcd, dcd) * 24.0) * 0.65;
                     vec2 md = texture(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1133,7 +1184,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.78);
+                vec2 outMask = mix(m0, avgMask, 0.82);
                 fragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1154,7 +1205,7 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
                 float centerFg = texture(uMaskSnapTex, vUv).r;
-                float centerBgW = 1.0 - smoothstep(0.06, 0.34, centerFg);
+                float centerBgW = 1.0 - smoothstep(0.02, 0.22, centerFg);
                 if (centerBgW >= 0.96) {
                     fragColor = vec4(centerRgb, 1.0);
                     return;
@@ -1166,28 +1217,36 @@ class PortraitPreviewGLRenderer(
                     float angle = float(i) * 0.78539816;
                     vec2 dir = vec2(cos(angle), sin(angle));
 
-                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 4.0, vec2(0.001), vec2(0.999));
+                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 5.0, vec2(0.001), vec2(0.999));
                     float fg1 = texture(uMaskSnapTex, uv1).r;
-                    float w1 = (1.0 - smoothstep(0.06, 0.34, fg1));
+                    float w1 = (1.0 - smoothstep(0.02, 0.22, fg1));
                     if (w1 > 0.01) {
                         sumRgb += texture(uBaseTex, uv1).rgb * w1;
                         sumW += w1;
                     }
 
-                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 10.0, vec2(0.001), vec2(0.999));
+                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 14.0, vec2(0.001), vec2(0.999));
                     float fg2 = texture(uMaskSnapTex, uv2).r;
-                    float w2 = (1.0 - smoothstep(0.06, 0.34, fg2)) * 0.65;
+                    float w2 = (1.0 - smoothstep(0.02, 0.22, fg2)) * 0.70;
                     if (w2 > 0.01) {
                         sumRgb += texture(uBaseTex, uv2).rgb * w2;
                         sumW += w2;
                     }
 
-                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 22.0, vec2(0.001), vec2(0.999));
+                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
                     float fg3 = texture(uMaskSnapTex, uv3).r;
-                    float w3 = (1.0 - smoothstep(0.06, 0.34, fg3)) * 0.40;
+                    float w3 = (1.0 - smoothstep(0.02, 0.22, fg3)) * 0.45;
                     if (w3 > 0.01) {
                         sumRgb += texture(uBaseTex, uv3).rgb * w3;
                         sumW += w3;
+                    }
+
+                    vec2 uv4 = clamp(vUv + dir * uTexelStep * 46.0, vec2(0.001), vec2(0.999));
+                    float fg4 = texture(uMaskSnapTex, uv4).r;
+                    float w4 = (1.0 - smoothstep(0.02, 0.22, fg4)) * 0.28;
+                    if (w4 > 0.01) {
+                        sumRgb += texture(uBaseTex, uv4).rgb * w4;
+                        sumW += w4;
                     }
                 }
 
@@ -1266,8 +1325,18 @@ class PortraitPreviewGLRenderer(
                 if (accW > 0.005) {
                     avgLin = accLin / accW;
                 } else {
-                    vec3 fb = texture(uBgFallbackTex, vUv).rgb;
-                    avgLin = fb * fb;
+                    float fW = 0.0;
+                    vec3 fLin = vec3(0.0);
+                    fLin += sampleWithWeight(vUv + vec2(0.28, 0.0), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(-0.28, 0.0), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(0.0, 0.28), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(0.0, -0.28), 1.0, fW);
+                    if (fW > 0.002) {
+                        avgLin = fLin / fW;
+                    } else {
+                        vec3 fb = texture(uBgFallbackTex, vUv).rgb;
+                        avgLin = fb * fb;
+                    }
                 }
                 vec3 mapped = avgLin / (1.0 + max(avgLin - vec3(0.88), vec3(0.0)) * 0.34);
                 fragColor = vec4(sqrt(clamp(mapped, 0.0, 1.0)), 1.0);
@@ -1338,11 +1407,11 @@ class PortraitPreviewGLRenderer(
                 } else {
                     vec3 farB = texture(uFarBlurTex, vScreenUv).rgb;
                     vec4 nearSample = texture(uNearBlurTex, vScreenUv);
-                    vec3 nearRgb = (nearSample.a > 0.05) ? nearSample.rgb : farB;
-                    vec3 linNear = mix(linSharp, nearRgb * nearRgb, 0.85);
+                    vec3 nearRgb = (nearSample.a > 0.25) ? nearSample.rgb : farB;
+                    vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farB * farB;
-                    float nearT = smoothstep(0.02, 0.42, coc);
-                    float farT = smoothstep(0.28, 0.95, coc);
+                    float nearT = smoothstep(0.01, 0.36, coc);
+                    float farT = smoothstep(0.22, 0.90, coc);
                     vec3 stage1 = mix(linSharp, linNear, nearT);
                     outLin = mix(stage1, linFar, farT);
                 }
@@ -1431,7 +1500,7 @@ class PortraitPreviewGLRenderer(
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     vec3 dc1 = texture2D(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 14.0) * 0.85;
+                    float w1 = exp(-dot(dc1, dc1) * 24.0) * 0.85;
                     vec2 m1 = texture2D(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1439,7 +1508,7 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     vec3 dc2 = texture2D(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 14.0) * 0.45;
+                    float w2 = exp(-dot(dc2, dc2) * 24.0) * 0.45;
                     vec2 m2 = texture2D(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
@@ -1451,7 +1520,7 @@ class PortraitPreviewGLRenderer(
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     vec3 dcd = texture2D(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 14.0) * 0.65;
+                    float wd = exp(-dot(dcd, dcd) * 24.0) * 0.65;
                     vec2 md = texture2D(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1459,7 +1528,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.78);
+                vec2 outMask = mix(m0, avgMask, 0.82);
                 gl_FragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1479,7 +1548,7 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
                 float centerFg = texture2D(uMaskSnapTex, vUv).r;
-                float centerBgW = 1.0 - smoothstep(0.06, 0.34, centerFg);
+                float centerBgW = 1.0 - smoothstep(0.02, 0.22, centerFg);
                 if (centerBgW >= 0.96) {
                     gl_FragColor = vec4(centerRgb, 1.0);
                     return;
@@ -1491,28 +1560,36 @@ class PortraitPreviewGLRenderer(
                     float angle = float(i) * 0.78539816;
                     vec2 dir = vec2(cos(angle), sin(angle));
 
-                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 4.0, vec2(0.001), vec2(0.999));
+                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 5.0, vec2(0.001), vec2(0.999));
                     float fg1 = texture2D(uMaskSnapTex, uv1).r;
-                    float w1 = (1.0 - smoothstep(0.06, 0.34, fg1));
+                    float w1 = (1.0 - smoothstep(0.02, 0.22, fg1));
                     if (w1 > 0.01) {
                         sumRgb += texture2D(uBaseTex, uv1).rgb * w1;
                         sumW += w1;
                     }
 
-                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 10.0, vec2(0.001), vec2(0.999));
+                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 14.0, vec2(0.001), vec2(0.999));
                     float fg2 = texture2D(uMaskSnapTex, uv2).r;
-                    float w2 = (1.0 - smoothstep(0.06, 0.34, fg2)) * 0.65;
+                    float w2 = (1.0 - smoothstep(0.02, 0.22, fg2)) * 0.70;
                     if (w2 > 0.01) {
                         sumRgb += texture2D(uBaseTex, uv2).rgb * w2;
                         sumW += w2;
                     }
 
-                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 22.0, vec2(0.001), vec2(0.999));
+                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
                     float fg3 = texture2D(uMaskSnapTex, uv3).r;
-                    float w3 = (1.0 - smoothstep(0.06, 0.34, fg3)) * 0.40;
+                    float w3 = (1.0 - smoothstep(0.02, 0.22, fg3)) * 0.45;
                     if (w3 > 0.01) {
                         sumRgb += texture2D(uBaseTex, uv3).rgb * w3;
                         sumW += w3;
+                    }
+
+                    vec2 uv4 = clamp(vUv + dir * uTexelStep * 46.0, vec2(0.001), vec2(0.999));
+                    float fg4 = texture2D(uMaskSnapTex, uv4).r;
+                    float w4 = (1.0 - smoothstep(0.02, 0.22, fg4)) * 0.28;
+                    if (w4 > 0.01) {
+                        sumRgb += texture2D(uBaseTex, uv4).rgb * w4;
+                        sumW += w4;
                     }
                 }
 
@@ -1589,8 +1666,18 @@ class PortraitPreviewGLRenderer(
                 if (accW > 0.005) {
                     avgLin = accLin / accW;
                 } else {
-                    vec3 fb = texture2D(uBgFallbackTex, vUv).rgb;
-                    avgLin = fb * fb;
+                    float fW = 0.0;
+                    vec3 fLin = vec3(0.0);
+                    fLin += sampleWithWeight(vUv + vec2(0.28, 0.0), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(-0.28, 0.0), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(0.0, 0.28), 1.0, fW);
+                    fLin += sampleWithWeight(vUv + vec2(0.0, -0.28), 1.0, fW);
+                    if (fW > 0.002) {
+                        avgLin = fLin / fW;
+                    } else {
+                        vec3 fb = texture2D(uBgFallbackTex, vUv).rgb;
+                        avgLin = fb * fb;
+                    }
                 }
                 vec3 mapped = avgLin / (1.0 + max(avgLin - vec3(0.88), vec3(0.0)) * 0.34);
                 gl_FragColor = vec4(sqrt(clamp(mapped, 0.0, 1.0)), 1.0);
@@ -1660,11 +1747,11 @@ class PortraitPreviewGLRenderer(
                 } else {
                     vec3 farB = texture2D(uFarBlurTex, vScreenUv).rgb;
                     vec4 nearSample = texture2D(uNearBlurTex, vScreenUv);
-                    vec3 nearRgb = (nearSample.a > 0.05) ? nearSample.rgb : farB;
-                    vec3 linNear = mix(linSharp, nearRgb * nearRgb, 0.85);
+                    vec3 nearRgb = (nearSample.a > 0.25) ? nearSample.rgb : farB;
+                    vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farB * farB;
-                    float nearT = smoothstep(0.02, 0.42, coc);
-                    float farT = smoothstep(0.28, 0.95, coc);
+                    float nearT = smoothstep(0.01, 0.36, coc);
+                    float farT = smoothstep(0.22, 0.90, coc);
                     vec3 stage1 = mix(linSharp, linNear, nearT);
                     outLin = mix(stage1, linFar, farT);
                 }
