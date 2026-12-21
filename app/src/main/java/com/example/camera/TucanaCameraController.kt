@@ -211,6 +211,15 @@ class TucanaCameraController(
     private var lastTrackedEmitMs: Long = 0L
 
     @Volatile
+    private var lastBokehTrackEmitMs: Long = 0L
+
+    @Volatile
+    private var smoothedTrackedBox: SubjectBoxNorm? = null
+
+    @Volatile
+    private var lastValidTrackedBoxMs: Long = 0L
+
+    @Volatile
     private var cachedHalCapabilities: TucanaHalCapabilities = TucanaHalCapabilities()
 
     private val blockedLogicalIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
@@ -532,6 +541,9 @@ class TucanaCameraController(
         activeSubjectTrackingEnabled = options.subjectTrackingEnabled
         lastFaceDetectedMs = 0L
         lastTrackedEmitMs = 0L
+        lastBokehTrackEmitMs = 0L
+        smoothedTrackedBox = null
+        lastValidTrackedBoxMs = 0L
         val initialClampedZoom = options.initialZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
         activeZoomRatio = initialClampedZoom
         pendingOpenZoomRatio = initialClampedZoom
@@ -835,7 +847,7 @@ class TucanaCameraController(
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 200L else 66L
+                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 200L else 72L
                                 if (now - lastPortraitTickMs.get() < minIntervalMs ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
@@ -919,12 +931,18 @@ class TucanaCameraController(
                                                         if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
                                                             activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
                                                         }
-                                                        if (activeSubjectTrackingEnabled &&
-                                                            SystemClock.elapsedRealtime() - lastFaceDetectedMs > 650L
-                                                        ) {
-                                                            val maskBox = extractSubjectBoxFromMask(maskFrame)
-                                                            if (maskBox != null) {
-                                                                activeTrackedSubjectCallback?.invoke(maskBox)
+                                                        if (activeSubjectTrackingEnabled) {
+                                                            val nowMaskTrack = SystemClock.elapsedRealtime()
+                                                            val candidateBox = maskFrame?.detectedSubjectBox
+                                                                ?: extractSubjectBoxFromMask(maskFrame)
+                                                            if (candidateBox != null) {
+                                                                lastBokehTrackEmitMs = nowMaskTrack
+                                                                emitSmoothedTrackedBox(candidateBox, nowMaskTrack)
+                                                            } else if (nowMaskTrack - maxOf(lastBokehTrackEmitMs, lastFaceDetectedMs) > 900L &&
+                                                                smoothedTrackedBox != null
+                                                            ) {
+                                                                smoothedTrackedBox = null
+                                                                activeTrackedSubjectCallback?.invoke(null)
                                                             }
                                                         }
                                                         if (generation.get() == currentGen &&
@@ -1178,7 +1196,9 @@ class TucanaCameraController(
                     activeFocusDofGain = dofGain
                     if (activeSubjectTrackingEnabled) {
                         val nowTrack = SystemClock.elapsedRealtime()
-                        if (nowTrack - lastTrackedEmitMs >= 55L) {
+                        val inBokehWithLiveTracker = activeSessionOptions.cameraMode == OpticaCameraMode.BOKEH &&
+                            (nowTrack - lastBokehTrackEmitMs < 650L)
+                        if (nowTrack - lastTrackedEmitMs >= 55L && !inBokehWithLiveTracker) {
                             val faces = result.get(CaptureResult.STATISTICS_FACES)
                             val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
                             val bestFace = faces?.maxByOrNull { f ->
@@ -1186,8 +1206,6 @@ class TucanaCameraController(
                                 b.width().toLong() * b.height().toLong()
                             }
                             if (bestFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
-                                lastFaceDetectedMs = nowTrack
-                                lastTrackedEmitMs = nowTrack
                                 val box = mapSensorRectToDisplayNorm(
                                     rect = bestFace.bounds,
                                     activeArray = activeArray,
@@ -1196,9 +1214,16 @@ class TucanaCameraController(
                                     displayRotation = activeDisplayRotation,
                                     isFront = node.facing == CameraFacingKind.FRONT,
                                 )
-                                activeTrackedSubjectCallback?.invoke(box)
-                            } else if (nowTrack - lastFaceDetectedMs > 550L) {
+                                if (box != null) {
+                                    lastFaceDetectedMs = nowTrack
+                                    lastTrackedEmitMs = nowTrack
+                                    emitSmoothedTrackedBox(box, nowTrack)
+                                }
+                            } else if (nowTrack - maxOf(lastFaceDetectedMs, lastBokehTrackEmitMs) > 900L &&
+                                smoothedTrackedBox != null
+                            ) {
                                 lastTrackedEmitMs = nowTrack
+                                smoothedTrackedBox = null
                                 activeTrackedSubjectCallback?.invoke(null)
                             }
                         }
@@ -1333,6 +1358,9 @@ class TucanaCameraController(
         activeSubjectTrackingEnabled = enabled
         if (!enabled) {
             lastFaceDetectedMs = 0L
+            lastBokehTrackEmitMs = 0L
+            smoothedTrackedBox = null
+            lastValidTrackedBoxMs = 0L
             activeTrackedSubjectCallback?.invoke(null)
         }
         cameraHandler.post {
@@ -1790,8 +1818,12 @@ class TucanaCameraController(
                             }
                         }
                         val portraitLong = maxOf(baseProcessed.width, baseProcessed.height)
-                        if (portraitLong > 4096) {
-                            val s = 4096f / portraitLong.toFloat()
+                        val runtime = Runtime.getRuntime()
+                        val freeHeapBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
+                        // Allow crisp 20MP+ (up to 5120px long side) when heap headroom permits; safely 4096px otherwise
+                        val maxPortraitLong = if (isBokehMode && freeHeapBytes >= 180L * 1024L * 1024L) 5120 else 4096
+                        if (portraitLong > maxPortraitLong) {
+                            val s = maxPortraitLong.toFloat() / portraitLong.toFloat()
                             val capped = Bitmap.createScaledBitmap(
                                 baseProcessed,
                                 (baseProcessed.width * s).roundToInt().coerceAtLeast(1),
@@ -1854,7 +1886,8 @@ class TucanaCameraController(
                     }
                     processed = ratioProcessed
                     val sizeLbl = "${processed.width}×${processed.height}"
-                    val jpegOut = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 95)
+                    val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 95
+                    val jpegOut = MediaStorageHelper.compressBitmapToJpeg(processed, quality = jpegQuality)
                     val thumb = createScaledThumbnail(processed)
                     processed.recycle()
                     Triple(jpegOut, sizeLbl, thumb)
@@ -4100,46 +4133,83 @@ class TucanaCameraController(
         return SubjectBoxNorm(left = left, top = top, right = right, bottom = bottom, isFace = true)
     }
 
+    private fun emitSmoothedTrackedBox(candidate: SubjectBoxNorm, nowMs: Long) {
+        lastValidTrackedBoxMs = nowMs
+        val prev = smoothedTrackedBox
+        val next = if (prev == null || prev.isFace != candidate.isFace) {
+            // Avoid snapping rapidly between a face box and a wide silhouette box during brief glitches
+            if (prev != null && prev.isFace && !candidate.isFace && (nowMs - lastFaceDetectedMs < 750L)) {
+                return
+            }
+            candidate
+        } else {
+            val dl = kotlin.math.abs(candidate.left - prev.left)
+            val dt = kotlin.math.abs(candidate.top - prev.top)
+            val dr = kotlin.math.abs(candidate.right - prev.right)
+            val db = kotlin.math.abs(candidate.bottom - prev.bottom)
+            val maxDelta = maxOf(dl, dt, dr, db)
+            // Dead-zone suppresses micro jitter so the focus frame rests rock-solid on the subject
+            if (maxDelta < 0.010f) {
+                return
+            }
+            val gain = when {
+                maxDelta > 0.14f -> 0.56f
+                maxDelta > 0.05f -> 0.36f
+                else -> 0.22f
+            }
+            SubjectBoxNorm(
+                left = prev.left + (candidate.left - prev.left) * gain,
+                top = prev.top + (candidate.top - prev.top) * gain,
+                right = prev.right + (candidate.right - prev.right) * gain,
+                bottom = prev.bottom + (candidate.bottom - prev.bottom) * gain,
+                isFace = candidate.isFace,
+            )
+        }
+        smoothedTrackedBox = next
+        activeTrackedSubjectCallback?.invoke(next)
+    }
+
     private fun extractSubjectBoxFromMask(maskFrame: LivePortraitMaskFrame?): SubjectBoxNorm? {
-        if (maskFrame == null || maskFrame.presenceAlpha < 0.28f) return null
+        if (maskFrame == null || maskFrame.presenceAlpha < 0.32f) return null
         val mw = maskFrame.width
         val mh = maskFrame.height
         val bytes = maskFrame.rgbaBytes
-        if (mw < 4 || mh < 4 || bytes.size < mw * mh * 4) return null
+        if (mw < 8 || mh < 8 || bytes.size < mw * mh * 4) return null
 
-        var minX = mw
-        var minY = mh
-        var maxX = -1
-        var maxY = -1
-        val step = 2
+        val step = 4
+        val xs = IntArray((mw / step + 1) * (mh / step + 1))
+        val ys = IntArray(xs.size)
+        var count = 0
         var y = 0
         while (y < mh) {
+            val rowOff = y * mw * 4
             var x = 0
             while (x < mw) {
-                val a = bytes[(y * mw + x) * 4].toInt() and 0xFF
-                if (a >= 145) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+                val a = bytes[rowOff + x * 4].toInt() and 0xFF
+                if (a >= 165) {
+                    xs[count] = x
+                    ys[count] = y
+                    count++
                 }
                 x += step
             }
             y += step
         }
-        if (maxX <= minX || maxY <= minY) return null
-        val wNorm = (maxX - minX).toFloat() / mw.toFloat()
-        val hNorm = (maxY - minY).toFloat() / mh.toFloat()
-        // Ignore nearly full-screen silhouettes so the frame stays meaningful
-        if (wNorm > 0.92f && hNorm > 0.92f) return null
-        if (wNorm < 0.08f || hNorm < 0.08f) return null
-        return SubjectBoxNorm(
-            left = (minX.toFloat() / mw.toFloat()).coerceIn(0.04f, 0.92f),
-            top = (minY.toFloat() / mh.toFloat()).coerceIn(0.05f, 0.92f),
-            right = (maxX.toFloat() / mw.toFloat()).coerceIn(0.08f, 0.96f),
-            bottom = (maxY.toFloat() / mh.toFloat()).coerceIn(0.08f, 0.95f),
-            isFace = false,
-        )
+        if (count < 18) return null
+        val sortedX = xs.copyOf(count).apply { sort() }
+        val sortedY = ys.copyOf(count).apply { sort() }
+        val lo = (count * 0.06f).toInt().coerceIn(0, count - 1)
+        val hi = (count * 0.94f).toInt().coerceIn(0, count - 1)
+        val left = (sortedX[lo].toFloat() / mw.toFloat()).coerceIn(0.05f, 0.88f)
+        val right = (sortedX[hi].toFloat() / mw.toFloat()).coerceIn(0.12f, 0.95f)
+        val top = (sortedY[lo].toFloat() / mh.toFloat()).coerceIn(0.05f, 0.86f)
+        val bottom = (sortedY[hi].toFloat() / mh.toFloat()).coerceIn(0.14f, 0.95f)
+        val wNorm = right - left
+        val hNorm = bottom - top
+        // Ignore tiny noise specks and full-screen silhouettes
+        if (wNorm > 0.88f && hNorm > 0.88f) return null
+        if (wNorm < 0.12f || hNorm < 0.12f) return null
+        return SubjectBoxNorm(left = left, top = top, right = right, bottom = bottom, isFace = false)
     }
 
     private fun logEntry(cameraId: String, level: LogLevel, message: String): SessionLogEntry {

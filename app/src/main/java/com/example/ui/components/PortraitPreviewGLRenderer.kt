@@ -10,11 +10,13 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
 import com.example.camera.LivePortraitMaskFrame
 import com.example.camera.PortraitOpticalLens
 import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraSize
+import com.example.camera.model.PortraitSubjectMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -136,6 +138,8 @@ class PortraitPreviewGLRenderer(
     private var compEdgeSoftLoLoc: Int = -1
     private var compEdgeSoftHiLoc: Int = -1
     private var compVignetteAmtLoc: Int = -1
+    private var compRackBlurMixLoc: Int = -1
+    private var compCameraTexelLoc: Int = -1
 
     private var passthroughProgram: Int = 0
     private var passPosLoc: Int = -1
@@ -185,6 +189,19 @@ class PortraitPreviewGLRenderer(
     private var animFocusNormX: Float = 0.5f
     private var animFocusNormY: Float = 0.45f
 
+    // Presentation-only optical rack-focus veil that hides AF/mask/pipeline sync latency
+    @Volatile
+    private var targetRackBlur: Float = 0f
+    private var animRackBlur: Float = 0f
+    @Volatile
+    private var rackTriggeredAtMs: Long = 0L
+    @Volatile
+    private var rackMaxHoldMs: Long = 0L
+    private var lastMaskSubjectMode: PortraitSubjectMode? = null
+    private var lastAfFocusedState: Boolean = true
+    private var lastSyncFocusX: Float = 0.5f
+    private var lastSyncFocusY: Float = 0.45f
+
     private val stMatrix = FloatArray(16)
 
     @Volatile
@@ -218,6 +235,12 @@ class PortraitPreviewGLRenderer(
         displayRotation = initialDisplayRotation
         targetApertureFStop = initialApertureFStop.coerceIn(1.4f, 8.0f)
         animApertureFStop = targetApertureFStop
+        lastMaskSubjectMode = null
+        lastAfFocusedState = true
+        lastSyncFocusX = 0.5f
+        lastSyncFocusY = 0.45f
+        animRackBlur = 0.85f
+        triggerRackVeil(520L)
 
         val thread = HandlerThread("OpticaPortraitGL").also { it.start() }
         renderThread = thread
@@ -292,10 +315,23 @@ class PortraitPreviewGLRenderer(
         }
     }
 
+    private fun triggerRackVeil(maxHoldMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        val activeRemaining = if (targetRackBlur > 0.05f) {
+            (rackTriggeredAtMs + rackMaxHoldMs - now).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        rackTriggeredAtMs = now
+        rackMaxHoldMs = maxOf(activeRemaining, maxHoldMs).coerceAtMost(620L)
+        targetRackBlur = 1.0f
+    }
+
     fun notifyNewCameraSession() {
         pendingMaskFrame = null
         hasValidMask = false
         targetPresence = 0f
+        triggerRackVeil(560L)
         renderHandler?.post {
             if (released) return@post
             hasFirstCameraFrame = false
@@ -304,13 +340,24 @@ class PortraitPreviewGLRenderer(
             hasValidMask = false
             targetPresence = 0f
             animPresence = 0f
+            lastMaskSubjectMode = null
+            animRackBlur = maxOf(animRackBlur, 0.72f)
         }
     }
 
     fun updateFocusPoint(normX: Float, normY: Float, afFocused: Boolean? = null) {
-        targetFocusNormX = normX.coerceIn(0.08f, 0.92f)
-        targetFocusNormY = normY.coerceIn(0.08f, 0.92f)
+        val nx = normX.coerceIn(0.08f, 0.92f)
+        val ny = normY.coerceIn(0.08f, 0.92f)
+        if (abs(nx - targetFocusNormX) > 0.04f || abs(ny - targetFocusNormY) > 0.04f) {
+            triggerRackVeil(420L)
+        }
+        targetFocusNormX = nx
+        targetFocusNormY = ny
         if (afFocused != null) {
+            if (lastAfFocusedState && !afFocused) {
+                triggerRackVeil(420L)
+            }
+            lastAfFocusedState = afFocused
             targetFocusGain = if (afFocused) 1.0f else 0.56f
         }
         renderHandler?.post {
@@ -320,6 +367,10 @@ class PortraitPreviewGLRenderer(
     }
 
     fun updateFocusTelemetry(afFocused: Boolean, focusDistanceNorm: Float) {
+        if (lastAfFocusedState && !afFocused) {
+            triggerRackVeil(400L)
+        }
+        lastAfFocusedState = afFocused
         targetFocusGain = if (afFocused) 1.0f else 0.56f
         targetFocusDistanceNorm = focusDistanceNorm.coerceIn(0f, 1f)
         renderHandler?.post {
@@ -558,6 +609,8 @@ class PortraitPreviewGLRenderer(
         compEdgeSoftLoLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftLo") else -1
         compEdgeSoftHiLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uEdgeSoftHi") else -1
         compVignetteAmtLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uVignetteAmt") else -1
+        compRackBlurMixLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uRackBlurMix") else -1
+        compCameraTexelLoc = if (compositeProgram != 0) GLES20.glGetUniformLocation(compositeProgram, "uCameraTexel") else -1
 
         bokehProgramsReady = baseProgram != 0 && basePosLoc >= 0 && baseTexLoc >= 0 &&
             maskSnapProgram != 0 && snapPosLoc >= 0 && snapTexLoc >= 0 &&
@@ -573,7 +626,8 @@ class PortraitPreviewGLRenderer(
 
     private fun ensureKawaseFbos(vw: Int, vh: Int) {
         if (!bokehProgramsReady) return
-        val baseScale = minOf(0.5f, 640f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
+        // Cap live FBO long side at 600px for crisp contours with cooler Snapdragon 730G thermals
+        val baseScale = minOf(0.5f, 600f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
         val bw = (vw * baseScale).toInt().coerceAtLeast(160)
         val bh = (vh * baseScale).toInt().coerceAtLeast(160)
         val currentBase = baseFbo
@@ -646,11 +700,23 @@ class PortraitPreviewGLRenderer(
     private fun uploadPendingMaskIfNeeded() {
         val frame = pendingMaskFrame ?: return
         pendingMaskFrame = null
+        val nx = frame.focusNormX.coerceIn(0.08f, 0.92f)
+        val ny = frame.focusNormY.coerceIn(0.08f, 0.92f)
+        if (lastMaskSubjectMode != null && frame.subjectMode != lastMaskSubjectMode) {
+            triggerRackVeil(380L)
+        } else if (abs(nx - lastSyncFocusX) > 0.16f || abs(ny - lastSyncFocusY) > 0.16f) {
+            triggerRackVeil(360L)
+        }
+        lastMaskSubjectMode = frame.subjectMode
+        lastSyncFocusX = nx
+        lastSyncFocusY = ny
+        lastAfFocusedState = frame.afFocused
+
         targetPresence = frame.presenceAlpha.coerceIn(0f, 1f)
         targetFocusGain = if (frame.afFocused) 1.0f else 0.56f
         targetFocusDistanceNorm = frame.focusDistanceNorm.coerceIn(0f, 1f)
-        targetFocusNormX = frame.focusNormX.coerceIn(0.08f, 0.92f)
-        targetFocusNormY = frame.focusNormY.coerceIn(0.08f, 0.92f)
+        targetFocusNormX = nx
+        targetFocusNormY = ny
 
         if (targetPresence <= 0.005f ||
             frame.width <= 0 ||
@@ -724,6 +790,21 @@ class PortraitPreviewGLRenderer(
             animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.28f
             animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.34f
             animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.34f
+
+            // Release rack-focus sync veil once optical AF + subject mask harmonize (or failsafe timeout)
+            val nowMs = SystemClock.elapsedRealtime()
+            val rackElapsed = nowMs - rackTriggeredAtMs
+            if (targetRackBlur > 0.01f) {
+                val maskSynced = hasValidMask || lastMaskSubjectMode == PortraitSubjectMode.STANDBY_SHARP
+                val afSettled = animFocusGain >= 0.88f
+                if ((rackElapsed >= 165L && maskSynced && afSettled) || rackElapsed >= rackMaxHoldMs) {
+                    targetRackBlur = 0f
+                    rackMaxHoldMs = 0L
+                }
+            }
+            val rackRate = if (targetRackBlur > animRackBlur) 0.42f else 0.15f
+            animRackBlur += (targetRackBlur - animRackBlur) * rackRate
+            if (abs(targetRackBlur - animRackBlur) < 0.008f) animRackBlur = targetRackBlur
 
             val cropParams = computeCenterCropParams()
             val cropScaleX = cropParams[0]
@@ -918,9 +999,13 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
                 GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
                 GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
-                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo + 0.02f).coerceIn(0.06f, 0.25f))
-                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi - 0.04f).coerceIn(0.75f, 0.94f))
+                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo + 0.06f).coerceIn(0.14f, 0.24f))
+                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi - 0.04f).coerceIn(0.76f, 0.88f))
                 GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
+                val effectiveRackBlur = if (animRackBlur > 0.01f) animRackBlur.coerceIn(0f, 1f) else 0f
+                val rackTexel = 1.0f / minOf(viewWidth, viewHeight).coerceAtLeast(1).toFloat()
+                GLES20.glUniform1f(compRackBlurMixLoc, effectiveRackBlur)
+                GLES20.glUniform2f(compCameraTexelLoc, rackTexel, rackTexel)
 
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             } else if (passthroughProgram != 0 && passPosLoc >= 0 && passTexLoc >= 0) {
@@ -1139,6 +1224,13 @@ class PortraitPreviewGLRenderer(
                 return vec2(cropped.x, 1.0 - cropped.y);
             }
 
+            float colorEdgeDist2(vec3 a, vec3 b) {
+                vec3 d = a - b;
+                float lumaD = dot(d, vec3(0.299, 0.587, 0.114));
+                vec3 chromaD = d - vec3(lumaD);
+                return lumaD * lumaD * 1.15 + dot(chromaD, chromaD) * 1.85;
+            }
+
             void main() {
                 if (uPresenceAlpha <= 0.01) {
                     fragColor = vec4(0.0, 1.0, 0.0, 1.0);
@@ -1150,33 +1242,33 @@ class PortraitPreviewGLRenderer(
                 float sumD = m0.g * 1.6;
                 float sumW = 1.6;
 
-                vec2 s1 = uTexelStep * 1.8;
-                vec2 s2 = uTexelStep * 3.6;
+                vec2 s1 = uTexelStep * 1.6;
+                vec2 s2 = uTexelStep * 3.4;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
-                    vec3 dc1 = texture(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 12.0) * 0.85;
+                    float d1 = colorEdgeDist2(texture(uBaseTex, uv1).rgb, c0);
+                    float w1 = exp(-d1 * 18.0) * 0.88;
                     vec2 m1 = texture(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
                     sumW += w1;
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
-                    vec3 dc2 = texture(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 12.0) * 0.45;
+                    float d2 = colorEdgeDist2(texture(uBaseTex, uv2).rgb, c0);
+                    float w2 = exp(-d2 * 18.0) * 0.48;
                     vec2 m2 = texture(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.4;
+                vec2 sd = uTexelStep * 2.2;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
-                    vec3 dcd = texture(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 12.0) * 0.65;
+                    float dd = colorEdgeDist2(texture(uBaseTex, uvd).rgb, c0);
+                    float wd = exp(-dd * 18.0) * 0.68;
                     vec2 md = texture(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1184,7 +1276,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.72);
+                vec2 outMask = mix(m0, avgMask, 0.74);
                 fragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1205,9 +1297,9 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
                 // Premultiplied soft background encoding: rgb * bgW in RGB, bgW in A.
-                // Prevents foreground color bleeding without harsh 46-texel jumping seams.
+                // Tighter suppression prevents foreground hair/skin bleed into Kawase blur.
                 float fg = texture(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.14, 0.72, fg);
+                float bgW = 1.0 - smoothstep(0.18, 0.68, fg);
                 fragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1264,6 +1356,7 @@ class PortraitPreviewGLRenderer(
             uniform mat4 uTexMatrix;
             uniform vec4 uCropScaleOffset;
             uniform int uRotMode;
+            uniform float uRackBlurMix;
             out vec2 vCamUv;
             out vec2 vScreenUv;
 
@@ -1276,8 +1369,10 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 gl_Position = vec4(aPos, 0.0, 1.0);
-                vScreenUv = aTex;
-                vec2 cropped = aTex * uCropScaleOffset.xy + uCropScaleOffset.zw;
+                // Subtle optical focus-breathing zoom synced across camera + mask layers
+                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.018 * uRackBlurMix) + vec2(0.5);
+                vScreenUv = zoomed;
+                vec2 cropped = zoomed * uCropScaleOffset.xy + uCropScaleOffset.zw;
                 vec2 rotated = rotateUv(cropped, uRotMode);
                 vCamUv = (uTexMatrix * vec4(rotated, 0.0, 1.0)).xy;
             }
@@ -1298,50 +1393,78 @@ class PortraitPreviewGLRenderer(
             uniform float uEdgeSoftLo;
             uniform float uEdgeSoftHi;
             uniform float uVignetteAmt;
+            uniform float uRackBlurMix;
+            uniform vec2 uCameraTexel;
             in vec2 vCamUv;
             in vec2 vScreenUv;
             out vec4 fragColor;
 
+            vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
+                vec2 r = uCameraTexel * (16.0 * uRackBlurMix);
+                vec3 acc = centerRgb * 1.4;
+                float wSum = 1.4;
+                for (int i = 0; i < 6; i++) {
+                    float a1 = float(i) * 1.04719755;
+                    vec2 uv1 = clamp(uv + vec2(cos(a1), sin(a1)) * r * 0.48, vec2(0.002), vec2(0.998));
+                    acc += texture(uCameraTex, uv1).rgb * 1.1;
+                    wSum += 1.1;
+
+                    float a2 = a1 + 0.52359878;
+                    vec2 uv2 = clamp(uv + vec2(cos(a2), sin(a2)) * r, vec2(0.002), vec2(0.998));
+                    acc += texture(uCameraTex, uv2).rgb * 0.85;
+                    wSum += 0.85;
+                }
+                return acc / wSum;
+            }
+
             void main() {
                 vec3 sharp = texture(uCameraTex, vCamUv).rgb;
+                vec3 baseOut;
                 if (uLiveStrength <= 0.01 || uPresenceAlpha <= 0.01) {
-                    fragColor = vec4(sharp, 1.0);
-                    return;
+                    baseOut = sharp;
+                } else {
+                    vec2 maskSnap = texture(uMaskSnapTex, vScreenUv).rg;
+                    float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
+                    float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
+                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
+                    float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
+
+                    // Guard un-premultiplication smoothly to avoid 8-bit division noise & hair halos
+                    vec4 farP = texture(uFarBlurTex, vScreenUv);
+                    vec4 nearP = texture(uNearBlurTex, vScreenUv);
+                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.06), 0.0, 1.0);
+                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.06, 0.24, farP.a));
+                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.06), 0.0, 1.0);
+                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.06, 0.24, nearP.a));
+
+                    // Blend in linear light with a gentle optical highlight lift & shoulder roll-off
+                    vec3 linSharp = sharp * sharp;
+                    vec3 linNear = nearRgb * nearRgb;
+                    vec3 linFar = farRgb * farRgb;
+                    float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
+                    if (farLum > 0.54) {
+                        linFar *= (1.0 + (farLum - 0.54) * (0.18 * uLiveStrength));
+                    }
+
+                    float nearT = smoothstep(0.01, 0.38, coc);
+                    float farT = smoothstep(0.24, 0.92, coc);
+                    vec3 stage1 = mix(linSharp, linNear, nearT);
+                    vec3 outLin = mix(stage1, linFar, farT);
+
+                    // Uniform subtle Summilux optical vignette (no abrupt seam at CoC threshold)
+                    vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
+                    float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
+                    outLin *= vig;
+                    outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
+                    baseOut = sqrt(clamp(outLin, 0.0, 1.0));
                 }
 
-                vec2 maskSnap = texture(uMaskSnapTex, vScreenUv).rg;
-                float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
-                float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
-                float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
-                float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
-
-                // Un-premultiply clean near & far Dual-Kawase textures
-                vec4 farP = texture(uFarBlurTex, vScreenUv);
-                vec4 nearP = texture(uNearBlurTex, vScreenUv);
-                vec3 farRgb = (farP.a > 0.015) ? clamp(farP.rgb / farP.a, 0.0, 1.0) : sharp;
-                vec3 nearRgb = (nearP.a > 0.015) ? clamp(nearP.rgb / nearP.a, 0.0, 1.0) : farRgb;
-
-                // Blend in linear light with a single gentle optical highlight lift & shoulder roll-off
-                vec3 linSharp = sharp * sharp;
-                vec3 linNear = nearRgb * nearRgb;
-                vec3 linFar = farRgb * farRgb;
-                float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                if (farLum > 0.50) {
-                    linFar *= (1.0 + (farLum - 0.50) * (0.28 * uLiveStrength));
+                // Only run the 13-tap rack-focus veil during active AF/mask sync transitions
+                if (uRackBlurMix > 0.01) {
+                    vec3 veil = sampleRackDefocus(vCamUv, sharp);
+                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.85, uRackBlurMix));
                 }
-
-                float nearT = smoothstep(0.01, 0.38, coc);
-                float farT = smoothstep(0.24, 0.92, coc);
-                vec3 stage1 = mix(linSharp, linNear, nearT);
-                vec3 outLin = mix(stage1, linFar, farT);
-
-                // Uniform subtle Summilux optical vignette (no abrupt seam at CoC threshold)
-                vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
-                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
-                outLin *= vig;
-                outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
-
-                fragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
+                fragColor = vec4(baseOut, 1.0);
             }
         """
 
@@ -1403,6 +1526,13 @@ class PortraitPreviewGLRenderer(
                 return vec2(cropped.x, 1.0 - cropped.y);
             }
 
+            float colorEdgeDist2(vec3 a, vec3 b) {
+                vec3 d = a - b;
+                float lumaD = dot(d, vec3(0.299, 0.587, 0.114));
+                vec3 chromaD = d - vec3(lumaD);
+                return lumaD * lumaD * 1.15 + dot(chromaD, chromaD) * 1.85;
+            }
+
             void main() {
                 if (uPresenceAlpha <= 0.01) {
                     gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
@@ -1414,33 +1544,33 @@ class PortraitPreviewGLRenderer(
                 float sumD = m0.g * 1.6;
                 float sumW = 1.6;
 
-                vec2 s1 = uTexelStep * 1.8;
-                vec2 s2 = uTexelStep * 3.6;
+                vec2 s1 = uTexelStep * 1.6;
+                vec2 s2 = uTexelStep * 3.4;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
-                    vec3 dc1 = texture2D(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 12.0) * 0.85;
+                    float d1 = colorEdgeDist2(texture2D(uBaseTex, uv1).rgb, c0);
+                    float w1 = exp(-d1 * 18.0) * 0.88;
                     vec2 m1 = texture2D(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
                     sumW += w1;
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
-                    vec3 dc2 = texture2D(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 12.0) * 0.45;
+                    float d2 = colorEdgeDist2(texture2D(uBaseTex, uv2).rgb, c0);
+                    float w2 = exp(-d2 * 18.0) * 0.48;
                     vec2 m2 = texture2D(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.4;
+                vec2 sd = uTexelStep * 2.2;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
-                    vec3 dcd = texture2D(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 12.0) * 0.65;
+                    float dd = colorEdgeDist2(texture2D(uBaseTex, uvd).rgb, c0);
+                    float wd = exp(-dd * 18.0) * 0.68;
                     vec2 md = texture2D(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1448,7 +1578,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.72);
+                vec2 outMask = mix(m0, avgMask, 0.74);
                 gl_FragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1468,7 +1598,7 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
                 float fg = texture2D(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.14, 0.72, fg);
+                float bgW = 1.0 - smoothstep(0.18, 0.68, fg);
                 gl_FragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1521,6 +1651,7 @@ class PortraitPreviewGLRenderer(
             uniform mat4 uTexMatrix;
             uniform vec4 uCropScaleOffset;
             uniform int uRotMode;
+            uniform float uRackBlurMix;
             varying vec2 vCamUv;
             varying vec2 vScreenUv;
 
@@ -1533,8 +1664,9 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 gl_Position = vec4(aPos, 0.0, 1.0);
-                vScreenUv = aTex;
-                vec2 cropped = aTex * uCropScaleOffset.xy + uCropScaleOffset.zw;
+                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.018 * uRackBlurMix) + vec2(0.5);
+                vScreenUv = zoomed;
+                vec2 cropped = zoomed * uCropScaleOffset.xy + uCropScaleOffset.zw;
                 vec2 rotated = rotateUv(cropped, uRotMode);
                 vCamUv = (uTexMatrix * vec4(rotated, 0.0, 1.0)).xy;
             }
@@ -1555,46 +1687,73 @@ class PortraitPreviewGLRenderer(
             uniform float uEdgeSoftLo;
             uniform float uEdgeSoftHi;
             uniform float uVignetteAmt;
+            uniform float uRackBlurMix;
+            uniform vec2 uCameraTexel;
             varying vec2 vCamUv;
             varying vec2 vScreenUv;
 
+            vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
+                vec2 r = uCameraTexel * (16.0 * uRackBlurMix);
+                vec3 acc = centerRgb * 1.4;
+                float wSum = 1.4;
+                for (int i = 0; i < 6; i++) {
+                    float a1 = float(i) * 1.04719755;
+                    vec2 uv1 = clamp(uv + vec2(cos(a1), sin(a1)) * r * 0.48, vec2(0.002), vec2(0.998));
+                    acc += texture2D(uCameraTex, uv1).rgb * 1.1;
+                    wSum += 1.1;
+
+                    float a2 = a1 + 0.52359878;
+                    vec2 uv2 = clamp(uv + vec2(cos(a2), sin(a2)) * r, vec2(0.002), vec2(0.998));
+                    acc += texture2D(uCameraTex, uv2).rgb * 0.85;
+                    wSum += 0.85;
+                }
+                return acc / wSum;
+            }
+
             void main() {
                 vec3 sharp = texture2D(uCameraTex, vCamUv).rgb;
+                vec3 baseOut;
                 if (uLiveStrength <= 0.01 || uPresenceAlpha <= 0.01) {
-                    gl_FragColor = vec4(sharp, 1.0);
-                    return;
+                    baseOut = sharp;
+                } else {
+                    vec2 maskSnap = texture2D(uMaskSnapTex, vScreenUv).rg;
+                    float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
+                    float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
+                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
+                    float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
+
+                    vec4 farP = texture2D(uFarBlurTex, vScreenUv);
+                    vec4 nearP = texture2D(uNearBlurTex, vScreenUv);
+                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.06), 0.0, 1.0);
+                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.06, 0.24, farP.a));
+                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.06), 0.0, 1.0);
+                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.06, 0.24, nearP.a));
+
+                    vec3 linSharp = sharp * sharp;
+                    vec3 linNear = nearRgb * nearRgb;
+                    vec3 linFar = farRgb * farRgb;
+                    float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
+                    if (farLum > 0.54) {
+                        linFar *= (1.0 + (farLum - 0.54) * (0.18 * uLiveStrength));
+                    }
+
+                    float nearT = smoothstep(0.01, 0.38, coc);
+                    float farT = smoothstep(0.24, 0.92, coc);
+                    vec3 stage1 = mix(linSharp, linNear, nearT);
+                    vec3 outLin = mix(stage1, linFar, farT);
+
+                    vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
+                    float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
+                    outLin *= vig;
+                    outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
+                    baseOut = sqrt(clamp(outLin, 0.0, 1.0));
                 }
 
-                vec2 maskSnap = texture2D(uMaskSnapTex, vScreenUv).rg;
-                float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
-                float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
-                float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
-                float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
-
-                vec4 farP = texture2D(uFarBlurTex, vScreenUv);
-                vec4 nearP = texture2D(uNearBlurTex, vScreenUv);
-                vec3 farRgb = (farP.a > 0.015) ? clamp(farP.rgb / farP.a, 0.0, 1.0) : sharp;
-                vec3 nearRgb = (nearP.a > 0.015) ? clamp(nearP.rgb / nearP.a, 0.0, 1.0) : farRgb;
-
-                vec3 linSharp = sharp * sharp;
-                vec3 linNear = nearRgb * nearRgb;
-                vec3 linFar = farRgb * farRgb;
-                float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                if (farLum > 0.50) {
-                    linFar *= (1.0 + (farLum - 0.50) * (0.28 * uLiveStrength));
+                if (uRackBlurMix > 0.01) {
+                    vec3 veil = sampleRackDefocus(vCamUv, sharp);
+                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.85, uRackBlurMix));
                 }
-
-                float nearT = smoothstep(0.01, 0.38, coc);
-                float farT = smoothstep(0.24, 0.92, coc);
-                vec3 stage1 = mix(linSharp, linNear, nearT);
-                vec3 outLin = mix(stage1, linFar, farT);
-
-                vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
-                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
-                outLin *= vig;
-                outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
-
-                gl_FragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
+                gl_FragColor = vec4(baseOut, 1.0);
             }
         """
     }

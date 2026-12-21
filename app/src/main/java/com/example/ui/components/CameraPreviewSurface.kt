@@ -675,13 +675,19 @@ fun CameraPreviewSurface(
             }
 
             val activeTrackedBox = if (subjectTrackingEnabled) trackedSubjectBox else null
-            if (focusReticle != null || activeTrackedBox != null) {
-                val liveMask = livePortraitMaskFlow?.collectAsState()?.value
+            val hasReticleOrTrack = focusReticle != null || activeTrackedBox != null
+            if (cameraMode == OpticaCameraMode.BOKEH || hasReticleOrTrack) {
+                val liveMask = if (cameraMode == OpticaCameraMode.BOKEH) {
+                    livePortraitMaskFlow?.collectAsState()?.value
+                } else {
+                    null
+                }
                 FocusReticleOverlay(
                     reticle = focusReticle,
                     trackedSubjectBox = activeTrackedBox,
+                    visible = hasReticleOrTrack,
                     accentColor = MaterialTheme.colorScheme.tertiary,
-                    livePortraitMask = if (cameraMode == OpticaCameraMode.BOKEH) liveMask else null,
+                    livePortraitMask = liveMask,
                     onExposureBiasChange = onFocusExposureBiasChange,
                     onExposureInteraction = onFocusExposureInteraction,
                     modifier = Modifier.fillMaxSize(),
@@ -750,30 +756,68 @@ private fun computeSubjectBoxFraction(mask: LivePortraitMaskFrame?): Pair<Float,
     val w = mask.width
     val h = mask.height
     if (bytes.size < w * h * 4) return null
-    var minX = w
-    var maxX = -1
-    var minY = h
-    var maxY = -1
     val step = 4
+    val cols = (w + step - 1) / step
+    val rows = (h + step - 1) / step
+    val colCounts = IntArray(cols)
+    val rowCounts = IntArray(rows)
+    var totalHits = 0
     var y = 0
+    var rIdx = 0
     while (y < h) {
         val rowOffset = y * w * 4
         var x = 0
+        var cIdx = 0
         while (x < w) {
-            val alpha = bytes[rowOffset + x * 4 + 3].toInt() and 0xFF
-            if (alpha > 110) {
-                if (x < minX) minX = x
-                if (x > maxX) maxX = x
-                if (y < minY) minY = y
-                if (y > maxY) maxY = y
+            // Foreground mask probability is stored in channel R (NOT alpha, which is always 255)
+            val fg = bytes[rowOffset + x * 4].toInt() and 0xFF
+            if (fg >= 150) {
+                colCounts[cIdx]++
+                rowCounts[rIdx]++
+                totalHits++
             }
             x += step
+            cIdx++
         }
         y += step
+        rIdx++
     }
-    if (maxX <= minX || maxY <= minY) return null
-    val fracW = ((maxX - minX).toFloat() / w.toFloat()).coerceIn(0.28f, 0.72f)
-    val fracH = ((maxY - minY).toFloat() / h.toFloat()).coerceIn(0.24f, 0.62f)
+    if (totalHits < 12) return null
+    val loTarget = (totalHits * 0.06f).roundToInt().coerceAtLeast(1)
+    val hiTarget = (totalHits * 0.94f).roundToInt().coerceAtLeast(loTarget)
+    var acc = 0
+    var minC = 0
+    var maxC = cols - 1
+    var foundMin = false
+    for (c in 0 until cols) {
+        acc += colCounts[c]
+        if (!foundMin && acc >= loTarget) {
+            minC = c
+            foundMin = true
+        }
+        if (acc >= hiTarget) {
+            maxC = c
+            break
+        }
+    }
+    acc = 0
+    var minR = 0
+    var maxR = rows - 1
+    foundMin = false
+    for (r in 0 until rows) {
+        acc += rowCounts[r]
+        if (!foundMin && acc >= loTarget) {
+            minR = r
+            foundMin = true
+        }
+        if (acc >= hiTarget) {
+            maxR = r
+            break
+        }
+    }
+    if (maxC <= minC || maxR <= minR) return null
+    val fracW = ((maxC - minC).toFloat() / cols.coerceAtLeast(1).toFloat()).coerceIn(0.28f, 0.72f)
+    val fracH = ((maxR - minR).toFloat() / rows.coerceAtLeast(1).toFloat()).coerceIn(0.24f, 0.62f)
     return fracW to fracH
 }
 
@@ -781,6 +825,7 @@ private fun computeSubjectBoxFraction(mask: LivePortraitMaskFrame?): Pair<Float,
 private fun FocusReticleOverlay(
     reticle: FocusReticleState?,
     trackedSubjectBox: SubjectBoxNorm?,
+    visible: Boolean,
     accentColor: Color,
     livePortraitMask: LivePortraitMaskFrame?,
     onExposureBiasChange: (Float) -> Unit,
@@ -789,7 +834,30 @@ private fun FocusReticleOverlay(
 ) {
     val density = LocalDensity.current
     val reticleId = reticle?.id ?: -1L
-    var scaleTarget by remember(reticleId) { mutableFloatStateOf(if (reticle != null) 1.14f else 1f) }
+    var lastStableTrackedBox by remember { mutableStateOf<SubjectBoxNorm?>(null) }
+    var lastTapReticle by remember { mutableStateOf<FocusReticleState?>(null) }
+    if (trackedSubjectBox != null) {
+        lastStableTrackedBox = trackedSubjectBox
+    }
+    if (reticle != null) {
+        lastTapReticle = reticle
+    }
+    val effectiveTrackedBox = trackedSubjectBox ?: lastStableTrackedBox
+    val effectiveReticle = reticle ?: lastTapReticle
+
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (visible) 160 else 280,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "focus_overlay_alpha",
+    )
+
+    // Only pulse gently when user explicitly taps to focus (never on live tracking updates)
+    var scaleTarget by remember(reticleId) {
+        mutableFloatStateOf(if (reticle != null) 1.10f else 1f)
+    }
     var isDraggingEv by remember(reticleId) { mutableStateOf(false) }
     val latestOnEv by rememberUpdatedState(onExposureBiasChange)
     val latestOnInteract by rememberUpdatedState(onExposureInteraction)
@@ -800,41 +868,46 @@ private fun FocusReticleOverlay(
     }
     val scale by animateFloatAsState(
         targetValue = scaleTarget,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 280f),
         label = "soft_focus_frame_scale",
     )
 
-    val subjectFraction = remember(reticleId, livePortraitMask?.presenceAlpha) {
+    val subjectFraction = remember(reticleId, livePortraitMask?.width, livePortraitMask?.height, livePortraitMask?.presenceAlpha) {
         computeSubjectBoxFraction(livePortraitMask)
     }
 
-    // Smoothly track & resize around the subject box when enabled
+    // Smoothly track & resize around the subject box without snapping on transient drops
     val trackLeft by animateFloatAsState(
-        targetValue = trackedSubjectBox?.left ?: 0.3f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        targetValue = effectiveTrackedBox?.left ?: 0.3f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
         label = "track_left",
     )
     val trackTop by animateFloatAsState(
-        targetValue = trackedSubjectBox?.top ?: 0.3f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        targetValue = effectiveTrackedBox?.top ?: 0.3f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
         label = "track_top",
     )
     val trackRight by animateFloatAsState(
-        targetValue = trackedSubjectBox?.right ?: 0.7f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        targetValue = effectiveTrackedBox?.right ?: 0.7f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
         label = "track_right",
     )
     val trackBottom by animateFloatAsState(
-        targetValue = trackedSubjectBox?.bottom ?: 0.7f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        targetValue = effectiveTrackedBox?.bottom ?: 0.7f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
         label = "track_bottom",
     )
 
-    BoxWithConstraints(modifier = modifier) {
+    if (overlayAlpha <= 0.01f && !visible) return
+
+    BoxWithConstraints(
+        modifier = modifier.graphicsLayer { alpha = overlayAlpha },
+    ) {
         val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        val useTrackedBounds = trackedSubjectBox != null && (reticle == null || trackedSubjectBox.isFace)
+        val useTrackedBounds = effectiveTrackedBox != null &&
+            (reticle == null || effectiveTrackedBox.isFace || (trackedSubjectBox != null && !reticle.isLocked))
         val frameLeft: Float
         val frameTop: Float
         val frameW: Float
@@ -878,8 +951,8 @@ private fun FocusReticleOverlay(
             frameH = baseH * scale
             val halfW = frameW * 0.5f
             val halfH = frameH * 0.5f
-            clampedCx = (reticle?.xPx ?: (containerW * 0.5f)).coerceIn(halfW * 0.55f, containerW - halfW * 0.55f)
-            clampedCy = (reticle?.yPx ?: (containerH * 0.45f)).coerceIn(halfH * 0.55f, containerH - halfH * 0.55f)
+            clampedCx = (effectiveReticle?.xPx ?: (containerW * 0.5f)).coerceIn(halfW * 0.55f, containerW - halfW * 0.55f)
+            clampedCy = (effectiveReticle?.yPx ?: (containerH * 0.45f)).coerceIn(halfH * 0.55f, containerH - halfH * 0.55f)
             frameLeft = clampedCx - halfW
             frameTop = clampedCy - halfH
         }

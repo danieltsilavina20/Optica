@@ -3,6 +3,7 @@ package com.example.camera
 import android.content.Context
 import android.graphics.Bitmap
 import com.example.camera.model.PortraitSubjectMode
+import com.example.camera.model.SubjectBoxNorm
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -44,6 +45,7 @@ data class LivePortraitMaskFrame(
     val focusNormY: Float = 0.45f,
     val focusDistanceNorm: Float = 0.5f,
     val detectedEyeFocusNorm: Pair<Float, Float>? = null,
+    val detectedSubjectBox: SubjectBoxNorm? = null,
     val subjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
 )
 
@@ -147,6 +149,8 @@ class PortraitBokehProcessor(
     private var liveFrameCounter: Int = 0
     private var cachedLiveFaces: List<Face> = emptyList()
     private var cachedEyeFocusNorm: Pair<Float, Float>? = null
+    private var cachedFaceBoxNorm: SubjectBoxNorm? = null
+    private var faceMissStreak: Int = 0
 
     private var prevFocusX: Float = 0.5f
     private var prevFocusY: Float = 0.45f
@@ -178,7 +182,9 @@ class PortraitBokehProcessor(
         allowTapObject: Boolean = false,
     ): LivePortraitMaskFrame? {
         return runCatching {
-            val shouldRunFaces = (liveFrameCounter % 4 == 0) || cachedLiveFaces.isEmpty()
+            // Responsive face cadence: every 2 frames while actively tracking a face, every 4 when idle (cool thermals)
+            val faceStride = if (cachedLiveFaces.isNotEmpty() || cachedFaceBoxNorm != null) 2 else 4
+            val shouldRunFaces = (liveFrameCounter % faceStride == 0) || (liveFrameCounter <= 2)
             liveFrameCounter++
             val (segResult, faces) = if (shouldRunFaces) {
                 coroutineScope {
@@ -188,7 +194,16 @@ class PortraitBokehProcessor(
                     }
                     val seg = segDeferred.await()
                     val detFaces = faceDeferred.await()
-                    cachedLiveFaces = detFaces
+                    if (detFaces.isNotEmpty()) {
+                        cachedLiveFaces = detFaces
+                        faceMissStreak = 0
+                    } else {
+                        faceMissStreak++
+                        if (faceMissStreak >= 5) {
+                            cachedLiveFaces = emptyList()
+                            cachedFaceBoxNorm = null
+                        }
+                    }
                     seg to detFaces
                 }
             } else {
@@ -201,15 +216,28 @@ class PortraitBokehProcessor(
 
             val sw = sourceBitmap.width.coerceAtLeast(1)
             val sh = sourceBitmap.height.coerceAtLeast(1)
-            val eyeAnchor = if (shouldRunFaces || cachedEyeFocusNorm == null) {
+            val eyeAnchor = if (shouldRunFaces && faces.isNotEmpty()) {
                 extractDominantEyeFocusNorm(faces, sw, sh).also { cachedEyeFocusNorm = it }
+            } else if (faceMissStreak >= 5) {
+                null.also { cachedEyeFocusNorm = null }
             } else {
                 cachedEyeFocusNorm
             }
-            if (faces.isNotEmpty()) {
-                reinforceFacesInMask(rawArray, maskW, maskH, faces, sw, sh, minAlpha = 0.96f)
+            val faceBox = if (shouldRunFaces && faces.isNotEmpty()) {
+                extractDominantSubjectBoxNorm(faces, sw, sh).also { nextBox ->
+                    cachedFaceBoxNorm = smoothSubjectBox(cachedFaceBoxNorm, nextBox)
+                }
+                cachedFaceBoxNorm
+            } else if (faceMissStreak >= 5) {
+                null
+            } else {
+                cachedFaceBoxNorm
             }
-            if (segResult.isHumanDetected || faces.isNotEmpty()) {
+            val activeFacesForMask = if (faces.isNotEmpty()) faces else if (faceMissStreak < 3) cachedLiveFaces else emptyList()
+            if (activeFacesForMask.isNotEmpty()) {
+                reinforceFacesInMask(rawArray, maskW, maskH, activeFacesForMask, sw, sh, minAlpha = 0.96f)
+            }
+            if (segResult.isHumanDetected || activeFacesForMask.isNotEmpty()) {
                 PortraitSegmentationEngine.fillInteriorSubjectHoles(rawArray, maskW, maskH)
             }
             val effectiveFocusX = eyeAnchor?.first ?: focusNormX
@@ -247,8 +275,13 @@ class PortraitBokehProcessor(
                             presence <= 0.02f -> PortraitSubjectMode.STANDBY_SHARP
                             rgbaOut.size >= 3 && (rgbaOut[2].toInt() and 0xFF) >= 200 -> PortraitSubjectMode.HUMAN_ACTIVE
                             rgbaOut.size >= 3 && (rgbaOut[2].toInt() and 0xFF) >= 100 -> PortraitSubjectMode.TAP_OBJECT_ACTIVE
-                            faces.isNotEmpty() || segResult.isHumanDetected -> PortraitSubjectMode.HUMAN_ACTIVE
+                            activeFacesForMask.isNotEmpty() || segResult.isHumanDetected -> PortraitSubjectMode.HUMAN_ACTIVE
                             else -> PortraitSubjectMode.STANDBY_SHARP
+                        }
+                        val resolvedBox = faceBox ?: if (resolvedMode != PortraitSubjectMode.STANDBY_SHARP) {
+                            extractRobustMaskSubjectBox(rgbaOut, outW, outH)
+                        } else {
+                            null
                         }
                         return@runCatching LivePortraitMaskFrame(
                             rgbaBytes = rgbaOut,
@@ -260,6 +293,7 @@ class PortraitBokehProcessor(
                             focusNormY = effectiveFocusY,
                             focusDistanceNorm = focusDistanceNorm,
                             detectedEyeFocusNorm = eyeAnchor,
+                            detectedSubjectBox = resolvedBox,
                             subjectMode = resolvedMode,
                         )
                     }
@@ -267,7 +301,7 @@ class PortraitBokehProcessor(
             }
 
             // Kotlin fallback producing the exact same RG(BA) mask buffer for GPU shader
-            buildKotlinFallbackLiveMask(
+            val fallbackFrame = buildKotlinFallbackLiveMask(
                 sourceBitmap = sourceBitmap,
                 rawMask = rawArray,
                 maskW = maskW,
@@ -283,6 +317,12 @@ class PortraitBokehProcessor(
                 allowTapObject = allowTapObject,
                 outRgba = rgbaOut,
             )
+            val fallbackBox = faceBox ?: if (fallbackFrame.subjectMode != PortraitSubjectMode.STANDBY_SHARP) {
+                extractRobustMaskSubjectBox(fallbackFrame.rgbaBytes, fallbackFrame.width, fallbackFrame.height)
+            } else {
+                null
+            }
+            fallbackFrame.copy(detectedSubjectBox = fallbackBox)
         }.getOrNull()
     }
 
@@ -558,7 +598,7 @@ class PortraitBokehProcessor(
                     w = aW,
                     h = aH,
                     radius = (min(aW, aH) / 56).coerceIn(5, 12),
-                    eps = 0.00075f,
+                    eps = 0.00070f,
                 )
                 val mattedAlpha = FloatArray(fineAlpha.size)
                 val nativeMatted = OpticaNativeEngine.refinePortraitMatte(
@@ -573,9 +613,38 @@ class PortraitBokehProcessor(
                 } else {
                     refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
                 }
-                val outAlpha = FloatArray(colorPolished.size) { i ->
-                    smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
+
+                // Dedicated hair-strand alpha refinement using MediaPipe MultiClass hair probabilities
+                // so wisps, curls, and fine clothing edges stay crisp and naturally semi-transparent.
+                val rawHair = segData.hairAlpha
+                val hairPolished = if (rawHair != null && rawHair.size >= segData.width * segData.height) {
+                    val coarseHair = bilinearUpscaleMask(rawHair, segData.width, segData.height, aW, aH)
+                    val fineHairMask = guidedFilter(
+                        guide = guideLuma,
+                        src = coarseAnalysis,
+                        w = aW,
+                        h = aH,
+                        radius = (min(aW, aH) / 140).coerceIn(2, 5),
+                        eps = 0.00022f,
+                    )
+                    FloatArray(colorPolished.size) { i ->
+                        val hProb = coarseHair[i]
+                        if (hProb > 0.08f) {
+                            val blend = smoothStep(0.08f, 0.48f, hProb)
+                            // Preserve wispy hair transparency without clipping into a hard helmet edge
+                            val strandAlpha = fineHairMask[i].coerceIn(0f, 1f)
+                            val bodyPolished = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
+                            bodyPolished * (1f - blend * 0.72f) + strandAlpha * (blend * 0.72f)
+                        } else {
+                            smoothStep(0.12f, 0.88f, colorPolished[i])
+                        }
+                    }
+                } else {
+                    FloatArray(colorPolished.size) { i ->
+                        smoothStep(0.12f, 0.88f, colorPolished[i])
+                    }
                 }
+                val outAlpha = hairPolished
                 if (faces.isNotEmpty()) {
                     reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
                 }
@@ -666,7 +735,7 @@ class PortraitBokehProcessor(
             focusDistanceGain = focusDistanceGain,
         )
         if (glRendered != null) {
-            OpticaNativeEngine.enhanceDetail(glRendered, detailStrength = 0.0f, caSuppressStrength = 0.25f)
+            OpticaNativeEngine.enhanceDetail(glRendered, detailStrength = 0.0f, caSuppressStrength = 0.20f)
             return glRendered
         }
 
@@ -925,6 +994,8 @@ class PortraitBokehProcessor(
         liveFrameCounter = 0
         cachedLiveFaces = emptyList()
         cachedEyeFocusNorm = null
+        cachedFaceBoxNorm = null
+        faceMissStreak = 0
         prevFocusX = 0.5f
         prevFocusY = 0.45f
         prevWasHuman = false
@@ -969,6 +1040,95 @@ class PortraitBokehProcessor(
         }
         return (fx / imgW.coerceAtLeast(1)).coerceIn(0.08f, 0.92f) to
             (fy / imgH.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
+    }
+
+    private fun extractDominantSubjectBoxNorm(
+        faces: List<Face>,
+        imgW: Int,
+        imgH: Int,
+    ): SubjectBoxNorm? {
+        val primary = faces.maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height().toLong() }
+            ?: return null
+        val b = primary.boundingBox
+        val fw = imgW.coerceAtLeast(1).toFloat()
+        val fh = imgH.coerceAtLeast(1).toFloat()
+        val rawL = b.left / fw
+        val rawT = b.top / fh
+        val rawR = b.right / fw
+        val rawB = b.bottom / fh
+        val w = (rawR - rawL).coerceAtLeast(0.06f)
+        val h = (rawB - rawT).coerceAtLeast(0.06f)
+        // Balanced portrait framing embracing hair/headroom and gentle upper shoulders
+        val left = (rawL - w * 0.22f).coerceIn(0.04f, 0.90f)
+        val top = (rawT - h * 0.28f).coerceIn(0.04f, 0.88f)
+        val right = (rawR + w * 0.22f).coerceIn((left + 0.14f).coerceAtMost(0.96f), 0.96f)
+        val bottom = (rawB + h * 0.30f).coerceIn((top + 0.16f).coerceAtMost(0.96f), 0.96f)
+        return SubjectBoxNorm(left = left, top = top, right = right, bottom = bottom, isFace = true)
+    }
+
+    private fun smoothSubjectBox(prev: SubjectBoxNorm?, next: SubjectBoxNorm?): SubjectBoxNorm? {
+        if (next == null) return prev
+        if (prev == null || prev.isFace != next.isFace) return next
+        val dl = kotlin.math.abs(next.left - prev.left)
+        val dt = kotlin.math.abs(next.top - prev.top)
+        val dr = kotlin.math.abs(next.right - prev.right)
+        val db = kotlin.math.abs(next.bottom - prev.bottom)
+        val maxDelta = maxOf(dl, dt, dr, db)
+        // Dead-zone absorbs micro sensor noise so the frame never shimmers/flickers while idle
+        if (maxDelta < 0.010f) return prev
+        val gain = when {
+            maxDelta > 0.12f -> 0.58f
+            maxDelta > 0.05f -> 0.40f
+            else -> 0.26f
+        }
+        return SubjectBoxNorm(
+            left = prev.left + (next.left - prev.left) * gain,
+            top = prev.top + (next.top - prev.top) * gain,
+            right = prev.right + (next.right - prev.right) * gain,
+            bottom = prev.bottom + (next.bottom - prev.bottom) * gain,
+            isFace = next.isFace,
+        )
+    }
+
+    private fun extractRobustMaskSubjectBox(
+        rgba: ByteArray,
+        w: Int,
+        h: Int,
+    ): SubjectBoxNorm? {
+        if (w < 8 || h < 8 || rgba.size < w * h * 4) return null
+        val step = 4
+        val xs = IntArray((w / step + 1) * (h / step + 1))
+        val ys = IntArray(xs.size)
+        var count = 0
+        var y = 0
+        while (y < h) {
+            val rowOff = y * w * 4
+            var x = 0
+            while (x < w) {
+                val fgAlpha = rgba[rowOff + x * 4].toInt() and 0xFF
+                if (fgAlpha >= 165) {
+                    xs[count] = x
+                    ys[count] = y
+                    count++
+                }
+                x += step
+            }
+            y += step
+        }
+        if (count < 18) return null
+        val sortedX = xs.copyOf(count).apply { sort() }
+        val sortedY = ys.copyOf(count).apply { sort() }
+        // 6th..94th percentile rejects isolated outlier pixels so framing never jumps
+        val lo = (count * 0.06f).toInt().coerceIn(0, count - 1)
+        val hi = (count * 0.94f).toInt().coerceIn(0, count - 1)
+        val left = (sortedX[lo].toFloat() / w.toFloat()).coerceIn(0.05f, 0.88f)
+        val right = (sortedX[hi].toFloat() / w.toFloat()).coerceIn(0.12f, 0.95f)
+        val top = (sortedY[lo].toFloat() / h.toFloat()).coerceIn(0.05f, 0.86f)
+        val bottom = (sortedY[hi].toFloat() / h.toFloat()).coerceIn(0.14f, 0.95f)
+        val boxW = right - left
+        val boxH = bottom - top
+        if (boxW < 0.12f || boxH < 0.12f || (boxW > 0.88f && boxH > 0.88f)) return null
+        return SubjectBoxNorm(left = left, top = top, right = right, bottom = bottom, isFace = false)
     }
 
     private fun reinforceFacesInMask(
