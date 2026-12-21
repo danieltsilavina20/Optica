@@ -26,20 +26,35 @@ enum class LogLevel {
 }
 
 enum class OpticaCameraMode(val label: String, val description: String) {
-    NIGHT("Nuit", "Pose longue multi-images en basse lumière"),
-    PORTRAIT("Portrait", "Bokeh optique naturel avec retouche d'ouverture"),
+    BOKEH("Bokeh", "Flou optique naturel en direct avec légère touche logicielle"),
     PHOTO("Photo", "Capture principale équilibrée (mode essentiel)"),
+    VIDEO("Vidéo", "Enregistrement fluide jusqu'en 4K UHD (mode essentiel)"),
+    PORTRAIT("Portrait", "100 % profondeur optique réelle et traitement GCam avancé"),
+    NIGHT("Nuit", "Pose longue multi-images en basse lumière"),
     AI_CAM("AI Cam", "Détection automatique de scène et réglages"),
-    VIDEO("Vidéo", "Enregistrement fluide jusqu'en 4K UHD"),
     PRO_108MP("108 MP", "Pleine résolution native du capteur principal"),
     ;
 
     companion object {
-        val DEFAULT_MINIMAL_MODES: List<OpticaCameraMode> = listOf(
-            PORTRAIT,
+        const val MAX_PRIMARY_MODES: Int = 3
+        const val MAX_SECONDARY_MODES: Int = 5
+
+        val LOCKED_MODES: Set<OpticaCameraMode> = setOf(
             PHOTO,
             VIDEO,
         )
+
+        val DEFAULT_MODE_ORDER: List<OpticaCameraMode> = listOf(
+            BOKEH,
+            PHOTO,
+            VIDEO,
+            PORTRAIT,
+            NIGHT,
+            AI_CAM,
+            PRO_108MP,
+        )
+
+        val DEFAULT_ENABLED_MODES: List<OpticaCameraMode> = DEFAULT_MODE_ORDER
     }
 }
 
@@ -102,7 +117,17 @@ data class OpticaUserSettings(
     val showGrid: Boolean = false,
     val portraitApertureFStop: Float = 2.8f,
     val hdrMode: OpticaHdrMode = OpticaHdrMode.HDR,
-    val enabledModes: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_MINIMAL_MODES,
+    val modeOrder: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_MODE_ORDER,
+    val enabledModes: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_ENABLED_MODES,
+    val subjectTrackingEnabled: Boolean = true,
+)
+
+data class SubjectBoxNorm(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val isFace: Boolean = true,
 )
 
 enum class TeleCaptureStreamMode {

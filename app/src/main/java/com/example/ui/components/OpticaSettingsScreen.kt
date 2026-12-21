@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DeveloperMode
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +65,10 @@ fun OpticaSettingsScreen(
     onSelectOutputFormat: (OpticaOutputFormat) -> Unit,
     onSelectVideoResolution: (OpticaVideoResolution) -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleSubjectTracking: (Boolean) -> Unit,
     onToggleEnabledMode: (OpticaCameraMode) -> Unit,
+    onMoveModeUp: (OpticaCameraMode) -> Unit,
+    onMoveModeDown: (OpticaCameraMode) -> Unit,
     onResetEnabledModes: () -> Unit,
     onExportPdfGuide: () -> Unit,
     onOpenInspector: () -> Unit,
@@ -131,10 +136,18 @@ fun OpticaSettingsScreen(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 44.dp),
                 verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {
-                // Customizable Camera Modes section
+                // Customizable & Reorderable Camera Modes section (max 3 primary + max 5 drawer)
                 item {
+                    val orderedModes = settings.modeOrder
+                    val enabledOrdered = orderedModes.filter { it in settings.enabledModes }
+                    val primarySet = enabledOrdered.take(OpticaCameraMode.MAX_PRIMARY_MODES).toSet()
+                    val secondarySet = enabledOrdered
+                        .drop(OpticaCameraMode.MAX_PRIMARY_MODES)
+                        .take(OpticaCameraMode.MAX_SECONDARY_MODES)
+                        .toSet()
+
                     LeicaSection(
-                        title = "MODES DE L'APPAREIL",
+                        title = "MODES & ORDRE D'AFFICHAGE",
                         trailing = {
                             Text(
                                 text = "Réinitialiser",
@@ -151,21 +164,31 @@ fun OpticaSettingsScreen(
                                     .testTag("reset_modes_button"),
                             )
                         },
-                        subtitle = "${settings.enabledModes.size} modes actifs sur la barre minimale et le tiroir",
+                        subtitle = "${primarySet.size}/3 barre principale · ${secondarySet.size}/5 tiroir étiré",
                     ) {
-                        OpticaCameraMode.entries.forEachIndexed { idx, mode ->
+                        orderedModes.forEachIndexed { idx, mode ->
                             val isEnabled = mode in settings.enabledModes
-                            val isLocked = mode == OpticaCameraMode.PHOTO
+                            val isLocked = mode in OpticaCameraMode.LOCKED_MODES
+                            val slotBadge = when {
+                                !isEnabled -> "MASQUÉ"
+                                mode in primarySet -> "BARRE ${enabledOrdered.indexOf(mode) + 1}"
+                                mode in secondarySet -> "TIROIR ${enabledOrdered.indexOf(mode) - OpticaCameraMode.MAX_PRIMARY_MODES + 1}"
+                                else -> "MASQUÉ"
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !isLocked) { onToggleEnabledMode(mode) }
-                                    .padding(vertical = 12.dp)
+                                    .padding(vertical = 8.dp)
                                     .testTag("toggle_mode_${mode.name}"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp),
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -175,36 +198,112 @@ fun OpticaSettingsScreen(
                                             style = MaterialTheme.typography.bodyLarge.copy(
                                                 fontWeight = FontWeight.Normal,
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = if (isEnabled) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         )
-                                        if (isLocked) {
-                                            Text(
-                                                text = "ESSENTIEL",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 9.5.sp,
-                                                    letterSpacing = 0.9.sp,
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
+                                        Text(
+                                            text = if (isLocked) "$slotBadge · FIXE" else slotBadge,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                letterSpacing = 0.8.sp,
+                                            ),
+                                            color = when {
+                                                mode in primarySet -> MaterialTheme.colorScheme.tertiary
+                                                mode in secondarySet -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                            },
+                                        )
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = mode.description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
                                     )
                                 }
-                                Switch(
-                                    checked = isEnabled,
-                                    onCheckedChange = { if (!isLocked) onToggleEnabledMode(mode) },
-                                    enabled = !isLocked,
-                                    colors = leicaSwitchColors(),
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onMoveModeUp(mode) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("move_mode_up_${mode.name}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                                            contentDescription = "Monter ${mode.label}",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (idx > 0) 0.9f else 0.25f,
+                                            ),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveModeDown(mode) },
+                                        enabled = idx < orderedModes.lastIndex,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("move_mode_down_${mode.name}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Descendre ${mode.label}",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (idx < orderedModes.lastIndex) 0.9f else 0.25f,
+                                            ),
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isEnabled,
+                                        onCheckedChange = { if (!isLocked) onToggleEnabledMode(mode) },
+                                        enabled = !isLocked,
+                                        colors = leicaSwitchColors(),
+                                    )
+                                }
                             }
-                            if (idx < OpticaCameraMode.entries.lastIndex) {
+                            if (idx < orderedModes.lastIndex) {
                                 HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
                             }
+                        }
+                    }
+                }
+
+                // Focus & Subject Tracking
+                item {
+                    LeicaSection(title = "MISE AU POINT & SUIVI") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleSubjectTracking(!settings.subjectTrackingEnabled) }
+                                .padding(vertical = 12.dp)
+                                .testTag("settings_subject_tracking_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            ) {
+                                Text(
+                                    text = "Suivi du sujet",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = "Le cadre doux suit et s'adapte à la taille du sujet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings.subjectTrackingEnabled,
+                                onCheckedChange = onToggleSubjectTracking,
+                                colors = leicaSwitchColors(),
+                            )
                         }
                     }
                 }

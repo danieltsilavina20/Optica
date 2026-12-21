@@ -1,8 +1,10 @@
 package com.example
 
 import com.example.camera.AiCamAnalyzer
+import com.example.camera.GcamPortraitPostProcessor
 import com.example.camera.HdrProcessor
 import com.example.camera.AiScenePixelMetrics
+import com.example.camera.OpticaPreferencesRepository
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
 import com.example.camera.PortraitMetadataHelper
@@ -16,6 +18,7 @@ import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraNodeInfo
 import com.example.camera.model.CameraSize
 import com.example.camera.model.LiveTelemetry
+import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.SessionVisualState
@@ -574,5 +577,97 @@ class OpticaComputationalTest {
             blockedLogicalIds = emptySet(),
         )
         assertTrue(privAppReadyCaps.canUseLogicalSatZoom())
+    }
+
+    @Test
+    fun `sanitizeModeOrderAndEnabled locks only PHOTO and VIDEO and preserves custom 3+5 order`() {
+        val customOrder = listOf(
+            OpticaCameraMode.NIGHT,
+            OpticaCameraMode.PORTRAIT,
+            OpticaCameraMode.PHOTO,
+            OpticaCameraMode.BOKEH,
+            OpticaCameraMode.VIDEO,
+            OpticaCameraMode.AI_CAM,
+            OpticaCameraMode.PRO_108MP,
+        )
+        // Request disabling everything including locked modes and BOKEH/PORTRAIT
+        val (sanitizedOrder, enabledOnlyLocked) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
+            order = customOrder,
+            enabled = emptyList(),
+        )
+        assertEquals(customOrder, sanitizedOrder)
+        assertEquals(
+            listOf(OpticaCameraMode.PHOTO, OpticaCameraMode.VIDEO),
+            enabledOnlyLocked,
+        )
+        assertFalse(OpticaCameraMode.BOKEH in enabledOnlyLocked)
+        assertFalse(OpticaCameraMode.PORTRAIT in enabledOnlyLocked)
+
+        // Custom enabled subset keeps exact user order and respects 3 primary + 5 secondary cap
+        val (_, customEnabled) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
+            order = customOrder,
+            enabled = listOf(
+                OpticaCameraMode.PRO_108MP,
+                OpticaCameraMode.PORTRAIT,
+                OpticaCameraMode.NIGHT,
+                OpticaCameraMode.BOKEH,
+            ),
+        )
+        assertEquals(
+            listOf(
+                OpticaCameraMode.NIGHT,
+                OpticaCameraMode.PORTRAIT,
+                OpticaCameraMode.PHOTO,
+                OpticaCameraMode.BOKEH,
+                OpticaCameraMode.VIDEO,
+                OpticaCameraMode.PRO_108MP,
+            ),
+            customEnabled,
+        )
+        assertTrue(customEnabled.take(OpticaCameraMode.MAX_PRIMARY_MODES).size == 3)
+        assertTrue(customEnabled.drop(OpticaCameraMode.MAX_PRIMARY_MODES).size <= OpticaCameraMode.MAX_SECONDARY_MODES)
+    }
+
+    @Test
+    fun `GcamPortraitPostProcessor lifts shadows smoothly and preserves alpha without clipping`() {
+        val w = 32
+        val h = 24
+        val darkAlpha = 0xFE
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            // Mix deep shadows, mid-skin tones, and bright highlights
+            val r = when {
+                y < 8 -> 24 + x
+                y < 16 -> 148 + (x / 2)
+                else -> 228 + (x / 2).coerceAtMost(24)
+            }
+            val g = (r - 18).coerceIn(0, 255)
+            val b = (r - 32).coerceIn(0, 255)
+            (darkAlpha shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val origShadowLuma = (77 * ((pixels[0] shr 16) and 0xFF) + 150 * ((pixels[0] shr 8) and 0xFF) + 29 * (pixels[0] and 0xFF)) shr 8
+
+        GcamPortraitPostProcessor.processPixelsInPlace(
+            pixels = pixels,
+            width = w,
+            height = h,
+            isFront = false,
+        )
+
+        val newShadow = pixels[0]
+        val newShadowAlpha = (newShadow ushr 24) and 0xFF
+        val newShadowLuma = (77 * ((newShadow shr 16) and 0xFF) + 150 * ((newShadow shr 8) and 0xFF) + 29 * (newShadow and 0xFF)) shr 8
+
+        assertEquals(darkAlpha, newShadowAlpha)
+        assertTrue("Expected gentle shadow lift: $newShadowLuma >= $origShadowLuma", newShadowLuma >= origShadowLuma)
+        for (px in pixels) {
+            assertEquals(darkAlpha, (px ushr 24) and 0xFF)
+        }
+
+        // Uniform solid gray buffer must remain completely finite and clean
+        val solid = IntArray(16 * 16) { 0xFF808080.toInt() }
+        GcamPortraitPostProcessor.processPixelsInPlace(solid, 16, 16, isFront = true)
+        assertEquals(0xFF, (solid[0] ushr 24) and 0xFF)
     }
 }

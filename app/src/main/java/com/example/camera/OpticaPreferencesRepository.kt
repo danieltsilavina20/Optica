@@ -31,6 +31,9 @@ class OpticaPreferencesRepository(private val context: Context) {
             if (ex is IOException) emit(emptyPreferences()) else throw ex
         }
         .map { prefs ->
+            val modeOrder = decodeModeOrder(prefs[KEY_MODE_ORDER])
+            val enabledRaw = decodeEnabledModesRaw(prefs[KEY_ENABLED_MODES])
+            val (sanitizedOrder, sanitizedEnabled) = sanitizeModeOrderAndEnabled(modeOrder, enabledRaw)
             OpticaUserSettings(
                 themePreference = enumOrDefault(prefs[KEY_THEME], OpticaThemePreference.DARK),
                 aspectRatio = enumOrDefault(prefs[KEY_ASPECT_RATIO], OpticaAspectRatio.RATIO_4_3),
@@ -40,7 +43,9 @@ class OpticaPreferencesRepository(private val context: Context) {
                 showGrid = prefs[KEY_SHOW_GRID] ?: false,
                 portraitApertureFStop = (prefs[KEY_PORTRAIT_FSTOP] ?: 2.8f).coerceIn(1.4f, 8.0f),
                 hdrMode = enumOrDefault(prefs[KEY_HDR_MODE], OpticaHdrMode.HDR),
-                enabledModes = decodeEnabledModes(prefs[KEY_ENABLED_MODES]),
+                modeOrder = sanitizedOrder,
+                enabledModes = sanitizedEnabled,
+                subjectTrackingEnabled = prefs[KEY_SUBJECT_TRACKING] ?: true,
             )
         }
 
@@ -76,21 +81,28 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_HDR_MODE] = mode.name }
     }
 
-    suspend fun setEnabledModes(modes: List<OpticaCameraMode>) {
-        val sanitized = sanitizeEnabledModes(modes)
-        context.opticaDataStore.edit { it[KEY_ENABLED_MODES] = sanitized.joinToString(",") { m -> m.name } }
+    suspend fun setModeConfig(order: List<OpticaCameraMode>, enabled: List<OpticaCameraMode>) {
+        val (sanitizedOrder, sanitizedEnabled) = sanitizeModeOrderAndEnabled(order, enabled)
+        context.opticaDataStore.edit {
+            it[KEY_MODE_ORDER] = sanitizedOrder.joinToString(",") { m -> m.name }
+            it[KEY_ENABLED_MODES] = sanitizedEnabled.joinToString(",") { m -> m.name }
+        }
     }
 
-    private fun decodeEnabledModes(raw: String?): List<OpticaCameraMode> {
-        if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MINIMAL_MODES
-        val parsed = raw.split(",")
+    suspend fun setSubjectTrackingEnabled(enabled: Boolean) {
+        context.opticaDataStore.edit { it[KEY_SUBJECT_TRACKING] = enabled }
+    }
+
+    private fun decodeModeOrder(raw: String?): List<OpticaCameraMode> {
+        if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MODE_ORDER
+        return raw.split(",")
             .mapNotNull { name -> runCatching { enumValueOf<OpticaCameraMode>(name.trim()) }.getOrNull() }
-        return sanitizeEnabledModes(parsed)
     }
 
-    private fun sanitizeEnabledModes(modes: List<OpticaCameraMode>): List<OpticaCameraMode> {
-        val ordered = OpticaCameraMode.entries.filter { it in modes || it == OpticaCameraMode.PHOTO }
-        return if (ordered.size >= 2) ordered else OpticaCameraMode.DEFAULT_MINIMAL_MODES
+    private fun decodeEnabledModesRaw(raw: String?): List<OpticaCameraMode> {
+        if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_ENABLED_MODES
+        return raw.split(",")
+            .mapNotNull { name -> runCatching { enumValueOf<OpticaCameraMode>(name.trim()) }.getOrNull() }
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, fallback: T): T {
@@ -107,6 +119,30 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_SHOW_GRID = booleanPreferencesKey("show_grid")
         private val KEY_PORTRAIT_FSTOP = floatPreferencesKey("portrait_fstop")
         private val KEY_HDR_MODE = stringPreferencesKey("hdr_mode")
-        private val KEY_ENABLED_MODES = stringPreferencesKey("enabled_modes")
+        private val KEY_MODE_ORDER = stringPreferencesKey("mode_order_v2")
+        private val KEY_ENABLED_MODES = stringPreferencesKey("enabled_modes_v2")
+        private val KEY_SUBJECT_TRACKING = booleanPreferencesKey("subject_tracking_enabled")
+
+        fun sanitizeModeOrderAndEnabled(
+            order: List<OpticaCameraMode>,
+            enabled: List<OpticaCameraMode>,
+        ): Pair<List<OpticaCameraMode>, List<OpticaCameraMode>> {
+            val fullOrder = buildList {
+                order.forEach { if (it !in this) add(it) }
+                OpticaCameraMode.DEFAULT_MODE_ORDER.forEach { if (it !in this) add(it) }
+            }
+            val enabledSet = buildSet {
+                addAll(enabled)
+                addAll(OpticaCameraMode.LOCKED_MODES)
+            }
+            val maxTotal = OpticaCameraMode.MAX_PRIMARY_MODES + OpticaCameraMode.MAX_SECONDARY_MODES
+            val sanitizedEnabled = fullOrder.filter { it in enabledSet }.take(maxTotal)
+            val ensured = if (OpticaCameraMode.LOCKED_MODES.all { it in sanitizedEnabled }) {
+                sanitizedEnabled
+            } else {
+                fullOrder.filter { it in OpticaCameraMode.LOCKED_MODES }
+            }
+            return fullOrder to ensured
+        }
     }
 }

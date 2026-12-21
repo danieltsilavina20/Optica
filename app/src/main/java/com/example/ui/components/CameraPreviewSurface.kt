@@ -60,7 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -87,6 +89,7 @@ import com.example.camera.model.CameraFacingKind
 import com.example.camera.model.CameraSize
 import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
+import com.example.camera.model.SubjectBoxNorm
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -124,6 +127,8 @@ fun CameraPreviewSurface(
     onRegisterSnapshotProvider: ((() -> Bitmap?) -> Unit) = {},
     yuvFallbackBitmap: Bitmap? = null,
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>? = null,
+    trackedSubjectBox: SubjectBoxNorm? = null,
+    subjectTrackingEnabled: Boolean = true,
     portraitApertureFStop: Float = 2.8f,
     liveFocusDistanceNorm: Float = 0.5f,
     liveAfFocused: Boolean = true,
@@ -199,7 +204,7 @@ fun CameraPreviewSurface(
     }
 
     LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode) {
-        if (useSurfaceView || cameraMode == OpticaCameraMode.PORTRAIT) return@LaunchedEffect
+        if (useSurfaceView || cameraMode == OpticaCameraMode.BOKEH) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -409,7 +414,7 @@ fun CameraPreviewSurface(
                             },
                         )
                     }
-                } else if (cameraMode == OpticaCameraMode.PORTRAIT) {
+                } else if (cameraMode == OpticaCameraMode.BOKEH) {
                     val glRenderer = remember(surfaceKey) {
                         PortraitPreviewGLRenderer(
                             mainHandler = mainHandler,
@@ -669,12 +674,14 @@ fun CameraPreviewSurface(
                 ViewfinderGridOverlay(modifier = Modifier.fillMaxSize())
             }
 
-            if (focusReticle != null) {
+            val activeTrackedBox = if (subjectTrackingEnabled) trackedSubjectBox else null
+            if (focusReticle != null || activeTrackedBox != null) {
                 val liveMask = livePortraitMaskFlow?.collectAsState()?.value
                 FocusReticleOverlay(
                     reticle = focusReticle,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    livePortraitMask = if (cameraMode == OpticaCameraMode.PORTRAIT) liveMask else null,
+                    trackedSubjectBox = activeTrackedBox,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    livePortraitMask = if (cameraMode == OpticaCameraMode.BOKEH) liveMask else null,
                     onExposureBiasChange = onFocusExposureBiasChange,
                     onExposureInteraction = onFocusExposureInteraction,
                     modifier = Modifier.fillMaxSize(),
@@ -772,7 +779,8 @@ private fun computeSubjectBoxFraction(mask: LivePortraitMaskFrame?): Pair<Float,
 
 @Composable
 private fun FocusReticleOverlay(
-    reticle: FocusReticleState,
+    reticle: FocusReticleState?,
+    trackedSubjectBox: SubjectBoxNorm?,
     accentColor: Color,
     livePortraitMask: LivePortraitMaskFrame?,
     onExposureBiasChange: (Float) -> Unit,
@@ -780,213 +788,343 @@ private fun FocusReticleOverlay(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    var scaleTarget by remember(reticle.id) { mutableFloatStateOf(1.22f) }
-    var isDraggingEv by remember(reticle.id) { mutableStateOf(false) }
+    val reticleId = reticle?.id ?: -1L
+    var scaleTarget by remember(reticleId) { mutableFloatStateOf(if (reticle != null) 1.14f else 1f) }
+    var isDraggingEv by remember(reticleId) { mutableStateOf(false) }
     val latestOnEv by rememberUpdatedState(onExposureBiasChange)
     val latestOnInteract by rememberUpdatedState(onExposureInteraction)
-    val latestEv by rememberUpdatedState(reticle.exposureBiasEv)
+    val latestEv by rememberUpdatedState(reticle?.exposureBiasEv ?: 0f)
 
-    LaunchedEffect(reticle.id) {
+    LaunchedEffect(reticleId) {
         scaleTarget = 1f
     }
     val scale by animateFloatAsState(
         targetValue = scaleTarget,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
-        label = "leica_focus_frame_scale",
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 300f),
+        label = "soft_focus_frame_scale",
     )
 
-    val subjectFraction = remember(reticle.id, livePortraitMask?.presenceAlpha) {
+    val subjectFraction = remember(reticleId, livePortraitMask?.presenceAlpha) {
         computeSubjectBoxFraction(livePortraitMask)
     }
+
+    // Smoothly track & resize around the subject box when enabled
+    val trackLeft by animateFloatAsState(
+        targetValue = trackedSubjectBox?.left ?: 0.3f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        label = "track_left",
+    )
+    val trackTop by animateFloatAsState(
+        targetValue = trackedSubjectBox?.top ?: 0.3f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        label = "track_top",
+    )
+    val trackRight by animateFloatAsState(
+        targetValue = trackedSubjectBox?.right ?: 0.7f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        label = "track_right",
+    )
+    val trackBottom by animateFloatAsState(
+        targetValue = trackedSubjectBox?.bottom ?: 0.7f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
+        label = "track_bottom",
+    )
 
     BoxWithConstraints(modifier = modifier) {
         val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        val baseW = with(density) {
-            if (subjectFraction != null) {
-                (containerW * subjectFraction.first).coerceIn(112.dp.toPx(), 230.dp.toPx())
-            } else {
-                118.dp.toPx()
+        val useTrackedBounds = trackedSubjectBox != null && (reticle == null || trackedSubjectBox.isFace)
+        val frameLeft: Float
+        val frameTop: Float
+        val frameW: Float
+        val frameH: Float
+        val clampedCx: Float
+        val clampedCy: Float
+
+        if (useTrackedBounds) {
+            val rawW = ((trackRight - trackLeft) * containerW).coerceIn(
+                with(density) { 88.dp.toPx() },
+                containerW * 0.88f,
+            )
+            val rawH = ((trackBottom - trackTop) * containerH).coerceIn(
+                with(density) { 96.dp.toPx() },
+                containerH * 0.82f,
+            )
+            clampedCx = (((trackLeft + trackRight) * 0.5f) * containerW)
+                .coerceIn(rawW * 0.5f + 8f, (containerW - rawW * 0.5f - 8f).coerceAtLeast(rawW * 0.5f + 8f))
+            clampedCy = (((trackTop + trackBottom) * 0.5f) * containerH)
+                .coerceIn(rawH * 0.5f + 8f, (containerH - rawH * 0.5f - 8f).coerceAtLeast(rawH * 0.5f + 8f))
+            frameW = rawW * scale
+            frameH = rawH * scale
+            frameLeft = clampedCx - frameW * 0.5f
+            frameTop = clampedCy - frameH * 0.5f
+        } else {
+            val baseW = with(density) {
+                if (subjectFraction != null) {
+                    (containerW * subjectFraction.first).coerceIn(116.dp.toPx(), 236.dp.toPx())
+                } else {
+                    124.dp.toPx()
+                }
             }
-        }
-        val baseH = with(density) {
-            if (subjectFraction != null) {
-                (containerH * subjectFraction.second).coerceIn(120.dp.toPx(), 260.dp.toPx())
-            } else {
-                118.dp.toPx()
+            val baseH = with(density) {
+                if (subjectFraction != null) {
+                    (containerH * subjectFraction.second).coerceIn(124.dp.toPx(), 264.dp.toPx())
+                } else {
+                    124.dp.toPx()
+                }
             }
+            frameW = baseW * scale
+            frameH = baseH * scale
+            val halfW = frameW * 0.5f
+            val halfH = frameH * 0.5f
+            clampedCx = (reticle?.xPx ?: (containerW * 0.5f)).coerceIn(halfW * 0.55f, containerW - halfW * 0.55f)
+            clampedCy = (reticle?.yPx ?: (containerH * 0.45f)).coerceIn(halfH * 0.55f, containerH - halfH * 0.55f)
+            frameLeft = clampedCx - halfW
+            frameTop = clampedCy - halfH
         }
 
-        val frameW = baseW * scale
-        val frameH = baseH * scale
-        val halfW = frameW / 2f
-        val halfH = frameH / 2f
-        val clampedCx = reticle.xPx.coerceIn(halfW * 0.45f, containerW - halfW * 0.45f)
-        val clampedCy = reticle.yPx.coerceIn(halfH * 0.45f, containerH - halfH * 0.45f)
-
-        val bracketColor = if (reticle.isLocked) Color(0xFFFFEAB5) else Color(0xFFFFFDF7)
-        val centerDotColor = if (reticle.isLocked) accentColor else bracketColor.copy(alpha = 0.85f)
+        val isLocked = reticle?.isLocked == true || (useTrackedBounds && trackedSubjectBox != null)
+        // Soft, understated Leica ivory / champagne tones (never harsh or neon)
+        val bracketColor = if (isLocked) {
+            accentColor.copy(alpha = 0.86f)
+        } else {
+            Color(0xFFECE9E2).copy(alpha = 0.80f)
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val left = clampedCx - halfW
-            val top = clampedCy - halfH
-            val right = clampedCx + halfW
-            val bottom = clampedCy + halfH
-            val armLen = minOf(frameW, frameH) * 0.24f
-            val stroke = 2.0.dp.toPx()
-            val shadowStroke = 3.6.dp.toPx()
-            val shadowColor = Color.Black.copy(alpha = 0.42f)
+            val right = frameLeft + frameW
+            val bottom = frameTop + frameH
+            val cornerR = (minOf(frameW, frameH) * 0.14f).coerceIn(10.dp.toPx(), 20.dp.toPx())
+            val armLen = (minOf(frameW, frameH) * 0.22f).coerceIn(16.dp.toPx(), 34.dp.toPx())
+            val softStroke = 1.5.dp.toPx()
+            val shadowStroke = 2.8.dp.toPx()
+            val shadowColor = Color.Black.copy(alpha = 0.24f)
 
-            // Subtle luminous inner frame sheen giving the bright Leica viewfinder lock sensation
-            drawRect(
-                color = Color.White.copy(alpha = if (reticle.isLocked) 0.085f else 0.045f),
-                topLeft = Offset(left, top),
-                size = androidx.compose.ui.geometry.Size(frameW, frameH),
+            // Whisper-soft translucent rounded wash around the subject
+            drawRoundRect(
+                color = Color(0xFFECE9E2).copy(alpha = if (isLocked) 0.045f else 0.025f),
+                topLeft = Offset(frameLeft, frameTop),
+                size = Size(frameW, frameH),
+                cornerRadius = CornerRadius(cornerR, cornerR),
             )
 
-            // Soft outer glow border when locked
-            drawRect(
-                color = bracketColor.copy(alpha = if (reticle.isLocked) 0.24f else 0.14f),
-                topLeft = Offset(left, top),
-                size = androidx.compose.ui.geometry.Size(frameW, frameH),
-                style = Stroke(width = 0.8.dp.toPx()),
+            // Very delicate outer hairline frame so the whole subject contour feels embraced
+            drawRoundRect(
+                color = bracketColor.copy(alpha = 0.22f),
+                topLeft = Offset(frameLeft, frameTop),
+                size = Size(frameW, frameH),
+                cornerRadius = CornerRadius(cornerR, cornerR),
+                style = Stroke(width = 0.75.dp.toPx()),
             )
 
-            // Helper to draw crisp machined L-shaped Leica corner brackets
-            fun drawCorner(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
-                drawLine(shadowColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = shadowStroke, cap = StrokeCap.Square)
-                drawLine(shadowColor, Offset(x2, y2), Offset(x3, y3), strokeWidth = shadowStroke, cap = StrokeCap.Square)
-                drawLine(bracketColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = stroke, cap = StrokeCap.Square)
-                drawLine(bracketColor, Offset(x2, y2), Offset(x3, y3), strokeWidth = stroke, cap = StrokeCap.Square)
+            // Soft rounded L-shaped corner brackets hugging the subject
+            fun drawSoftCornerArc(
+                startAngle: Float,
+                arcLeft: Float,
+                arcTop: Float,
+                line1Start: Offset,
+                line1End: Offset,
+                line2Start: Offset,
+                line2End: Offset,
+            ) {
+                val arcSize = Size(cornerR * 2f, cornerR * 2f)
+                drawArc(
+                    color = shadowColor,
+                    startAngle = startAngle,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(arcLeft, arcTop),
+                    size = arcSize,
+                    style = Stroke(width = shadowStroke, cap = StrokeCap.Round),
+                )
+                drawLine(shadowColor, line1Start, line1End, strokeWidth = shadowStroke, cap = StrokeCap.Round)
+                drawLine(shadowColor, line2Start, line2End, strokeWidth = shadowStroke, cap = StrokeCap.Round)
+
+                drawArc(
+                    color = bracketColor,
+                    startAngle = startAngle,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(arcLeft, arcTop),
+                    size = arcSize,
+                    style = Stroke(width = softStroke, cap = StrokeCap.Round),
+                )
+                drawLine(bracketColor, line1Start, line1End, strokeWidth = softStroke, cap = StrokeCap.Round)
+                drawLine(bracketColor, line2Start, line2End, strokeWidth = softStroke, cap = StrokeCap.Round)
             }
 
-            drawCorner(left + armLen, top, left, top, left, top + armLen)
-            drawCorner(right - armLen, top, right, top, right, top + armLen)
-            drawCorner(left + armLen, bottom, left, bottom, left, bottom - armLen)
-            drawCorner(right - armLen, bottom, right, bottom, right, bottom - armLen)
+            // Top-left
+            drawSoftCornerArc(
+                startAngle = 180f,
+                arcLeft = frameLeft,
+                arcTop = frameTop,
+                line1Start = Offset(frameLeft + cornerR, frameTop),
+                line1End = Offset(frameLeft + cornerR + armLen, frameTop),
+                line2Start = Offset(frameLeft, frameTop + cornerR),
+                line2End = Offset(frameLeft, frameTop + cornerR + armLen),
+            )
+            // Top-right
+            drawSoftCornerArc(
+                startAngle = 270f,
+                arcLeft = right - cornerR * 2f,
+                arcTop = frameTop,
+                line1Start = Offset(right - cornerR - armLen, frameTop),
+                line1End = Offset(right - cornerR, frameTop),
+                line2Start = Offset(right, frameTop + cornerR),
+                line2End = Offset(right, frameTop + cornerR + armLen),
+            )
+            // Bottom-left
+            drawSoftCornerArc(
+                startAngle = 90f,
+                arcLeft = frameLeft,
+                arcTop = bottom - cornerR * 2f,
+                line1Start = Offset(frameLeft + cornerR, bottom),
+                line1End = Offset(frameLeft + cornerR + armLen, bottom),
+                line2Start = Offset(frameLeft, bottom - cornerR - armLen),
+                line2End = Offset(frameLeft, bottom - cornerR),
+            )
+            // Bottom-right
+            drawSoftCornerArc(
+                startAngle = 0f,
+                arcLeft = right - cornerR * 2f,
+                arcTop = bottom - cornerR * 2f,
+                line1Start = Offset(right - cornerR - armLen, bottom),
+                line1End = Offset(right - cornerR, bottom),
+                line2Start = Offset(right, bottom - cornerR - armLen),
+                line2End = Offset(right, bottom - cornerR),
+            )
 
-            // Delicate center crosshair & luminous Leica lock dot
-            val cross = 7.dp.toPx()
-            val crossGap = 4.dp.toPx()
-            val crossColor = bracketColor.copy(alpha = 0.82f)
-            drawLine(crossColor, Offset(clampedCx - crossGap - cross, clampedCy), Offset(clampedCx - crossGap, clampedCy), 1.dp.toPx())
-            drawLine(crossColor, Offset(clampedCx + crossGap, clampedCy), Offset(clampedCx + crossGap + cross, clampedCy), 1.dp.toPx())
-            drawLine(crossColor, Offset(clampedCx, clampedCy - crossGap - cross), Offset(clampedCx, clampedCy - crossGap), 1.dp.toPx())
-            drawLine(crossColor, Offset(clampedCx, clampedCy + crossGap), Offset(clampedCx, clampedCy + crossGap + cross), 1.dp.toPx())
-            drawCircle(color = centerDotColor, radius = 2.4.dp.toPx(), center = Offset(clampedCx, clampedCy))
+            // Subtle center dot only on manual tap focus
+            if (reticle != null && !useTrackedBounds) {
+                drawCircle(
+                    color = bracketColor.copy(alpha = 0.72f),
+                    radius = 2.1.dp.toPx(),
+                    center = Offset(clampedCx, clampedCy),
+                )
+            }
         }
 
-        // Adjacent MIUI / Leica Vertical Sun Exposure (EV) Slider
-        val trackHeightDp = 128.dp
-        val trackHeightPx = with(density) { trackHeightDp.toPx() }
-        val sliderOffsetPx = with(density) { 18.dp.toPx() }
-        val sliderWidthPx = with(density) { 48.dp.toPx() }
-        val placeLeft = clampedCx + halfW + sliderOffsetPx + sliderWidthPx > containerW
-        val sliderX = if (placeLeft) {
-            (clampedCx - halfW - sliderOffsetPx - sliderWidthPx).coerceAtLeast(with(density) { 6.dp.toPx() })
-        } else {
-            (clampedCx + halfW + sliderOffsetPx).coerceAtMost(containerW - sliderWidthPx - with(density) { 6.dp.toPx() })
-        }
-        val sliderTopY = (clampedCy - trackHeightPx / 2f)
-            .coerceIn(with(density) { 80.dp.toPx() }, (containerH - trackHeightPx - with(density) { 180.dp.toPx() }).coerceAtLeast(with(density) { 80.dp.toPx() }))
+        // Adjacent MIUI / Leica Vertical Sun Exposure (EV) Slider (shown when user tapped to focus)
+        if (reticle != null) {
+            val halfW = frameW * 0.5f
+            val trackHeightDp = 128.dp
+            val trackHeightPx = with(density) { trackHeightDp.toPx() }
+            val sliderOffsetPx = with(density) { 16.dp.toPx() }
+            val sliderWidthPx = with(density) { 48.dp.toPx() }
+            val placeLeft = clampedCx + halfW + sliderOffsetPx + sliderWidthPx > containerW
+            val sliderX = if (placeLeft) {
+                (clampedCx - halfW - sliderOffsetPx - sliderWidthPx).coerceAtLeast(with(density) { 6.dp.toPx() })
+            } else {
+                (clampedCx + halfW + sliderOffsetPx).coerceAtMost(containerW - sliderWidthPx - with(density) { 6.dp.toPx() })
+            }
+            val sliderTopY = (clampedCy - trackHeightPx / 2f)
+                .coerceIn(
+                    with(density) { 80.dp.toPx() },
+                    (containerH - trackHeightPx - with(density) { 180.dp.toPx() }).coerceAtLeast(with(density) { 80.dp.toPx() }),
+                )
 
-        val evNorm = ((-reticle.exposureBiasEv + 2.0f) / 4.0f).coerceIn(0f, 1f) // top = +2.0 EV (brighter)
-        val sunColor = if (isDraggingEv || abs(reticle.exposureBiasEv) > 0.05f) Color(0xFFFFE599) else Color(0xFFFFFDF7)
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(sliderX.roundToInt(), sliderTopY.roundToInt()) }
-                .width(48.dp)
-                .height(trackHeightDp)
-                .pointerInput(reticle.id) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isDraggingEv = true
-                            latestOnInteract()
-                        },
-                        onDragEnd = { isDraggingEv = false },
-                        onDragCancel = { isDraggingEv = false },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val deltaEv = (-dragAmount / trackHeightPx) * 4.0f
-                            latestOnEv((latestEv + deltaEv).coerceIn(-2.0f, 2.0f))
-                        },
-                    )
-                },
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val padY = 12.dp.toPx()
-                val usableH = size.height - padY * 2f
-                val sunY = padY + evNorm * usableH
-                val gap = 14.dp.toPx()
-
-                if (sunY - gap > padY) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.35f),
-                        start = Offset(cx + 0.6f, padY),
-                        end = Offset(cx + 0.6f, sunY - gap),
-                        strokeWidth = 2.4.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = sunColor.copy(alpha = 0.72f),
-                        start = Offset(cx, padY),
-                        end = Offset(cx, sunY - gap),
-                        strokeWidth = 1.4.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-                if (sunY + gap < size.height - padY) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.35f),
-                        start = Offset(cx + 0.6f, sunY + gap),
-                        end = Offset(cx + 0.6f, size.height - padY),
-                        strokeWidth = 2.4.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.44f),
-                        start = Offset(cx, sunY + gap),
-                        end = Offset(cx, size.height - padY),
-                        strokeWidth = 1.2.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
+            val evNorm = ((-reticle.exposureBiasEv + 2.0f) / 4.0f).coerceIn(0f, 1f)
+            val sunColor = if (isDraggingEv || abs(reticle.exposureBiasEv) > 0.05f) {
+                accentColor.copy(alpha = 0.94f)
+            } else {
+                Color(0xFFECE9E2).copy(alpha = 0.90f)
             }
 
-            val padYPx = with(density) { 12.dp.toPx() }
-            val usableHPx = trackHeightPx - padYPx * 2f
-            val sunOffsetY = padYPx + evNorm * usableHPx - with(density) { 11.dp.toPx() }
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(0, sunOffsetY.roundToInt()) }
-                    .size(22.dp),
-                contentAlignment = Alignment.Center,
+                    .offset { IntOffset(sliderX.roundToInt(), sliderTopY.roundToInt()) }
+                    .width(48.dp)
+                    .height(trackHeightDp)
+                    .pointerInput(reticle.id) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                isDraggingEv = true
+                                latestOnInteract()
+                            },
+                            onDragEnd = { isDraggingEv = false },
+                            onDragCancel = { isDraggingEv = false },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val deltaEv = (-dragAmount / trackHeightPx) * 4.0f
+                                latestOnEv((latestEv + deltaEv).coerceIn(-2.0f, 2.0f))
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.WbSunny,
-                    contentDescription = "Luminosité exposition",
-                    tint = sunColor,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val padY = 12.dp.toPx()
+                    val usableH = size.height - padY * 2f
+                    val sunY = padY + evNorm * usableH
+                    val gap = 14.dp.toPx()
 
-            if (isDraggingEv || abs(reticle.exposureBiasEv) >= 0.08f) {
-                val sign = if (reticle.exposureBiasEv > 0f) "+" else ""
-                Text(
-                    text = String.format(Locale.US, "%s%.1f", sign, reticle.exposureBiasEv),
-                    color = sunColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(
-                        fontFeatureSettings = "tnum",
-                        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 4f),
-                    ),
-                    modifier = Modifier.offset(y = (-16).dp),
-                )
+                    if (sunY - gap > padY) {
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.28f),
+                            start = Offset(cx + 0.6f, padY),
+                            end = Offset(cx + 0.6f, sunY - gap),
+                            strokeWidth = 2.0.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = sunColor.copy(alpha = 0.68f),
+                            start = Offset(cx, padY),
+                            end = Offset(cx, sunY - gap),
+                            strokeWidth = 1.3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    if (sunY + gap < size.height - padY) {
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.28f),
+                            start = Offset(cx + 0.6f, sunY + gap),
+                            end = Offset(cx + 0.6f, size.height - padY),
+                            strokeWidth = 2.0.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.38f),
+                            start = Offset(cx, sunY + gap),
+                            end = Offset(cx, size.height - padY),
+                            strokeWidth = 1.1.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+
+                val padYPx = with(density) { 12.dp.toPx() }
+                val usableHPx = trackHeightPx - padYPx * 2f
+                val sunOffsetY = padYPx + evNorm * usableHPx - with(density) { 11.dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(0, sunOffsetY.roundToInt()) }
+                        .size(22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WbSunny,
+                        contentDescription = "Luminosité exposition",
+                        tint = sunColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                if (isDraggingEv || abs(reticle.exposureBiasEv) >= 0.08f) {
+                    val sign = if (reticle.exposureBiasEv > 0f) "+" else ""
+                    Text(
+                        text = String.format(Locale.US, "%s%.1f", sign, reticle.exposureBiasEv),
+                        color = sunColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1f), 4f),
+                        ),
+                        modifier = Modifier.offset(y = (-16).dp),
+                    )
+                }
             }
         }
     }

@@ -15,13 +15,13 @@ PAGE_H = 841.89  # A4 height in pt
 MARGIN_X = 42.0
 CONTENT_W = PAGE_W - 2 * MARGIN_X
 
-# Leica Editorial Palette (0.0 - 1.0 RGB)
-C_OBSIDIAN = (0.055, 0.055, 0.063)   # #0E0E10
-C_DARK_CARD = (0.098, 0.098, 0.110)  # #19191C
-C_RED = (0.851, 0.169, 0.141)        # #D92B24 (Leica Vermilion)
+# Softened Leica Editorial Palette (0.0 - 1.0 RGB)
+C_OBSIDIAN = (0.063, 0.063, 0.071)   # #101012
+C_DARK_CARD = (0.082, 0.082, 0.094)  # #151518
+C_RED = (0.761, 0.357, 0.329)        # #C25B54 (Soft Cinnabar Red)
 C_INK = (0.086, 0.086, 0.094)        # #161618
 C_MUTED = (0.373, 0.365, 0.345)      # #5F5D58
-C_LIGHT_INK = (0.953, 0.945, 0.925)  # #F3F1EC
+C_LIGHT_INK = (0.925, 0.914, 0.886)  # #ECE9E2
 C_SILVER = (0.640, 0.625, 0.596)     # #A3A098
 C_PARCHMENT = (0.961, 0.953, 0.937)  # #F5F3EF
 C_WHITE = (1.0, 1.0, 1.0)
@@ -244,8 +244,8 @@ def build_pages() -> List[PageBuilder]:
         MARGIN_X,
         154.0,
         "Documentation complète permettant de compiler, installer et reproduire une application caméra "
-        "autonome inspirée de Leica : APK standard installable sans Magisk, transitions de zoom continu "
-        "par mise au point naturelle (rack-focus), moteur Portrait/Bokeh sans halo hors-ligne et tiroir de modes épuré.",
+        "autonome inspirée de Leica : APK standard installable sans Magisk, zoom continu par rack-focus, "
+        "séparation Bokeh (optique live) / Portrait (100 % optique + GCam), suivi du sujet et modes 3+5.",
         max_w=CONTENT_W,
         size=9.2,
         leading=13.6,
@@ -324,7 +324,7 @@ def build_pages() -> List[PageBuilder]:
         ("ID 4", "Macro 2 MP (f/2.4)", "0.4x – 0.52x", "Gros plan optique court ; seuil d'entrée 0.48x, sortie 0.52x."),
         ("ID 3", "Ultra grand-angle 20 MP", "0.6x – 0.99x", "Champ large ; transition naturelle vers 1x à 0.99x."),
         ("ID 0", "Principal 108 MP (OIS)", "1.0x – 2.02x", "Binning 27 MP, HDR+, Nuit C++20/NEON & vidéo principale."),
-        ("ID 2", "Téléobjectif 12 MP 2x", "2.0x – 5.05x", "Focale 50 mm f/2.0 idéale pour le mode Portrait naturel."),
+        ("ID 2", "Téléobjectif 12 MP 2x", "2.0x – 5.05x", "Focale 50 mm f/2.0 idéale pour Bokeh et Portrait optique."),
         ("ID 5", "Périscope 5x OIS", "5.0x – 50x", "Profil OPMODE_61444_LMC + repli OPMODE_61448 / 32776 / 32769."),
         ("ID 1", "Caméra frontale 32 MP", "1.0x Selfie", "Portrait frontal sans flash écran intrusif et segmentation live."),
     ]
@@ -478,9 +478,9 @@ def build_pages() -> List[PageBuilder]:
     p2.draw_footer()
     pages.append(p2)
 
-    # ── PAGE 3: Moteur Portrait / Bokeh haute fidélité (Live & Still) ────────────
+    # ── PAGE 3: Moteur Bokeh live & Portrait 100 % optique (GCam) ───────────────
     p3 = PageBuilder(3, total)
-    y = p3.draw_header_band("MOTEUR PORTRAIT & BOKEH SANS HALO")
+    y = p3.draw_header_band("MODES BOKEH, PORTRAIT GCAM & STABILITÉ")
 
     y = p3.section_header(y, "06", "Correction complète des contours & halos (Live GLES)")
     y = p3.paragraph(
@@ -509,12 +509,12 @@ def build_pages() -> List[PageBuilder]:
         y += 49.0
 
     y += 8.0
-    y = p3.section_header(y, "07", "Capture haute précision (StillBokehGLRenderer & masque)")
+    y = p3.section_header(y, "07", "Portrait 100 % optique & stabilité AI Cam / 108 MP")
     y = p3.paragraph(
         MARGIN_X,
         y,
-        "Au déclenchement en pleine résolution, deux corrections majeures garantissent un rendu photographique "
-        "crédible et nettement plus rapide sur Snapdragon 730G :",
+        "Le mode Bokeh remplace l'ancien Portrait avec flou optique en direct (sans éditeur post-capture). "
+        "Le nouveau mode Portrait n'applique aucun flou synthétique : toute la puissance sert au rendu photo GCam :",
         max_w=CONTENT_W,
         size=9.1,
         leading=13.5,
@@ -522,10 +522,10 @@ def build_pages() -> List[PageBuilder]:
     y += 8.0
 
     still_fixes = [
-        ("Passe nearBlurFbo dédiée", "L'ancien code reliait par erreur l'arrière-plan net en guise de flou proche (uNearBlurTex), créant un halo net autour des épaules. Une vraie passe disque (rayon = 0.34 x discRadiusPx, borné 1.2 à 8.5 px, bloomGain = 0.0) supprime ce défaut."),
-        ("Isolation BG_ISO_FS adoucie", "Élargissement de la transition ES3/ES2 de smoothstep(0.06, 0.30) vers smoothstep(0.12, 0.56) pour une fusion progressive du sujet sur l'arrière-plan."),
-        ("Vignettage uniforme sans rupture", "Application continue du vignettage optique sur toute l'image au lieu d'une activation conditionnelle au seuil coc <= 0.015."),
-        ("Comblement des trous en basse résolution", "Dans PortraitBokehProcessor.kt, fillInteriorSubjectHoles() s'exécute sur rawBuffer avant le suréchantillonnage (~25x plus rapide) et le seuil dur >= 0.86f est remplacé par un smoothStep continu."),
+        ("GcamPortraitPostProcessor.kt", "Traitement purement optique : relèvement adaptatif des ombres, roulement doux des hautes lumières, débruitage luminance préservant les contours, micro-contraste naturel, teintes peau équilibrées et vignettage discret."),
+        ("AI Cam séquentiel & anti-crash", "Exécution séquentielle des détecteurs ML Kit (plus de concurrence parallèle) avec coupe-circuits individuels et copie de bitmap dédiée pour éviter toute race condition sur ROM custom."),
+        ("108 MP sécurisé mémoire", "Capture rafale bornée à 2 images, ImageReader réduit à 2 buffers et mise à l'échelle dynamique (9024/7200 px) avec repli RGB_565 pour empêcher l'OOM kill sur Snapdragon 730G."),
+        ("Sessions HAL tolérantes", "Repli automatique sans flux d'analyse secondaire et sessionParameters = null si le HAL Camera2 de la ROM rejette la configuration étendue."),
     ]
     for title, desc in still_fixes:
         p3.circle(MARGIN_X + 4.0, y - 3.0, 2.2, fill=C_OBSIDIAN)
@@ -569,9 +569,9 @@ def build_pages() -> List[PageBuilder]:
     y = p4.paragraph(
         MARGIN_X,
         y,
-        "L'interface privilégie la retenue : fond noir obsidienne mat (#0A0A0B), encre blanc-argent chaud "
-        "(#F3F1EC), gris titane (#9A9790), filets fins 0.5 dp et accent rouge vermillon Leica (#D92B24) réservé "
-        "aux indicateurs actifs essentiels. Le mode sombre est activé par défaut.",
+        "L'interface privilégie des teintes douces et reposantes : charbon mat (#101012), ivoire adouci "
+        "(#ECE9E2), pierre chaude (#9E9A92), rouge cinabre atténué (#C25B54) et laiton champagne (#C9A96E). "
+        "Le mode sombre est activé par défaut sans aucune saturation agressive.",
         max_w=CONTENT_W,
         size=9.1,
         leading=13.5,
@@ -579,10 +579,10 @@ def build_pages() -> List[PageBuilder]:
     y += 8.0
 
     ui_cards = [
-        ("Barre inférieure extensible", "Tirer vers le haut étire directement la barre des modes de base (Portrait, Photo, Vidéo) pour révéler les autres modes dans le même style Leica, sans tiroir séparé."),
+        ("Barre 3+5 réordonnable", "Seuls Photo et Vidéo sont fixes. Tous les autres modes (Bokeh, Portrait, Nuit, AI Cam, 108 MP) s'activent et se réordonnent : max 3 sur la barre principale et 5 dans le tiroir étiré."),
         ("Molette zoom Leica animée", "Arc gradué à 72 repères usinés, équivalences 35 mm (14/24/50/120 mm), ressort fluide et retour haptique. Ouverture par défaut sur l'objectif principal 1x."),
-        ("Cadre de mise au point Leica", "Grand cadre lumineux à équerres s'adaptant au sujet en Portrait, accompagné du curseur vertical de luminosité solaire (EV réel -2.0 à +2.0)."),
-        ("Export PDF & personnalisation", "Section MODES DE L'APPAREIL dans Paramètres (min. 2 modes, Photo verrouillé) et export A4 local via GUIDE & DIAGNOSTIC > Exporter le guide PDF."),
+        ("Cadre souple & suivi sujet", "Équerres arrondies fines entourant le sujet détecté, animées en position et en taille selon la perspective. Interrupteur Suivi du sujet dans les Paramètres + curseur solaire EV."),
+        ("Export PDF sans éditeur flou", "Le réglage de flou après capture est retiré pour des clichés propres et immédiats. Export du guide A4 local via GUIDE & DIAGNOSTIC > Exporter le guide PDF."),
     ]
     cw = (CONTENT_W - 12.0) / 2.0
     for i, (t, d) in enumerate(ui_cards):
@@ -621,15 +621,15 @@ def build_pages() -> List[PageBuilder]:
 
     y = p4.section_header(y + 4.0, "11", "Fichiers clés du dépôt & checklist de validation")
     files_list = [
-        ("app/src/main/java/com/example/ui/theme/{Color,Theme}.kt", "Palette Leica obsidienne / parchemin clair & typographie."),
-        ("app/src/main/java/com/example/camera/model/CameraModels.kt", "DEFAULT_MINIMAL_MODES, descriptions & réglages utilisateur."),
-        ("app/src/main/java/com/example/camera/OpticaPreferencesRepository.kt", "Persistance DataStore de KEY_ENABLED_MODES & sanitizeEnabledModes."),
-        ("app/src/main/java/com/example/ui/components/CameraPreviewSurface.kt", "Transition rack-focus (API 31+ Modifier.blur & fallback API 24-30)."),
-        ("app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt", "Dual-Kawase linéaire prémultiplié ES3/ES2 & vignettage Summilux."),
-        ("app/src/main/java/com/example/camera/StillBokehGLRenderer.kt", "Passe nearBlurFbo corrigée & isolation douce BG_ISO_FS."),
-        ("app/src/main/java/com/example/camera/PortraitBokehProcessor.kt", "Comblement rapide des trous sur rawBuffer basse résolution."),
-        ("app/src/main/java/com/example/ui/components/OpticaSettingsScreen.kt", "Interface Paramètres Leica, toggles de modes & export PDF."),
-        ("app/src/main/java/com/example/camera/OpticaPdfGuideExporter.kt", "Export A4 natif via Android PdfDocument + FileProvider."),
+        ("app/src/main/java/com/example/ui/theme/{Color,Theme}.kt", "Palette Leica douce (charbon mat, ivoire, cinabre adouci)."),
+        ("app/src/main/java/com/example/camera/model/CameraModels.kt", "BOKEH/PORTRAIT, MAX_PRIMARY/SECONDARY (3+5) & SubjectBoxNorm."),
+        ("app/src/main/java/com/example/camera/OpticaPreferencesRepository.kt", "Ordre/activation des modes (Photo/Vidéo fixes) & suivi sujet."),
+        ("app/src/main/java/com/example/camera/GcamPortraitPostProcessor.kt", "Traitement GCam purement optique pour le mode Portrait."),
+        ("app/src/main/java/com/example/camera/AiCamAnalyzer.kt", "Pipeline ML Kit séquentiel avec coupe-circuits anti-crash."),
+        ("app/src/main/java/com/example/camera/MediaStorageHelper.kt", "Reconstruction 108 MP sécurisée mémoire (OOM guards)."),
+        ("app/src/main/java/com/example/ui/components/CameraPreviewSurface.kt", "Rack-focus continu & cadre de suivi sujet arrondi souple."),
+        ("app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt", "Dual-Kawase linéaire prémultiplié ES3/ES2 (mode Bokeh)."),
+        ("app/src/main/java/com/example/ui/components/OpticaSettingsScreen.kt", "Paramètres 3+5 réordonnables, suivi du sujet & export PDF."),
         ("scripts/generate_guide_pdf.py", "Générateur Python 3 autonome (zéro dépendance externe)."),
     ]
     for r_idx, (path_txt, desc) in enumerate(files_list):

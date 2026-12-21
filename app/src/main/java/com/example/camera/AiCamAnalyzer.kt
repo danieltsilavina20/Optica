@@ -17,8 +17,6 @@ import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.SegmentationMask
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -49,33 +47,62 @@ data class AiScenePixelMetrics(
  */
 class AiCamAnalyzer {
 
-    private val labeler: ImageLabeler by lazy {
-        val options = ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(0.45f)
-            .build()
-        ImageLabeling.getClient(options)
-    }
+    @Volatile private var labelerInstance: ImageLabeler? = null
+    @Volatile private var faceDetectorInstance: FaceDetector? = null
+    @Volatile private var segmenterInstance: Segmenter? = null
 
-    private val faceDetector: FaceDetector by lazy {
-        val options = FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-            .setMinFaceSize(0.05f)
-            .build()
-        FaceDetection.getClient(options)
-    }
-
-    private val selfieSegmenter: Segmenter by lazy {
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
-            .enableRawSizeMask()
-            .build()
-        Segmentation.getClient(options)
-    }
+    @Volatile private var labelerDisabled: Boolean = false
+    @Volatile private var faceDisabled: Boolean = false
+    @Volatile private var segDisabled: Boolean = false
 
     private var currentStable = AiCamDetectionState()
     private var candidateScene: AiCamScene? = null
     private var candidateStreak: Int = 0
+
+    private fun getLabeler(): ImageLabeler? {
+        if (labelerDisabled) return null
+        labelerInstance?.let { return it }
+        return try {
+            val options = ImageLabelerOptions.Builder()
+                .setConfidenceThreshold(0.45f)
+                .build()
+            ImageLabeling.getClient(options).also { labelerInstance = it }
+        } catch (_: Throwable) {
+            labelerDisabled = true
+            null
+        }
+    }
+
+    private fun getFaceDetector(): FaceDetector? {
+        if (faceDisabled) return null
+        faceDetectorInstance?.let { return it }
+        return try {
+            val options = FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                .setMinFaceSize(0.05f)
+                .build()
+            FaceDetection.getClient(options).also { faceDetectorInstance = it }
+        } catch (_: Throwable) {
+            faceDisabled = true
+            null
+        }
+    }
+
+    private fun getSegmenter(): Segmenter? {
+        if (segDisabled) return null
+        segmenterInstance?.let { return it }
+        return try {
+            val options = SelfieSegmenterOptions.Builder()
+                .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+                .enableRawSizeMask()
+                .build()
+            Segmentation.getClient(options).also { segmenterInstance = it }
+        } catch (_: Throwable) {
+            segDisabled = true
+            null
+        }
+    }
 
     suspend fun analyzeFrame(
         bitmap: Bitmap,
@@ -85,16 +112,81 @@ class AiCamAnalyzer {
         minFocusDistance: Float,
         activeLensId: String?,
     ): AiCamDetectionState {
-        val raw = runCatching {
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val (labels, faces, segMask, metrics) = coroutineScope {
-                val labelDeferred = async { runCatching { awaitLabels(image) }.getOrDefault(emptyList()) }
-                val faceDeferred = async { runCatching { awaitFaces(image) }.getOrDefault(emptyList()) }
-                val segDeferred = async { runCatching { awaitSegmentation(image) }.getOrNull() }
-                val metricsDeferred = async { runCatching { computePixelMetrics(bitmap) }.getOrNull() }
-                Tuple4(labelDeferred.await(), faceDeferred.await(), segDeferred.await(), metricsDeferred.await())
+        if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return currentStable
+        val raw = try {
+            // Fast pixel metrics first (no ML Kit overhead)
+            val metrics = try {
+                computePixelMetrics(bitmap)
+            } catch (_: Throwable) {
+                null
             }
-            val (hasSilhouette, silhouetteConf) = segMask?.let { validateHumanSilhouette(it) } ?: (false to 0f)
+
+            // Build InputImage only if at least one ML Kit client is active
+            val hasAnyMl = !faceDisabled || !segDisabled || !labelerDisabled
+            val image = if (hasAnyMl) {
+                try {
+                    InputImage.fromBitmap(bitmap, 0)
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
+                null
+            }
+
+            // Execute sequentially so ML Kit / TFLite never races on the same Bitmap or spikes native RAM on 730G
+            val faces = if (image != null) {
+                val client = getFaceDetector()
+                if (client != null) {
+                    try {
+                        awaitFaces(client, image)
+                    } catch (_: Throwable) {
+                        faceDisabled = true
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
+            val segMask = if (image != null && faces.isEmpty()) {
+                val client = getSegmenter()
+                if (client != null) {
+                    try {
+                        awaitSegmentation(client, image)
+                    } catch (_: Throwable) {
+                        segDisabled = true
+                        null
+                    }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+
+            val labels = if (image != null && faces.isEmpty()) {
+                val client = getLabeler()
+                if (client != null) {
+                    try {
+                        awaitLabels(client, image)
+                    } catch (_: Throwable) {
+                        labelerDisabled = true
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
+            val (hasSilhouette, silhouetteConf) = try {
+                segMask?.let { validateHumanSilhouette(it) } ?: (false to 0f)
+            } catch (_: Throwable) {
+                false to 0f
+            }
             val eyeNorm = extractEyeFocusNorm(faces, bitmap.width, bitmap.height)
             classifyDetection(
                 labels = labels,
@@ -109,13 +201,11 @@ class AiCamAnalyzer {
                 activeLensId = activeLensId,
                 pixelMetrics = metrics,
             )
-        }.getOrElse {
+        } catch (_: Throwable) {
             currentStable
         }
         return stabilize(raw)
     }
-
-    private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     private fun computePixelMetrics(bitmap: Bitmap): AiScenePixelMetrics {
         if (OpticaNativeEngine.isDetailLoaded) {
@@ -181,15 +271,18 @@ class AiCamAnalyzer {
     }
 
     fun close() {
-        runCatching { labeler.close() }
-        runCatching { faceDetector.close() }
-        runCatching { selfieSegmenter.close() }
+        runCatching { labelerInstance?.close() }
+        runCatching { faceDetectorInstance?.close() }
+        runCatching { segmenterInstance?.close() }
+        labelerInstance = null
+        faceDetectorInstance = null
+        segmenterInstance = null
         reset()
     }
 
-    private suspend fun awaitLabels(image: InputImage): List<Pair<String, Float>> =
+    private suspend fun awaitLabels(client: ImageLabeler, image: InputImage): List<Pair<String, Float>> =
         suspendCancellableCoroutine { cont ->
-            labeler.process(image)
+            client.process(image)
                 .addOnSuccessListener { list ->
                     if (cont.isActive) {
                         cont.resume(list.map { it.text to it.confidence })
@@ -200,9 +293,9 @@ class AiCamAnalyzer {
                 }
         }
 
-    private suspend fun awaitFaces(image: InputImage): List<Face> =
+    private suspend fun awaitFaces(client: FaceDetector, image: InputImage): List<Face> =
         suspendCancellableCoroutine { cont ->
-            faceDetector.process(image)
+            client.process(image)
                 .addOnSuccessListener { faces ->
                     if (cont.isActive) cont.resume(faces)
                 }
@@ -211,9 +304,9 @@ class AiCamAnalyzer {
                 }
         }
 
-    private suspend fun awaitSegmentation(image: InputImage): SegmentationMask =
+    private suspend fun awaitSegmentation(client: Segmenter, image: InputImage): SegmentationMask =
         suspendCancellableCoroutine { cont ->
-            selfieSegmenter.process(image)
+            client.process(image)
                 .addOnSuccessListener { mask ->
                     if (cont.isActive) cont.resume(mask)
                 }

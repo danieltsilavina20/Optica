@@ -966,7 +966,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeConvertYuvToAnalysisBitmap(
     jboolean mirror_horizontally,
     jobject dst_bitmap
 ) {
-    if (!y_buf || !u_buf || !v_buf || !dst_bitmap || src_w <= 0 || src_h <= 0) return JNI_FALSE;
+    if (!y_buf || !u_buf || !v_buf || !dst_bitmap || src_w < 2 || src_h < 2) return JNI_FALSE;
 
     const auto* y_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(y_buf));
     const auto* u_ptr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(u_buf));

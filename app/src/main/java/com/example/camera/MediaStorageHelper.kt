@@ -309,45 +309,71 @@ object MediaStorageHelper {
     ): Bitmap? {
         if (burstJpegs.isEmpty()) return null
 
-        if (OpticaNativeEngine.isMfsrLoaded && burstJpegs.size >= 2) {
-            val handle = OpticaNativeEngine.createMfsrSession()
+        val safeBurst = if (burstJpegs.size > 2) burstJpegs.take(2) else burstJpegs
+
+        if (OpticaNativeEngine.isMfsrLoaded && safeBurst.size >= 2) {
+            val handle = runCatching { OpticaNativeEngine.createMfsrSession() }.getOrDefault(0L)
             if (handle > 0L) {
                 var baseW = 0
                 var baseH = 0
                 try {
-                    for (bytes in burstJpegs) {
-                        val bmp = decodeOrientedBitmap(bytes, rotationDegrees, preferRgb565 = true) ?: continue
+                    for (bytes in safeBurst) {
+                        val bmp = try {
+                            decodeOrientedBitmap(bytes, rotationDegrees, preferRgb565 = true)
+                        } catch (_: OutOfMemoryError) {
+                            null
+                        } ?: continue
                         if (baseW == 0) {
                             baseW = bmp.width
                             baseH = bmp.height
                         }
                         if (bmp.width == baseW && bmp.height == baseH) {
-                            OpticaNativeEngine.pushMfsrFrame(handle, bmp)
+                            runCatching { OpticaNativeEngine.pushMfsrFrame(handle, bmp) }
                         }
                         bmp.recycle()
                     }
                     if (baseW > 0 && baseH > 0) {
                         val curLong = maxOf(baseW, baseH)
-                        val scale = targetLongSide.toFloat() / curLong.coerceAtLeast(1).toFloat()
-                        val outW = (baseW * scale).roundToInt().coerceAtLeast(1)
-                        val outH = (baseH * scale).roundToInt().coerceAtLeast(1)
-
                         System.gc()
                         val runtime = Runtime.getRuntime()
                         val freeBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
+                        // Guard output size so a 434MB ARGB_8888 bitmap doesn't trigger Linux OOM kill on 730G
+                        val effectiveLongSide = when {
+                            targetLongSide >= 12000 && freeBytes < 260L * 1024L * 1024L -> 9024
+                            targetLongSide >= 10000 && freeBytes < 180L * 1024L * 1024L -> 7200
+                            else -> targetLongSide
+                        }
+                        val scale = effectiveLongSide.toFloat() / curLong.coerceAtLeast(1).toFloat()
+                        val outW = (baseW * scale).roundToInt().coerceAtLeast(1)
+                        val outH = (baseH * scale).roundToInt().coerceAtLeast(1)
+
                         val neededArgbBytes = outW.toLong() * outH.toLong() * 4L
-                        val cfg = if (freeBytes > neededArgbBytes + 110L * 1024L * 1024L) {
+                        val cfg = if (freeBytes > neededArgbBytes + 140L * 1024L * 1024L) {
                             Bitmap.Config.ARGB_8888
                         } else {
                             Bitmap.Config.RGB_565
                         }
 
-                        val outBmp = runCatching { Bitmap.createBitmap(outW, outH, cfg) }.getOrNull()
+                        val outBmp = try {
+                            Bitmap.createBitmap(outW, outH, cfg)
+                        } catch (_: OutOfMemoryError) {
+                            val fallbackW = (outW * 0.75f).roundToInt().coerceAtLeast(1)
+                            val fallbackH = (outH * 0.75f).roundToInt().coerceAtLeast(1)
+                            try {
+                                Bitmap.createBitmap(fallbackW, fallbackH, Bitmap.Config.RGB_565)
+                            } catch (_: OutOfMemoryError) {
+                                null
+                            }
+                        }
                         val executed = if (outBmp != null) {
-                            if (sceneProfile >= 0) {
-                                OpticaNativeEngine.executeMfsrWithProfile(handle, outBmp, sceneProfile)
-                            } else {
-                                OpticaNativeEngine.executeMfsr(handle, outBmp)
+                            try {
+                                if (sceneProfile >= 0) {
+                                    OpticaNativeEngine.executeMfsrWithProfile(handle, outBmp, sceneProfile)
+                                } else {
+                                    OpticaNativeEngine.executeMfsr(handle, outBmp)
+                                }
+                            } catch (_: Throwable) {
+                                false
                             }
                         } else {
                             false
@@ -368,22 +394,37 @@ object MediaStorageHelper {
                         }
                         outBmp?.recycle()
                     }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
                 } finally {
-                    OpticaNativeEngine.releaseMfsrSession(handle)
+                    runCatching { OpticaNativeEngine.releaseMfsrSession(handle) }
                 }
             }
         }
 
-        // Single-frame Kotlin/Detail fallback if native MFSR unavailable
-        val single = decodeOrientedBitmap(burstJpegs.first(), rotationDegrees) ?: return null
+        // Single-frame Kotlin/Detail fallback if native MFSR unavailable or OOM
+        val single = try {
+            decodeOrientedBitmap(burstJpegs.first(), rotationDegrees, preferRgb565 = false)
+                ?: decodeOrientedBitmap(burstJpegs.first(), rotationDegrees, preferRgb565 = true)
+        } catch (_: OutOfMemoryError) {
+            try {
+                decodeOrientedBitmap(burstJpegs.first(), rotationDegrees, preferRgb565 = true)
+            } catch (_: OutOfMemoryError) {
+                return null
+            }
+        } ?: return null
         if (sceneProfile >= 0) {
-            OpticaNativeEngine.applyAiSceneGrading(single, sceneProfile)
+            runCatching { OpticaNativeEngine.applyAiSceneGrading(single, sceneProfile) }
         }
-        val processed = postProcessBitmapForRatioAndResolution(
-            bitmap = single,
-            targetAspectWidthOverHeight = targetAspectWidthOverHeight,
-            upscaleTargetLongSide = targetLongSide,
-        )
+        val processed = try {
+            postProcessBitmapForRatioAndResolution(
+                bitmap = single,
+                targetAspectWidthOverHeight = targetAspectWidthOverHeight,
+                upscaleTargetLongSide = targetLongSide.coerceAtMost(9024),
+            )
+        } catch (_: OutOfMemoryError) {
+            single
+        }
         if (processed !== single) {
             single.recycle()
         }

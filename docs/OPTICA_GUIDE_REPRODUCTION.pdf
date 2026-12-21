@@ -13,13 +13,13 @@ endobj
 << /Type /Pages /Kids [ 6 0 R 8 0 R 10 0 R 12 0 R ] /Count 4 >>
 endobj
 5 0 obj
-<< /Length 9277 >>
+<< /Length 9266 >>
 stream
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 0.00 629.89 595.28 212.00 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 0.00 627.39 595.28 2.50 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 53.50 793.89 m
 53.50 796.93 51.04 799.39 48.00 799.39 c
 44.96 799.39 42.50 796.93 42.50 793.89 c
@@ -28,21 +28,21 @@ stream
 f
 0.640 0.625 0.596 rg
 BT /F2 9.20 Tf 1 0 0 1 61.00 789.89 Tm (OPTICA  ·  GUIDE DE REPRODUCTION) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 24.50 Tf 1 0 0 1 42.00 743.89 Tm (Optica pour Xiaomi Mi Note 10) Tj ET
 0.640 0.625 0.596 rg
 BT /F1 12.00 Tf 1 0 0 1 42.00 715.89 Tm (Plateforme tucana · Snapdragon 730G · Adreno 618) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F1 9.20 Tf 1 0 0 1 42.00 687.89 Tm (Documentation complète permettant de compiler, installer et reproduire une application caméra autonome inspirée de Leica : APK) Tj ET
-0.953 0.945 0.925 rg
-BT /F1 9.20 Tf 1 0 0 1 42.00 674.29 Tm (standard installable sans Magisk, transitions de zoom continu par mise au point naturelle \(rack-focus\), moteur Portrait/Bokeh) Tj ET
-0.953 0.945 0.925 rg
-BT /F1 9.20 Tf 1 0 0 1 42.00 660.69 Tm (sans halo hors-ligne et tiroir de modes épuré.) Tj ET
+0.925 0.914 0.886 rg
+BT /F1 9.20 Tf 1 0 0 1 42.00 674.29 Tm (standard installable sans Magisk, zoom continu par rack-focus, séparation Bokeh \(optique live\) / Portrait \(100 % optique + GCam\),) Tj ET
+0.925 0.914 0.886 rg
+BT /F1 9.20 Tf 1 0 0 1 42.00 660.69 Tm (suivi du sujet et modes 3+5.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
 42.00 557.89 511.28 56.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 6.60 Tf 1 0 0 1 52.00 595.89 Tm (DISTRIBUTION) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.60 Tf 1 0 0 1 52.00 581.39 Tm (APK autonome) Tj ET
@@ -50,7 +50,7 @@ BT /F2 8.60 Tf 1 0 0 1 52.00 581.39 Tm (APK autonome) Tj ET
 BT /F1 7.20 Tf 1 0 0 1 52.00 569.39 Tm (Sans root / sans Magisk) Tj ET
 0.847 0.835 0.812 RG
 0.50 w 169.82 605.89 m 169.82 565.89 l S
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 6.60 Tf 1 0 0 1 179.82 595.89 Tm (IDENTIFIANT) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.60 Tf 1 0 0 1 179.82 581.39 Tm (org.lineageos.aperture.dev) Tj ET
@@ -58,7 +58,7 @@ BT /F2 8.60 Tf 1 0 0 1 179.82 581.39 Tm (org.lineageos.aperture.dev) Tj ET
 BT /F1 7.20 Tf 1 0 0 1 179.82 569.39 Tm (minSdk 24 · targetSdk 36) Tj ET
 0.847 0.835 0.812 RG
 0.50 w 297.64 605.89 m 297.64 565.89 l S
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 6.60 Tf 1 0 0 1 307.64 595.89 Tm (CAPTEURS) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.60 Tf 1 0 0 1 307.64 581.39 Tm (5 optiques arrière) Tj ET
@@ -66,20 +66,20 @@ BT /F2 8.60 Tf 1 0 0 1 307.64 581.39 Tm (5 optiques arrière) Tj ET
 BT /F1 7.20 Tf 1 0 0 1 307.64 569.39 Tm (0.4x Macro à 50x) Tj ET
 0.847 0.835 0.812 RG
 0.50 w 425.46 605.89 m 425.46 565.89 l S
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 6.60 Tf 1 0 0 1 435.46 595.89 Tm (MOTEUR IA) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.60 Tf 1 0 0 1 435.46 581.39 Tm (100% hors-ligne) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.20 Tf 1 0 0 1 435.46 569.39 Tm (Sans Google Play Services) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 534.89 m
 47.60 536.33 46.44 537.49 45.00 537.49 c
 43.56 537.49 42.40 536.33 42.40 534.89 c
 42.40 533.45 43.56 532.29 45.00 532.29 c
 46.44 532.29 47.60 533.45 47.60 534.89 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 531.89 Tm (01  ·  COMPILATION AUTONOME SANS MODULE MAGISK) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 525.89 m 553.28 525.89 l S
@@ -93,7 +93,7 @@ BT /F1 9.20 Tf 1 0 0 1 42.00 482.89 Tm (hors-ligne sont intégrés dans l'APK lors
 0.847 0.835 0.812 RG
 0.50 w
 42.00 359.99 511.28 101.40 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 42.00 359.99 2.60 101.40 re f
 0.086 0.086 0.094 rg
 BT /F3 8.00 Tf 1 0 0 1 53.00 447.39 Tm (# 1. Prérequis : JDK 21, Android SDK 36, NDK r27, CMake 3.22+, Python 3) Tj ET
@@ -109,14 +109,14 @@ BT /F3 8.00 Tf 1 0 0 1 53.00 398.59 Tm (python3 scripts/generate_guide_pdf.py) T
 BT /F3 8.00 Tf 1 0 0 1 53.00 386.39 Tm (# Artefact APK : app/build/outputs/apk/debug/app-debug.apk) Tj ET
 0.086 0.086 0.094 rg
 BT /F3 8.00 Tf 1 0 0 1 53.00 374.19 Tm (# Guide PDF    : docs/OPTICA_GUIDE_REPRODUCTION.pdf) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 346.99 m
 47.60 348.43 46.44 349.59 45.00 349.59 c
 43.56 349.59 42.40 348.43 42.40 346.99 c
 42.40 345.55 43.56 344.39 45.00 344.39 c
 46.44 344.39 47.60 345.55 47.60 346.99 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 343.99 Tm (02  ·  CARTOGRAPHIE OPTIQUE CAMERA2 — MI NOTE 10 \(TUCANA\)) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 337.99 m 553.28 337.99 l S
@@ -124,21 +124,21 @@ BT /F2 8.40 Tf 1 0 0 1 53.00 343.99 Tm (02  ·  CARTOGRAPHIE OPTIQUE CAMERA2 — MI
 BT /F1 9.00 Tf 1 0 0 1 42.00 321.99 Tm (La sélection des optiques s'effectue via les identifiants physiques Camera2 exposés par le HAL camera.qcom.so. Le périscope 5x \(ID) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 9.00 Tf 1 0 0 1 42.00 308.79 Tm (5\) utilise un profil de session vendor silencieux avec repli automatique afin d'éviter toute fermeture inopinée selon la ROM.) Tj ET
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 42.00 267.59 511.28 20.00 re f
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 50.00 274.09 Tm (ID) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 98.00 274.09 Tm (Optique physique) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 224.00 274.09 Tm (Plage zoom) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 298.00 274.09 Tm (Stratégie & rôle dans Optica) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.40 w
 42.00 244.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 252.59 Tm (ID 4) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 252.59 Tm (Macro 2 MP \(f/2.4\)) Tj ET
@@ -150,7 +150,7 @@ BT /F1 7.80 Tf 1 0 0 1 298.00 252.59 Tm (Gros plan optique court ; seuil d'entré
 0.847 0.835 0.812 RG
 0.40 w
 42.00 221.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 229.59 Tm (ID 3) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 229.59 Tm (Ultra grand-angle 20 MP) Tj ET
@@ -162,7 +162,7 @@ BT /F1 7.80 Tf 1 0 0 1 298.00 229.59 Tm (Champ large ; transition naturelle vers
 0.847 0.835 0.812 RG
 0.40 w
 42.00 198.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 206.59 Tm (ID 0) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 206.59 Tm (Principal 108 MP \(OIS\)) Tj ET
@@ -174,19 +174,19 @@ BT /F1 7.80 Tf 1 0 0 1 298.00 206.59 Tm (Binning 27 MP, HDR+, Nuit C++20/NEON & 
 0.847 0.835 0.812 RG
 0.40 w
 42.00 175.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 183.59 Tm (ID 2) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 183.59 Tm (Téléobjectif 12 MP 2x) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 224.00 183.59 Tm (2.0x – 5.05x) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.80 Tf 1 0 0 1 298.00 183.59 Tm (Focale 50 mm f/2.0 idéale pour le mode Portrait naturel.) Tj ET
+BT /F1 7.80 Tf 1 0 0 1 298.00 183.59 Tm (Focale 50 mm f/2.0 idéale pour Bokeh et Portrait optique.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.40 w
 42.00 152.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 160.59 Tm (ID 5) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 160.59 Tm (Périscope 5x OIS) Tj ET
@@ -198,7 +198,7 @@ BT /F1 7.80 Tf 1 0 0 1 298.00 160.59 Tm (Profil OPMODE_61444_LMC + repli OPMODE_
 0.847 0.835 0.812 RG
 0.40 w
 42.00 129.59 511.28 23.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.80 Tf 1 0 0 1 50.00 137.59 Tm (ID 1) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 7.80 Tf 1 0 0 1 98.00 137.59 Tm (Caméra frontale 32 MP) Tj ET
@@ -234,27 +234,27 @@ endobj
 7 0 obj
 << /Length 9791 >>
 stream
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 0.00 797.89 595.28 44.00 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 49.50 819.89 m
 49.50 821.82 47.93 823.39 46.00 823.39 c
 44.07 823.39 42.50 821.82 42.50 819.89 c
 42.50 817.96 44.07 816.39 46.00 816.39 c
 47.93 816.39 49.50 817.96 49.50 819.89 c
 f
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 8.20 Tf 1 0 0 1 56.00 816.39 Tm (OPTICA  ·  MI NOTE 10 \(TUCANA\)) Tj ET
 0.640 0.625 0.596 rg
 BT /F1 7.80 Tf 1 0 0 1 398.76 816.39 Tm (ZOOM CONTINU & TRANSITION RACK-FOCUS) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 774.89 m
 47.60 776.33 46.44 777.49 45.00 777.49 c
 43.56 777.49 42.40 776.33 42.40 774.89 c
 42.40 773.45 43.56 772.29 45.00 772.29 c
 46.44 772.29 47.60 773.45 47.60 774.89 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 771.89 Tm (03  ·  TRANSITION OPTIQUE PAR MISE AU POINT NATURELLE \(RACK-FOCUS\)) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 765.89 m 553.28 765.89 l S
@@ -268,15 +268,15 @@ BT /F1 9.20 Tf 1 0 0 1 42.00 722.89 Tm (de focus Leica :) Tj ET
 0.847 0.835 0.812 RG
 0.50 w
 42.00 585.39 511.28 114.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.40 Tf 1 0 0 1 56.00 681.39 Tm (SÉQUENCE TEMPORELLE DU CHANGEMENT DE LENTILLE \(TOTAL ~390 ms\)) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.50 w
 56.00 603.39 129.32 62.00 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 56.00 661.39 129.32 4.00 re f
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 BT /F2 6.60 Tf 1 0 0 1 64.00 647.39 Tm (PHASE 1 · 110 ms) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.40 Tf 1 0 0 1 64.00 634.39 Tm (Défocalisation douce) Tj ET
@@ -288,9 +288,9 @@ BT /F3 6.80 Tf 1 0 0 1 64.00 610.39 Tm (FastOutSlowInEasing) Tj ET
 0.847 0.835 0.812 RG
 0.50 w
 191.32 603.39 167.98 62.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 191.32 661.39 167.98 4.00 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 6.60 Tf 1 0 0 1 199.32 647.39 Tm (PHASE 2 · 220 ms) Tj ET
 0.086 0.086 0.094 rg
 BT /F2 8.40 Tf 1 0 0 1 199.32 634.39 Tm (Fondu enchaîné masqué) Tj ET
@@ -312,14 +312,14 @@ BT /F2 8.40 Tf 1 0 0 1 373.30 634.39 Tm (Mise au point franche) Tj ET
 BT /F1 7.20 Tf 1 0 0 1 373.30 621.39 Tm (Retour net 20 -> 0 dp) Tj ET
 0.373 0.365 0.345 rg
 BT /F3 6.80 Tf 1 0 0 1 373.30 610.39 Tm (Voile sombre <= 0.08) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 570.39 m
 47.60 571.83 46.44 572.99 45.00 572.99 c
 43.56 572.99 42.40 571.83 42.40 570.39 c
 42.40 568.95 43.56 567.79 45.00 567.79 c
 46.44 567.79 47.60 568.95 47.60 570.39 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 567.39 Tm (04  ·  DÉTAILS D'IMPLÉMENTATION — CAMERAPREVIEWSURFACE.KT) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 561.39 m 553.28 561.39 l S
@@ -329,7 +329,7 @@ BT /F1 9.10 Tf 1 0 0 1 42.00 545.39 Tm (Sur Android 12+ \(API 31+, Build.VERSION
 BT /F1 9.10 Tf 1 0 0 1 42.00 531.89 Tm (simultanément sur la dernière trame figée de l'ancien capteur et sur le nouveau flux live \(à 65 % du rayon de flou\). Une respiration) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 9.10 Tf 1 0 0 1 42.00 518.39 Tm (d'échelle très légère \(1.032x\) masque l'écart de parallaxe et de champ sans à-coup visuel.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 48.20 499.89 m
 48.20 501.11 47.22 502.09 46.00 502.09 c
 44.78 502.09 43.80 501.11 43.80 499.89 c
@@ -340,7 +340,7 @@ f
 BT /F2 8.60 Tf 1 0 0 1 55.00 496.89 Tm (API 31+ \(Android 12–16\)) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 8.30 Tf 1 0 0 1 55.00 485.09 Tm (Flou matériel GPU via Modifier.blur\(radius = rackBlurAnim.dp\) + voile d'exposition doux \(alpha max 0.08\).) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 48.20 471.29 m
 48.20 472.51 47.22 473.49 46.00 473.49 c
 44.78 473.49 43.80 472.51 43.80 471.29 c
@@ -351,7 +351,7 @@ f
 BT /F2 8.60 Tf 1 0 0 1 55.00 468.29 Tm (API 24–30 \(repli propre\)) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 8.30 Tf 1 0 0 1 55.00 456.49 Tm (Cross-dissolve doux + léger zoom optique + voile d'exposition discret \(alpha max 0.16\), sans écran noir.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 48.20 442.69 m
 48.20 443.91 47.22 444.89 46.00 444.89 c
 44.78 444.89 43.80 443.91 43.80 442.69 c
@@ -362,7 +362,7 @@ f
 BT /F2 8.60 Tf 1 0 0 1 55.00 439.69 Tm (Aucun saut de géométrie) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 8.30 Tf 1 0 0 1 55.00 427.89 Tm (La vue conserve strictement le ratio de capture choisi \(4:3, 16:9, Plein\) pendant toute la bascule.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 48.20 414.09 m
 48.20 415.31 47.22 416.29 46.00 416.29 c
 44.78 416.29 43.80 415.31 43.80 414.09 c
@@ -373,14 +373,14 @@ f
 BT /F2 8.60 Tf 1 0 0 1 55.00 411.09 Tm (Nettoyage d'état Portrait) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 8.30 Tf 1 0 0 1 55.00 399.29 Tm (switchCameraInternal\(\) appelle clearPortraitObjectFocus\(\) pour éviter de conserver une cible d'une autre focale.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 375.49 m
 47.60 376.93 46.44 378.09 45.00 378.09 c
 43.56 378.09 42.40 376.93 42.40 375.49 c
 42.40 374.05 43.56 372.89 45.00 372.89 c
 46.44 372.89 47.60 374.05 47.60 375.49 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 372.49 Tm (05  ·  HYSTÉRÉSIS DES SEUILS DE ZOOM CONTINU \(ANTI-OSCILLATION\)) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 366.49 m 553.28 366.49 l S
@@ -388,15 +388,15 @@ BT /F2 8.40 Tf 1 0 0 1 53.00 372.49 Tm (05  ·  HYSTÉRÉSIS DES SEUILS DE ZOOM CON
 BT /F1 9.10 Tf 1 0 0 1 42.00 350.49 Tm (Pour empêcher le basculement répété entre deux capteurs lorsque le doigt stabilise le zoom autour d'une frontière optique,) Tj ET
 0.086 0.086 0.094 rg
 BT /F1 9.10 Tf 1 0 0 1 42.00 336.99 Tm (OpticaViewModel applique une hystérésis asymétrique sur chaque transition :) Tj ET
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 42.00 295.49 511.28 20.00 re f
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 50.00 301.99 Tm (Transition optique) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 160.00 301.99 Tm (Seuil montée) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 255.00 301.99 Tm (Seuil descente) Tj ET
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 7.60 Tf 1 0 0 1 350.00 301.99 Tm (Effet perçu) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
@@ -404,9 +404,9 @@ BT /F2 7.60 Tf 1 0 0 1 350.00 301.99 Tm (Effet perçu) Tj ET
 42.00 272.49 511.28 23.00 re B
 0.086 0.086 0.094 rg
 BT /F2 7.90 Tf 1 0 0 1 50.00 280.49 Tm (Macro \(4\) <-> UW \(3\)) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 160.00 280.49 Tm (0.52x) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 255.00 280.49 Tm (0.48x) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.90 Tf 1 0 0 1 350.00 280.49 Tm (Maintient le piqué macro sans saccade au bord de 0.5x.) Tj ET
@@ -416,9 +416,9 @@ BT /F1 7.90 Tf 1 0 0 1 350.00 280.49 Tm (Maintient le piqué macro sans saccade a
 42.00 249.49 511.28 23.00 re B
 0.086 0.086 0.094 rg
 BT /F2 7.90 Tf 1 0 0 1 50.00 257.49 Tm (UW \(3\) <-> Main \(0\)) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 160.00 257.49 Tm (0.99x) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 255.00 257.49 Tm (0.94x) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.90 Tf 1 0 0 1 350.00 257.49 Tm (Passage progressif vers le 108 MP principal.) Tj ET
@@ -428,9 +428,9 @@ BT /F1 7.90 Tf 1 0 0 1 350.00 257.49 Tm (Passage progressif vers le 108 MP princ
 42.00 226.49 511.28 23.00 re B
 0.086 0.086 0.094 rg
 BT /F2 7.90 Tf 1 0 0 1 50.00 234.49 Tm (Main \(0\) <-> Télé 2x \(2\)) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 160.00 234.49 Tm (2.02x) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 255.00 234.49 Tm (1.92x) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.90 Tf 1 0 0 1 350.00 234.49 Tm (Verrouille le 50 mm f/2.0 pour les portraits stables.) Tj ET
@@ -440,9 +440,9 @@ BT /F1 7.90 Tf 1 0 0 1 350.00 234.49 Tm (Verrouille le 50 mm f/2.0 pour les port
 42.00 203.49 511.28 23.00 re B
 0.086 0.086 0.094 rg
 BT /F2 7.90 Tf 1 0 0 1 50.00 211.49 Tm (Télé 2x \(2\) <-> 5x \(5\)) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 160.00 211.49 Tm (5.05x) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 7.90 Tf 1 0 0 1 255.00 211.49 Tm (4.82x) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.90 Tf 1 0 0 1 350.00 211.49 Tm (Basculé silencieusement via OPMODE_61444_LMC.) Tj ET
@@ -450,7 +450,7 @@ BT /F1 7.90 Tf 1 0 0 1 350.00 211.49 Tm (Basculé silencieusement via OPMODE_6144
 0.847 0.835 0.812 RG
 0.50 w
 42.00 111.09 511.28 74.40 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 42.00 111.09 3.00 74.40 re f
 0.086 0.086 0.094 rg
 BT /F2 9.20 Tf 1 0 0 1 55.00 168.49 Tm (Pourquoi cette approche surpasse un simple fondu noir) Tj ET
@@ -472,29 +472,29 @@ endobj
 << /Type /Page /Parent 4 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 7 0 R >>
 endobj
 9 0 obj
-<< /Length 8282 >>
+<< /Length 8308 >>
 stream
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 0.00 797.89 595.28 44.00 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 49.50 819.89 m
 49.50 821.82 47.93 823.39 46.00 823.39 c
 44.07 823.39 42.50 821.82 42.50 819.89 c
 42.50 817.96 44.07 816.39 46.00 816.39 c
 47.93 816.39 49.50 817.96 49.50 819.89 c
 f
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 8.20 Tf 1 0 0 1 56.00 816.39 Tm (OPTICA  ·  MI NOTE 10 \(TUCANA\)) Tj ET
 0.640 0.625 0.596 rg
-BT /F1 7.80 Tf 1 0 0 1 409.60 816.39 Tm (MOTEUR PORTRAIT & BOKEH SANS HALO) Tj ET
-0.851 0.169 0.141 rg
+BT /F1 7.80 Tf 1 0 0 1 392.37 816.39 Tm (MODES BOKEH, PORTRAIT GCAM & STABILITÉ) Tj ET
+0.761 0.357 0.329 rg
 47.60 774.89 m
 47.60 776.33 46.44 777.49 45.00 777.49 c
 43.56 777.49 42.40 776.33 42.40 774.89 c
 42.40 773.45 43.56 772.29 45.00 772.29 c
 46.44 772.29 47.60 773.45 47.60 774.89 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 771.89 Tm (06  ·  CORRECTION COMPLÈTE DES CONTOURS & HALOS \(LIVE GLES\)) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 765.89 m 553.28 765.89 l S
@@ -508,7 +508,7 @@ BT /F1 9.10 Tf 1 0 0 1 42.00 722.89 Tm (une physique optique propre en lumière l
 0.847 0.835 0.812 RG
 0.45 w
 42.00 656.39 511.28 43.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 656.39 2.80 43.00 re f
 0.086 0.086 0.094 rg
 BT /F2 8.50 Tf 1 0 0 1 54.00 684.89 Tm (1. Adoucissement MASK_SNAP_FS) Tj ET
@@ -518,7 +518,7 @@ BT /F1 7.60 Tf 1 0 0 1 54.00 672.59 Tm (Atténuation gaussienne assouplie \(exp\(
 0.847 0.835 0.812 RG
 0.45 w
 42.00 607.39 511.28 43.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 607.39 2.80 43.00 re f
 0.086 0.086 0.094 rg
 BT /F2 8.50 Tf 1 0 0 1 54.00 635.89 Tm (2. Isolation BG_ISOLATE_FS prémultipliée) Tj ET
@@ -530,7 +530,7 @@ BT /F1 7.60 Tf 1 0 0 1 54.00 612.99 Tm (sujet.) Tj ET
 0.847 0.835 0.812 RG
 0.45 w
 42.00 558.39 511.28 43.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 558.39 2.80 43.00 re f
 0.086 0.086 0.094 rg
 BT /F2 8.50 Tf 1 0 0 1 54.00 586.89 Tm (3. Pyramide Dual-Kawase linéaire) Tj ET
@@ -540,28 +540,28 @@ BT /F1 7.60 Tf 1 0 0 1 54.00 574.59 Tm (Downsample propre \(sum * 0.125\) et ups
 0.847 0.835 0.812 RG
 0.45 w
 42.00 509.39 511.28 43.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 509.39 2.80 43.00 re f
 0.086 0.086 0.094 rg
 BT /F2 8.50 Tf 1 0 0 1 54.00 537.89 Tm (4. Composite final & vignettage Summilux) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.60 Tf 1 0 0 1 54.00 525.59 Tm (Dé-prémultiplication de nearP/farP, mélange en lumière linéaire avec légère courbe des hautes lumières et vignettage continu sans seuil brusque.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 498.39 m
 47.60 499.83 46.44 500.99 45.00 500.99 c
 43.56 500.99 42.40 499.83 42.40 498.39 c
 42.40 496.95 43.56 495.79 45.00 495.79 c
 46.44 495.79 47.60 496.95 47.60 498.39 c
 f
-0.851 0.169 0.141 rg
-BT /F2 8.40 Tf 1 0 0 1 53.00 495.39 Tm (07  ·  CAPTURE HAUTE PRÉCISION \(STILLBOKEHGLRENDERER & MASQUE\)) Tj ET
+0.761 0.357 0.329 rg
+BT /F2 8.40 Tf 1 0 0 1 53.00 495.39 Tm (07  ·  PORTRAIT 100 % OPTIQUE & STABILITÉ AI CAM / 108 MP) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 489.39 m 553.28 489.39 l S
 0.086 0.086 0.094 rg
-BT /F1 9.10 Tf 1 0 0 1 42.00 473.39 Tm (Au déclenchement en pleine résolution, deux corrections majeures garantissent un rendu photographique crédible et nettement plus) Tj ET
+BT /F1 9.10 Tf 1 0 0 1 42.00 473.39 Tm (Le mode Bokeh remplace l'ancien Portrait avec flou optique en direct \(sans éditeur post-capture\). Le nouveau mode Portrait) Tj ET
 0.086 0.086 0.094 rg
-BT /F1 9.10 Tf 1 0 0 1 42.00 459.89 Tm (rapide sur Snapdragon 730G :) Tj ET
-0.055 0.055 0.063 rg
+BT /F1 9.10 Tf 1 0 0 1 42.00 459.89 Tm (n'applique aucun flou synthétique : toute la puissance sert au rendu photo GCam :) Tj ET
+0.063 0.063 0.071 rg
 48.20 441.39 m
 48.20 442.61 47.22 443.59 46.00 443.59 c
 44.78 443.59 43.80 442.61 43.80 441.39 c
@@ -569,12 +569,12 @@ BT /F1 9.10 Tf 1 0 0 1 42.00 459.89 Tm (rapide sur Snapdragon 730G :) Tj ET
 47.22 439.19 48.20 440.17 48.20 441.39 c
 f
 0.086 0.086 0.094 rg
-BT /F2 8.60 Tf 1 0 0 1 55.00 438.39 Tm (Passe nearBlurFbo dédiée) Tj ET
+BT /F2 8.60 Tf 1 0 0 1 55.00 438.39 Tm (GcamPortraitPostProcessor.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 426.19 Tm (L'ancien code reliait par erreur l'arrière-plan net en guise de flou proche \(uNearBlurTex\), créant un halo net autour des épaules. Une vraie) Tj ET
+BT /F1 8.10 Tf 1 0 0 1 55.00 426.19 Tm (Traitement purement optique : relèvement adaptatif des ombres, roulement doux des hautes lumières, débruitage luminance préservant les) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 414.39 Tm (passe disque \(rayon = 0.34 x discRadiusPx, borné 1.2 à 8.5 px, bloomGain = 0.0\) supprime ce défaut.) Tj ET
-0.055 0.055 0.063 rg
+BT /F1 8.10 Tf 1 0 0 1 55.00 414.39 Tm (contours, micro-contraste naturel, teintes peau équilibrées et vignettage discret.) Tj ET
+0.063 0.063 0.071 rg
 48.20 399.59 m
 48.20 400.81 47.22 401.79 46.00 401.79 c
 44.78 401.79 43.80 400.81 43.80 399.59 c
@@ -582,12 +582,12 @@ BT /F1 8.10 Tf 1 0 0 1 55.00 414.39 Tm (passe disque \(rayon = 0.34 x discRadius
 47.22 397.39 48.20 398.37 48.20 399.59 c
 f
 0.086 0.086 0.094 rg
-BT /F2 8.60 Tf 1 0 0 1 55.00 396.59 Tm (Isolation BG_ISO_FS adoucie) Tj ET
+BT /F2 8.60 Tf 1 0 0 1 55.00 396.59 Tm (AI Cam séquentiel & anti-crash) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 384.39 Tm (Élargissement de la transition ES3/ES2 de smoothstep\(0.06, 0.30\) vers smoothstep\(0.12, 0.56\) pour une fusion progressive du sujet sur) Tj ET
+BT /F1 8.10 Tf 1 0 0 1 55.00 384.39 Tm (Exécution séquentielle des détecteurs ML Kit \(plus de concurrence parallèle\) avec coupe-circuits individuels et copie de bitmap dédiée pour) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 372.59 Tm (l'arrière-plan.) Tj ET
-0.055 0.055 0.063 rg
+BT /F1 8.10 Tf 1 0 0 1 55.00 372.59 Tm (éviter toute race condition sur ROM custom.) Tj ET
+0.063 0.063 0.071 rg
 48.20 357.79 m
 48.20 359.01 47.22 359.99 46.00 359.99 c
 44.78 359.99 43.80 359.01 43.80 357.79 c
@@ -595,30 +595,30 @@ BT /F1 8.10 Tf 1 0 0 1 55.00 372.59 Tm (l'arrière-plan.) Tj ET
 47.22 355.59 48.20 356.57 48.20 357.79 c
 f
 0.086 0.086 0.094 rg
-BT /F2 8.60 Tf 1 0 0 1 55.00 354.79 Tm (Vignettage uniforme sans rupture) Tj ET
+BT /F2 8.60 Tf 1 0 0 1 55.00 354.79 Tm (108 MP sécurisé mémoire) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 342.59 Tm (Application continue du vignettage optique sur toute l'image au lieu d'une activation conditionnelle au seuil coc <= 0.015.) Tj ET
-0.055 0.055 0.063 rg
-48.20 327.79 m
-48.20 329.01 47.22 329.99 46.00 329.99 c
-44.78 329.99 43.80 329.01 43.80 327.79 c
-43.80 326.57 44.78 325.59 46.00 325.59 c
-47.22 325.59 48.20 326.57 48.20 327.79 c
+BT /F1 8.10 Tf 1 0 0 1 55.00 342.59 Tm (Capture rafale bornée à 2 images, ImageReader réduit à 2 buffers et mise à l'échelle dynamique \(9024/7200 px\) avec repli RGB_565 pour) Tj ET
+0.373 0.365 0.345 rg
+BT /F1 8.10 Tf 1 0 0 1 55.00 330.79 Tm (empêcher l'OOM kill sur Snapdragon 730G.) Tj ET
+0.063 0.063 0.071 rg
+48.20 315.99 m
+48.20 317.21 47.22 318.19 46.00 318.19 c
+44.78 318.19 43.80 317.21 43.80 315.99 c
+43.80 314.77 44.78 313.79 46.00 313.79 c
+47.22 313.79 48.20 314.77 48.20 315.99 c
 f
 0.086 0.086 0.094 rg
-BT /F2 8.60 Tf 1 0 0 1 55.00 324.79 Tm (Comblement des trous en basse résolution) Tj ET
+BT /F2 8.60 Tf 1 0 0 1 55.00 312.99 Tm (Sessions HAL tolérantes) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 312.59 Tm (Dans PortraitBokehProcessor.kt, fillInteriorSubjectHoles\(\) s'exécute sur rawBuffer avant le suréchantillonnage \(~25x plus rapide\) et le seuil) Tj ET
-0.373 0.365 0.345 rg
-BT /F1 8.10 Tf 1 0 0 1 55.00 300.79 Tm (dur >= 0.86f est remplacé par un smoothStep continu.) Tj ET
-0.851 0.169 0.141 rg
+BT /F1 8.10 Tf 1 0 0 1 55.00 300.79 Tm (Repli automatique sans flux d'analyse secondaire et sessionParameters = null si le HAL Camera2 de la ROM rejette la configuration étendue.) Tj ET
+0.761 0.357 0.329 rg
 47.60 279.99 m
 47.60 281.43 46.44 282.59 45.00 282.59 c
 43.56 282.59 42.40 281.43 42.40 279.99 c
 42.40 278.55 43.56 277.39 45.00 277.39 c
 46.44 277.39 47.60 278.55 47.60 279.99 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 276.99 Tm (08  ·  MODÈLES IA EMBARQUÉS \(100 % HORS-LIGNE, SANS GMS\)) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 270.99 m 553.28 270.99 l S
@@ -630,7 +630,7 @@ BT /F1 9.00 Tf 1 0 0 1 42.00 241.79 Tm (dans app/src/main/assets/ :) Tj ET
 0.847 0.835 0.812 RG
 0.40 w
 42.00 195.59 511.28 25.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F3 7.80 Tf 1 0 0 1 52.00 204.79 Tm (selfie_multiclass_256x256.tflite) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.70 Tf 1 0 0 1 227.00 204.79 Tm (Segmentation multi-classes \(cheveux, visage, corps, vêtements, fond\) pour le Portrait précis.) Tj ET
@@ -638,7 +638,7 @@ BT /F1 7.70 Tf 1 0 0 1 227.00 204.79 Tm (Segmentation multi-classes \(cheveux, v
 0.847 0.835 0.812 RG
 0.40 w
 42.00 170.59 511.28 25.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F3 7.80 Tf 1 0 0 1 52.00 179.79 Tm (selfie_segmenter.tflite) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.70 Tf 1 0 0 1 227.00 179.79 Tm (Modèle léger temps réel pour la prévisualisation fluide en direct sans surchauffe.) Tj ET
@@ -646,7 +646,7 @@ BT /F1 7.70 Tf 1 0 0 1 227.00 179.79 Tm (Modèle léger temps réel pour la prévisu
 0.847 0.835 0.812 RG
 0.40 w
 42.00 145.59 511.28 25.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F3 7.80 Tf 1 0 0 1 52.00 154.79 Tm (u2netp.onnx) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.70 Tf 1 0 0 1 227.00 154.79 Tm (Fallback de détection d'objet saillant lorsqu'aucun visage n'est présent dans le cadre.) Tj ET
@@ -662,57 +662,57 @@ endobj
 << /Type /Page /Parent 4 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 9 0 R >>
 endobj
 11 0 obj
-<< /Length 10321 >>
+<< /Length 10346 >>
 stream
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 0.00 797.89 595.28 44.00 re f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 49.50 819.89 m
 49.50 821.82 47.93 823.39 46.00 823.39 c
 44.07 823.39 42.50 821.82 42.50 819.89 c
 42.50 817.96 44.07 816.39 46.00 816.39 c
 47.93 816.39 49.50 817.96 49.50 819.89 c
 f
-0.953 0.945 0.925 rg
+0.925 0.914 0.886 rg
 BT /F2 8.20 Tf 1 0 0 1 56.00 816.39 Tm (OPTICA  ·  MI NOTE 10 \(TUCANA\)) Tj ET
 0.640 0.625 0.596 rg
 BT /F1 7.80 Tf 1 0 0 1 399.70 816.39 Tm (INTERFACE LEICA, CI GITHUB & CHECKLIST) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 774.89 m
 47.60 776.33 46.44 777.49 45.00 777.49 c
 43.56 777.49 42.40 776.33 42.40 774.89 c
 42.40 773.45 43.56 772.29 45.00 772.29 c
 46.44 772.29 47.60 773.45 47.60 774.89 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 771.89 Tm (09  ·  ESTHÉTIQUE LEICA MATTE, TIROIR MINIMAL & MODES ACTIFS) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 765.89 m 553.28 765.89 l S
 0.086 0.086 0.094 rg
-BT /F1 9.10 Tf 1 0 0 1 42.00 749.89 Tm (L'interface privilégie la retenue : fond noir obsidienne mat \(#0A0A0B\), encre blanc-argent chaud \(#F3F1EC\), gris titane \(#9A9790\),) Tj ET
+BT /F1 9.10 Tf 1 0 0 1 42.00 749.89 Tm (L'interface privilégie des teintes douces et reposantes : charbon mat \(#101012\), ivoire adouci \(#ECE9E2\), pierre chaude) Tj ET
 0.086 0.086 0.094 rg
-BT /F1 9.10 Tf 1 0 0 1 42.00 736.39 Tm (filets fins 0.5 dp et accent rouge vermillon Leica \(#D92B24\) réservé aux indicateurs actifs essentiels. Le mode sombre est activé) Tj ET
+BT /F1 9.10 Tf 1 0 0 1 42.00 736.39 Tm (\(#9E9A92\), rouge cinabre atténué \(#C25B54\) et laiton champagne \(#C9A96E\). Le mode sombre est activé par défaut sans aucune) Tj ET
 0.086 0.086 0.094 rg
-BT /F1 9.10 Tf 1 0 0 1 42.00 722.89 Tm (par défaut.) Tj ET
+BT /F1 9.10 Tf 1 0 0 1 42.00 722.89 Tm (saturation agressive.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
 42.00 643.39 249.64 58.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 698.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 52.00 684.89 Tm (Barre inférieure extensible) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 52.00 684.89 Tm (Barre 3+5 réordonnable) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 672.89 Tm (Tirer vers le haut étire directement la barre des modes de base) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 672.89 Tm (Seuls Photo et Vidéo sont fixes. Tous les autres modes \(Bokeh,) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 662.49 Tm (\(Portrait, Photo, Vidéo\) pour révéler les autres modes dans le même) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 662.49 Tm (Portrait, Nuit, AI Cam, 108 MP\) s'activent et se réordonnent : max 3) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 652.09 Tm (style Leica, sans tiroir séparé.) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 652.09 Tm (sur la barre principale et 5 dans le tiroir étiré.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
 303.64 643.39 249.64 58.00 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 303.64 698.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
 BT /F2 8.40 Tf 1 0 0 1 313.64 684.89 Tm (Molette zoom Leica animée) Tj ET
@@ -726,38 +726,38 @@ BT /F1 7.40 Tf 1 0 0 1 313.64 652.09 Tm (l'objectif principal 1x.) Tj ET
 0.847 0.835 0.812 RG
 0.50 w
 42.00 575.39 249.64 58.00 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 630.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 52.00 616.89 Tm (Cadre de mise au point Leica) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 52.00 616.89 Tm (Cadre souple & suivi sujet) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 604.89 Tm (Grand cadre lumineux à équerres s'adaptant au sujet en Portrait,) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 604.89 Tm (Équerres arrondies fines entourant le sujet détecté, animées en) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 594.49 Tm (accompagné du curseur vertical de luminosité solaire \(EV réel -2.0 à) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 594.49 Tm (position et en taille selon la perspective. Interrupteur Suivi du sujet) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 584.09 Tm (+2.0\).) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 584.09 Tm (dans les Paramètres + curseur solaire EV.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
 303.64 575.39 249.64 58.00 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 303.64 630.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 313.64 616.89 Tm (Export PDF & personnalisation) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 313.64 616.89 Tm (Export PDF sans éditeur flou) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 604.89 Tm (Section MODES DE L'APPAREIL dans Paramètres \(min. 2 modes,) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 604.89 Tm (Le réglage de flou après capture est retiré pour des clichés propres et) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 594.49 Tm (Photo verrouillé\) et export A4 local via GUIDE & DIAGNOSTIC >) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 594.49 Tm (immédiats. Export du guide A4 local via GUIDE & DIAGNOSTIC >) Tj ET
 0.373 0.365 0.345 rg
 BT /F1 7.40 Tf 1 0 0 1 313.64 584.09 Tm (Exporter le guide PDF.) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 558.39 m
 47.60 559.83 46.44 560.99 45.00 560.99 c
 43.56 560.99 42.40 559.83 42.40 558.39 c
 42.40 556.95 43.56 555.79 45.00 555.79 c
 46.44 555.79 47.60 556.95 47.60 558.39 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 555.39 Tm (10  ·  PIPELINE GITHUB ACTIONS — PUSH & ARTEFACTS TÉLÉCHARGEABLES) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 549.39 m 553.28 549.39 l S
@@ -769,7 +769,7 @@ BT /F1 9.10 Tf 1 0 0 1 42.00 519.89 Tm (avec les bibliothèques natives C++20/NEO
 0.847 0.835 0.812 RG
 0.50 w
 42.00 421.39 511.28 77.00 re B
-0.055 0.055 0.063 rg
+0.063 0.063 0.071 rg
 42.00 421.39 2.60 77.00 re f
 0.086 0.086 0.094 rg
 BT /F3 8.00 Tf 1 0 0 1 53.00 484.39 Tm (Tests unitaires  : ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache) Tj ET
@@ -781,14 +781,14 @@ BT /F3 8.00 Tf 1 0 0 1 53.00 459.99 Tm (Génération PDF   : python3 scripts/gener
 BT /F3 8.00 Tf 1 0 0 1 53.00 447.79 Tm (Artefact 1       : Optica-Standalone-APK \(app/build/outputs/apk/debug/app-debug.apk\)) Tj ET
 0.086 0.086 0.094 rg
 BT /F3 8.00 Tf 1 0 0 1 53.00 435.59 Tm (Artefact 2       : Optica-Guide-Reproduction-PDF \(docs/OPTICA_GUIDE_REPRODUCTION.pdf\)) Tj ET
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 47.60 408.39 m
 47.60 409.83 46.44 410.99 45.00 410.99 c
 43.56 410.99 42.40 409.83 42.40 408.39 c
 42.40 406.95 43.56 405.79 45.00 405.79 c
 46.44 405.79 47.60 406.95 47.60 408.39 c
 f
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 BT /F2 8.40 Tf 1 0 0 1 53.00 405.39 Tm (11  ·  FICHIERS CLÉS DU DÉPÔT & CHECKLIST DE VALIDATION) Tj ET
 0.847 0.835 0.812 RG
 0.60 w 42.00 399.39 m 553.28 399.39 l S
@@ -799,7 +799,7 @@ BT /F2 8.40 Tf 1 0 0 1 53.00 405.39 Tm (11  ·  FICHIERS CLÉS DU DÉPÔT & CHECKLIS
 0.086 0.086 0.094 rg
 BT /F3 5.70 Tf 1 0 0 1 49.00 370.09 Tm (app/src/main/java/com/example/ui/theme/{Color,Theme}.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 370.09 Tm (Palette Leica obsidienne / parchemin clair & typographie.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 370.09 Tm (Palette Leica douce \(charbon mat, ivoire, cinabre adouci\).) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.35 w
@@ -807,7 +807,7 @@ BT /F1 6.80 Tf 1 0 0 1 310.00 370.09 Tm (Palette Leica obsidienne / parchemin cl
 0.086 0.086 0.094 rg
 BT /F3 5.70 Tf 1 0 0 1 49.00 349.59 Tm (app/src/main/java/com/example/camera/model/CameraModels.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 349.59 Tm (DEFAULT_MINIMAL_MODES, descriptions & réglages utilisateur.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 349.59 Tm (BOKEH/PORTRAIT, MAX_PRIMARY/SECONDARY \(3+5\) & SubjectBoxNorm.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.35 w
@@ -815,55 +815,55 @@ BT /F1 6.80 Tf 1 0 0 1 310.00 349.59 Tm (DEFAULT_MINIMAL_MODES, descriptions & r
 0.086 0.086 0.094 rg
 BT /F3 5.70 Tf 1 0 0 1 49.00 329.09 Tm (app/src/main/java/com/example/camera/OpticaPreferencesRepository.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 329.09 Tm (Persistance DataStore de KEY_ENABLED_MODES & sanitizeEnabledModes.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 329.09 Tm (Ordre/activation des modes \(Photo/Vidéo fixes\) & suivi sujet.) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 301.39 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 308.59 Tm (app/src/main/java/com/example/ui/components/CameraPreviewSurface.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 308.59 Tm (app/src/main/java/com/example/camera/GcamPortraitPostProcessor.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 308.59 Tm (Transition rack-focus \(API 31+ Modifier.blur & fallback API 24-30\).) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 308.59 Tm (Traitement GCam purement optique pour le mode Portrait.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 280.89 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 288.09 Tm (app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 288.09 Tm (app/src/main/java/com/example/camera/AiCamAnalyzer.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 288.09 Tm (Dual-Kawase linéaire prémultiplié ES3/ES2 & vignettage Summilux.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 288.09 Tm (Pipeline ML Kit séquentiel avec coupe-circuits anti-crash.) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 260.39 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 267.59 Tm (app/src/main/java/com/example/camera/StillBokehGLRenderer.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 267.59 Tm (app/src/main/java/com/example/camera/MediaStorageHelper.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 267.59 Tm (Passe nearBlurFbo corrigée & isolation douce BG_ISO_FS.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 267.59 Tm (Reconstruction 108 MP sécurisée mémoire \(OOM guards\).) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 239.89 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 247.09 Tm (app/src/main/java/com/example/camera/PortraitBokehProcessor.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 247.09 Tm (app/src/main/java/com/example/ui/components/CameraPreviewSurface.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 247.09 Tm (Comblement rapide des trous sur rawBuffer basse résolution.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 247.09 Tm (Rack-focus continu & cadre de suivi sujet arrondi souple.) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 219.39 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 226.59 Tm (app/src/main/java/com/example/ui/components/OpticaSettingsScreen.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 226.59 Tm (app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 226.59 Tm (Interface Paramètres Leica, toggles de modes & export PDF.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 226.59 Tm (Dual-Kawase linéaire prémultiplié ES3/ES2 \(mode Bokeh\).) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.35 w
 42.00 198.89 511.28 20.50 re B
 0.086 0.086 0.094 rg
-BT /F3 5.70 Tf 1 0 0 1 49.00 206.09 Tm (app/src/main/java/com/example/camera/OpticaPdfGuideExporter.kt) Tj ET
+BT /F3 5.70 Tf 1 0 0 1 49.00 206.09 Tm (app/src/main/java/com/example/ui/components/OpticaSettingsScreen.kt) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 6.80 Tf 1 0 0 1 310.00 206.09 Tm (Export A4 natif via Android PdfDocument + FileProvider.) Tj ET
+BT /F1 6.80 Tf 1 0 0 1 310.00 206.09 Tm (Paramètres 3+5 réordonnables, suivi du sujet & export PDF.) Tj ET
 1.000 1.000 1.000 rg
 0.847 0.835 0.812 RG
 0.35 w
@@ -876,7 +876,7 @@ BT /F1 6.80 Tf 1 0 0 1 310.00 185.59 Tm (Générateur Python 3 autonome \(zéro dép
 0.847 0.835 0.812 RG
 0.50 w
 42.00 77.19 511.28 87.20 re B
-0.851 0.169 0.141 rg
+0.761 0.357 0.329 rg
 42.00 77.19 3.00 87.20 re f
 0.086 0.086 0.094 rg
 BT /F2 9.20 Tf 1 0 0 1 55.00 147.39 Tm (Checklist finale avant installation sur Mi Note 10 \(tucana\)) Tj ET
@@ -913,17 +913,17 @@ xref
 0000000214 00000 n 
 0000000309 00000 n 
 0000000388 00000 n 
-0000009716 00000 n 
-0000009868 00000 n 
-0000019710 00000 n 
-0000019862 00000 n 
-0000028195 00000 n 
-0000028348 00000 n 
-0000038722 00000 n 
-0000038876 00000 n 
-0000038926 00000 n 
+0000009705 00000 n 
+0000009857 00000 n 
+0000019699 00000 n 
+0000019851 00000 n 
+0000028210 00000 n 
+0000028363 00000 n 
+0000038762 00000 n 
+0000038916 00000 n 
+0000038966 00000 n 
 trailer
 << /Size 15 /Root 13 0 R /Info 14 0 R >>
 startxref
-39077
+39117
 %%EOF

@@ -136,12 +136,12 @@ import com.example.camera.model.OpticaFlashMode
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SessionVisualState
+import com.example.camera.model.SubjectBoxNorm
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
 import com.example.ui.components.HyperOsApertureControl
 import com.example.ui.components.HyperOsZoomControl
 import com.example.ui.components.OpticaSettingsScreen
-import com.example.ui.components.PortraitRefocusEditorSheet
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -156,7 +156,7 @@ fun OpticaCameraScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val aiCamDetection by viewModel.aiCamDetection.collectAsStateWithLifecycle()
-    val portraitEditorState by viewModel.portraitEditorState.collectAsStateWithLifecycle()
+    val trackedSubjectBox by viewModel.trackedSubjectBox.collectAsStateWithLifecycle()
     var permissionPromptCompleted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -256,6 +256,7 @@ fun OpticaCameraScreen(
                 uiState = uiState,
                 aiCamDetection = aiCamDetection,
                 livePortraitMaskFlow = viewModel.livePortraitMask,
+                trackedSubjectBox = trackedSubjectBox,
                 isDarkTheme = isDarkTheme,
                 onSurfaceAvailable = viewModel::attachSurface,
                 onSurfaceDestroyed = viewModel::detachSurface,
@@ -299,9 +300,7 @@ fun OpticaCameraScreen(
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
                 onOpenGallery = {
                     val last = uiState.lastCapturedPhoto
-                    if (last != null && !last.isVideo && last.isPortraitEditable) {
-                        viewModel.openPortraitEditor(last.uri)
-                    } else if (last != null) {
+                    if (last != null) {
                         val mime = if (last.isVideo) "video/mp4" else "image/jpeg"
                         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(last.uri, mime)
@@ -337,7 +336,10 @@ fun OpticaCameraScreen(
                 onSelectOutputFormat = viewModel::setOutputFormat,
                 onSelectVideoResolution = viewModel::setVideoResolution,
                 onToggleGrid = viewModel::toggleGrid,
+                onToggleSubjectTracking = viewModel::setSubjectTrackingEnabled,
                 onToggleEnabledMode = viewModel::toggleEnabledMode,
+                onMoveModeUp = viewModel::moveModeUp,
+                onMoveModeDown = viewModel::moveModeDown,
                 onResetEnabledModes = viewModel::resetEnabledModes,
                 onExportPdfGuide = {
                     viewModel.exportReproductionGuidePdf { uri ->
@@ -387,46 +389,6 @@ fun OpticaCameraScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = uiState.showPortraitEditor,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(160)),
-        ) {
-            PortraitRefocusEditorSheet(
-                sharpPreviewBitmap = portraitEditorState.sharpPreviewBitmap,
-                bokehPreviewBitmap = portraitEditorState.bokehPreviewBitmap,
-                apertureFStop = portraitEditorState.apertureFStop,
-                focusNormX = portraitEditorState.focusNormX,
-                focusNormY = portraitEditorState.focusNormY,
-                lensId = portraitEditorState.lensId,
-                isLoading = portraitEditorState.isLoading,
-                isRenderingPreview = portraitEditorState.isRenderingPreview,
-                isSaving = portraitEditorState.isSaving,
-                onApertureChange = viewModel::updatePortraitEditorAperture,
-                onRefocusPoint = viewModel::updatePortraitEditorFocus,
-                onSaveCopy = viewModel::saveEditedPortraitCopy,
-                onOpenSystemGallery = {
-                    val uri = portraitEditorState.sourceUri ?: uiState.lastCapturedPhoto?.uri
-                    if (uri != null) {
-                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "image/jpeg")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        val launched = runCatching { context.startActivity(viewIntent) }.isSuccess
-                        if (!launched) {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        }
-                    } else {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    }
-                },
-                onDismiss = viewModel::closePortraitEditor,
-            )
-        }
     }
 }
 
@@ -435,6 +397,7 @@ private fun OpticaViewfinderWorkspace(
     uiState: OpticaUiState,
     aiCamDetection: AiCamDetectionState,
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>,
+    trackedSubjectBox: SubjectBoxNorm?,
     isDarkTheme: Boolean,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
@@ -514,6 +477,8 @@ private fun OpticaViewfinderWorkspace(
             onRegisterSnapshotProvider = { provider -> snapshotProvider = provider },
             yuvFallbackBitmap = uiState.yuvFallbackBitmap,
             livePortraitMaskFlow = livePortraitMaskFlow,
+            trackedSubjectBox = trackedSubjectBox,
+            subjectTrackingEnabled = uiState.userSettings.subjectTrackingEnabled,
             portraitApertureFStop = uiState.portraitApertureFStop,
             liveFocusDistanceNorm = uiState.liveFocusDistanceNorm,
             liveAfFocused = uiState.liveAfFocused,
@@ -543,6 +508,7 @@ private fun OpticaViewfinderWorkspace(
             hasFlash = selected?.hasFlash == true,
             hdrMode = uiState.hdrMode,
             showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
+                uiState.cameraMode == OpticaCameraMode.BOKEH ||
                 uiState.cameraMode == OpticaCameraMode.PORTRAIT,
             isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
             isAiCamMode = uiState.cameraMode == OpticaCameraMode.AI_CAM,
@@ -733,7 +699,7 @@ private fun OpticaViewfinderWorkspace(
         ) {
             AnimatedVisibility(
                 visible = !uiState.showModesDrawer &&
-                    uiState.cameraMode == OpticaCameraMode.PORTRAIT &&
+                    uiState.cameraMode == OpticaCameraMode.BOKEH &&
                     session !is SessionVisualState.Error,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(120)),
@@ -781,7 +747,8 @@ private fun OpticaViewfinderWorkspace(
                 isEdgeToEdge = isEdgeToEdgePreview,
                 isExpanded = uiState.showModesDrawer,
                 cameraMode = uiState.cameraMode,
-                enabledModes = uiState.enabledModes,
+                primaryModes = uiState.primaryModes,
+                secondaryModes = uiState.secondaryModes,
                 rearLenses = uiState.rearLenses,
                 selectedCameraId = uiState.selectedCameraId,
                 isMacroSelected = uiState.selectedCameraId == "4",
@@ -1090,7 +1057,8 @@ private fun LeicaUnifiedBottomDeck(
     isEdgeToEdge: Boolean,
     isExpanded: Boolean,
     cameraMode: OpticaCameraMode,
-    enabledModes: List<OpticaCameraMode>,
+    primaryModes: List<OpticaCameraMode>,
+    secondaryModes: List<OpticaCameraMode>,
     rearLenses: List<CameraNodeInfo>,
     selectedCameraId: String?,
     isMacroSelected: Boolean,
@@ -1112,10 +1080,11 @@ private fun LeicaUnifiedBottomDeck(
     onToggleFrontCamera: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val extraModes = remember(enabledModes) {
-        OpticaCameraMode.entries.filter { it !in enabledModes }
-    }
     val hasMacroLens = remember(rearLenses) { rearLenses.any { it.id == "4" } }
+    val drawerModes = remember(secondaryModes) {
+        secondaryModes.take(OpticaCameraMode.MAX_SECONDARY_MODES)
+    }
+    val showMacroInDrawer = hasMacroLens && drawerModes.size < OpticaCameraMode.MAX_SECONDARY_MODES
     val showExpandedArea = isExpanded
     val topCorner by animateDpAsState(
         targetValue = if (isExpanded) 22.dp else 0.dp,
@@ -1227,8 +1196,8 @@ private fun LeicaUnifiedBottomDeck(
                     .padding(horizontal = 24.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Other modes (not already shown in the base strip) + Macro shortcut
-                if (extraModes.isNotEmpty() || hasMacroLens) {
+                // Up to 5 additional modes strictly ordered by Settings (+ Macro if slot available)
+                if (drawerModes.isNotEmpty() || showMacroInDrawer) {
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1236,7 +1205,7 @@ private fun LeicaUnifiedBottomDeck(
                         horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        extraModes.forEach { mode ->
+                        drawerModes.forEach { mode ->
                             val selected = cameraMode == mode && !isMacroSelected
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1264,7 +1233,7 @@ private fun LeicaUnifiedBottomDeck(
                                 )
                             }
                         }
-                        if (hasMacroLens) {
+                        if (showMacroInDrawer) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -1381,8 +1350,8 @@ private fun LeicaUnifiedBottomDeck(
             }
         }
 
-        // Subtle pill when a mode outside the base strip or Macro is active (only when collapsed)
-        if (!isExpanded && (cameraMode !in enabledModes || isMacroSelected)) {
+        // Subtle pill when a mode outside the 3 primary modes or Macro is active (only when collapsed)
+        if (!isExpanded && (cameraMode !in primaryModes || isMacroSelected)) {
             Surface(
                 color = Color(0xFF141416).copy(alpha = 0.72f),
                 shape = CircleShape,
@@ -1403,7 +1372,7 @@ private fun LeicaUnifiedBottomDeck(
             }
         }
 
-        // Base enabled mode strip — stays continuously visible as the deck stretches above it
+        // Primary mode strip (max 3 modes ordered by Settings)
         val modeSpacing by animateDpAsState(
             targetValue = if (isExpanded) 30.dp else 26.dp,
             animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
@@ -1417,7 +1386,7 @@ private fun LeicaUnifiedBottomDeck(
             horizontalArrangement = Arrangement.spacedBy(modeSpacing, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(enabledModes) { mode ->
+            items(primaryModes) { mode ->
                 val selected = mode == cameraMode && !isMacroSelected
                 val labelColor by animateColorAsState(
                     targetValue = if (selected) textPrimary else textPrimary.copy(alpha = 0.56f),
@@ -1627,23 +1596,6 @@ private fun GalleryThumbnailButton(
                             modifier = Modifier.size(14.dp),
                         )
                     }
-                } else if (lastCapturedPhoto.isPortraitEditable) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(3.dp)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.72f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BlurOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
                 }
             } else {
                 Icon(
@@ -1747,7 +1699,8 @@ private fun MiuiAdaptiveShutterButton(
     }
 
     val showRedDot = !capturing && !recording && (
-        cameraMode == OpticaCameraMode.PORTRAIT ||
+        cameraMode == OpticaCameraMode.BOKEH ||
+            cameraMode == OpticaCameraMode.PORTRAIT ||
             cameraMode == OpticaCameraMode.NIGHT ||
             cameraMode == OpticaCameraMode.AI_CAM
         )

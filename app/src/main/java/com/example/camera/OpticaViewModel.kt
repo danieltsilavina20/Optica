@@ -27,6 +27,7 @@ import com.example.camera.model.OpticaVideoResolution
 import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
+import com.example.camera.model.SubjectBoxNorm
 import com.example.camera.model.Tele5xProfile
 import com.example.camera.model.TucanaHalCapabilities
 import kotlinx.coroutines.CancellationException
@@ -90,7 +91,6 @@ data class OpticaUiState(
     val logs: List<SessionLogEntry> = emptyList(),
     val showSettingsSheet: Boolean = false,
     val showInspectorSheet: Boolean = false,
-    val showPortraitEditor: Boolean = false,
     val lastCapturedPhoto: CapturedPhoto? = null,
     val statusBannerMessage: String? = null,
     val captureFlashTick: Long = 0L,
@@ -114,6 +114,14 @@ data class OpticaUiState(
 
     val enabledModes: List<OpticaCameraMode>
         get() = userSettings.enabledModes
+
+    val primaryModes: List<OpticaCameraMode>
+        get() = userSettings.enabledModes.take(OpticaCameraMode.MAX_PRIMARY_MODES)
+
+    val secondaryModes: List<OpticaCameraMode>
+        get() = userSettings.enabledModes
+            .drop(OpticaCameraMode.MAX_PRIMARY_MODES)
+            .take(OpticaCameraMode.MAX_SECONDARY_MODES)
 
     val liveAfFocused: Boolean
         get() {
@@ -169,7 +177,7 @@ data class OpticaUiState(
     val visibleRearLensesForMode: List<CameraNodeInfo>
         get() = when (cameraMode) {
             OpticaCameraMode.PRO_108MP -> rearLenses.filter { it.id == "0" }.ifEmpty { rearLenses }
-            OpticaCameraMode.PORTRAIT -> rearLenses.filter { it.id == "0" || it.id == "2" }.ifEmpty { rearLenses }
+            OpticaCameraMode.BOKEH, OpticaCameraMode.PORTRAIT -> rearLenses.filter { it.id == "0" || it.id == "2" }.ifEmpty { rearLenses }
             else -> rearLenses
         }
 
@@ -197,7 +205,7 @@ data class OpticaUiState(
         get() = when {
             isFrontCameraSelected -> 1.0f
             cameraMode == OpticaCameraMode.PRO_108MP -> 1.0f
-            cameraMode == OpticaCameraMode.PORTRAIT -> 1.0f
+            cameraMode == OpticaCameraMode.BOKEH || cameraMode == OpticaCameraMode.PORTRAIT -> 1.0f
             rearLenses.any { it.id == "4" } -> MACRO_ZOOM_VALUE
             rearLenses.any { it.id == "3" } -> 0.6f
             else -> 1.0f
@@ -207,7 +215,7 @@ data class OpticaUiState(
         get() = when {
             isFrontCameraSelected -> (selectedCamera?.zoomRatioRange?.second ?: 2.0f).coerceIn(1.5f, 2.5f)
             cameraMode == OpticaCameraMode.PRO_108MP -> 10.0f
-            cameraMode == OpticaCameraMode.PORTRAIT -> when {
+            cameraMode == OpticaCameraMode.BOKEH || cameraMode == OpticaCameraMode.PORTRAIT -> when {
                 rearLenses.any { it.id == "2" } && rearLenses.any { it.id == "5" } -> 5.0f
                 rearLenses.any { it.id == "2" } -> 4.0f
                 else -> 3.0f
@@ -238,7 +246,7 @@ data class OpticaUiState(
             cameraMode: OpticaCameraMode = OpticaCameraMode.PHOTO,
         ): String {
             if (cameraId == "5") return "id5_${tele5xProfile.name}"
-            return if (cameraMode == OpticaCameraMode.PORTRAIT) "portrait_gl" else "std_texture"
+            return if (cameraMode == OpticaCameraMode.BOKEH) "bokeh_gl" else "std_texture"
         }
 
         fun baseZoomForLens(cameraId: String): Float = when (cameraId) {
@@ -283,19 +291,6 @@ data class OpticaUiState(
     }
 }
 
-data class PortraitEditorState(
-    val sourceUri: Uri? = null,
-    val sharpPreviewBitmap: Bitmap? = null,
-    val bokehPreviewBitmap: Bitmap? = null,
-    val apertureFStop: Float = 2.8f,
-    val focusNormX: Float = 0.5f,
-    val focusNormY: Float = 0.45f,
-    val lensId: String = "2",
-    val isLoading: Boolean = false,
-    val isRenderingPreview: Boolean = false,
-    val isSaving: Boolean = false,
-)
-
 class OpticaViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
@@ -322,12 +317,8 @@ class OpticaViewModel(
     private val _aiCamDetection = MutableStateFlow(AiCamDetectionState())
     val aiCamDetection: StateFlow<AiCamDetectionState> = _aiCamDetection.asStateFlow()
 
-    private val _portraitEditorState = MutableStateFlow(PortraitEditorState())
-    val portraitEditorState: StateFlow<PortraitEditorState> = _portraitEditorState.asStateFlow()
-
-    private var activeEditorBundle: EditablePortraitBundle? = null
-    private var editorPreviewRenderJob: Job? = null
-    private val editorBokehProcessor by lazy { PortraitBokehProcessor(getApplication()) }
+    private val _trackedSubjectBox = MutableStateFlow<SubjectBoxNorm?>(null)
+    val trackedSubjectBox: StateFlow<SubjectBoxNorm?> = _trackedSubjectBox.asStateFlow()
 
     private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var currentDisplayRotation: Int = Surface.ROTATION_0
@@ -361,6 +352,7 @@ class OpticaViewModel(
                 val prev = _uiState.value.userSettings
                 _uiState.update { it.copy(userSettings = loaded) }
                 controller.updatePortraitAperture(loaded.portraitApertureFStop)
+                controller.updateSubjectTrackingEnabled(loaded.subjectTrackingEnabled)
 
                 val needsSessionReconfig = prev.photoResolution != loaded.photoResolution ||
                     prev.outputFormat != loaded.outputFormat ||
@@ -417,7 +409,7 @@ class OpticaViewModel(
                 state.copy(
                     cameras = mergedCameras,
                     selectedCameraId = targetId ?: state.selectedCameraId,
-                    lastRearCameraId = if (targetIsRear && targetId != null) targetId else state.lastRearCameraId,
+                    lastRearCameraId = if (targetIsRear) targetId else state.lastRearCameraId,
                     logs = mergedLogs,
                 )
             }
@@ -565,7 +557,8 @@ class OpticaViewModel(
         if (currentState.sessionState is SessionVisualState.Recording) return
         val nextMode = when {
             currentState.cameraMode == OpticaCameraMode.PRO_108MP && cameraId != "0" -> OpticaCameraMode.PHOTO
-            currentState.cameraMode == OpticaCameraMode.PORTRAIT && cameraId !in setOf("0", "2", "1") -> OpticaCameraMode.PHOTO
+            (currentState.cameraMode == OpticaCameraMode.BOKEH || currentState.cameraMode == OpticaCameraMode.PORTRAIT) &&
+                cameraId !in setOf("0", "2", "1") -> OpticaCameraMode.PHOTO
             else -> currentState.cameraMode
         }
         val modeChanged = nextMode != currentState.cameraMode
@@ -724,6 +717,7 @@ class OpticaViewModel(
         val satId = state.halCapabilities.preferredSatId
         if (satId != null &&
             state.halCapabilities.canUseLogicalSatZoom() &&
+            state.cameraMode != OpticaCameraMode.BOKEH &&
             state.cameraMode != OpticaCameraMode.PORTRAIT &&
             currentId == satId &&
             targetGlobalZoom >= (if (hasMacro) 0.52f else 0.4f)
@@ -731,7 +725,7 @@ class OpticaViewModel(
             return satId to targetGlobalZoom.coerceAtLeast(0.6f)
         }
 
-        if (state.cameraMode == OpticaCameraMode.PORTRAIT) {
+        if (state.cameraMode == OpticaCameraMode.BOKEH || state.cameraMode == OpticaCameraMode.PORTRAIT) {
             val use2x = has2x && (
                 (currentId == "2" && targetGlobalZoom >= 1.90f) ||
                     (currentId != "2" && targetGlobalZoom >= 1.98f)
@@ -779,7 +773,7 @@ class OpticaViewModel(
         val currentId = state.selectedCameraId ?: "0"
         val nextId = when (mode) {
             OpticaCameraMode.PRO_108MP -> if (state.rearLenses.any { it.id == "0" }) "0" else currentId
-            OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
+            OpticaCameraMode.BOKEH, OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
                 rearLenses = state.rearLenses,
                 isFrontCameraSelected = state.isFrontCameraSelected,
                 currentId = currentId,
@@ -790,7 +784,10 @@ class OpticaViewModel(
             OpticaUiState.baseZoomForLens(nextId)
         } else {
             state.globalZoom.coerceIn(
-                if (mode == OpticaCameraMode.PRO_108MP || mode == OpticaCameraMode.PORTRAIT) 1.0f else state.minGlobalZoom,
+                if (mode == OpticaCameraMode.PRO_108MP ||
+                    mode == OpticaCameraMode.BOKEH ||
+                    mode == OpticaCameraMode.PORTRAIT
+                ) 1.0f else state.minGlobalZoom,
                 state.maxGlobalZoom,
             )
         }
@@ -854,11 +851,14 @@ class OpticaViewModel(
         if (state.sessionState is SessionVisualState.Recording) return
         val macroNode = state.rearLenses.firstOrNull { it.id == "4" } ?: return
         val prevSurfaceKey = state.surfaceInstanceKey
-        val exitedPortrait = state.cameraMode == OpticaCameraMode.PORTRAIT
-        if (exitedPortrait) _livePortraitMask.value = null
+        val exitedBokeh = state.cameraMode == OpticaCameraMode.BOKEH
+        if (exitedBokeh) _livePortraitMask.value = null
+        val exitedRestricted = state.cameraMode == OpticaCameraMode.BOKEH ||
+            state.cameraMode == OpticaCameraMode.PORTRAIT ||
+            state.cameraMode == OpticaCameraMode.PRO_108MP
         _uiState.update {
             it.copy(
-                cameraMode = if (it.cameraMode == OpticaCameraMode.PORTRAIT || it.cameraMode == OpticaCameraMode.PRO_108MP) {
+                cameraMode = if (exitedRestricted) {
                     OpticaCameraMode.PHOTO
                 } else {
                     it.cameraMode
@@ -872,7 +872,7 @@ class OpticaViewModel(
             cameraId = macroNode.id,
             initialSensorZoom = 1.0f,
             transitionSnapshot = snapshot,
-            forceReopenSameCamera = state.cameraMode == OpticaCameraMode.PORTRAIT || state.cameraMode == OpticaCameraMode.PRO_108MP,
+            forceReopenSameCamera = exitedRestricted,
             previousSurfaceKey = prevSurfaceKey,
         )
     }
@@ -1043,6 +1043,7 @@ class OpticaViewModel(
             flashMode = stateSnapshot.flashMode,
             initialZoomRatio = pendingInitialSensorZoom,
             portraitApertureFStop = stateSnapshot.userSettings.portraitApertureFStop,
+            subjectTrackingEnabled = stateSnapshot.userSettings.subjectTrackingEnabled,
         )
 
         openJob?.cancel()
@@ -1079,7 +1080,7 @@ class OpticaViewModel(
                         _uiState.update { it.copy(yuvFallbackBitmap = bmp) }
                     },
                     onPortraitLiveMask = { maskFrame ->
-                        if (_uiState.value.cameraMode == OpticaCameraMode.PORTRAIT) {
+                        if (_uiState.value.cameraMode == OpticaCameraMode.BOKEH) {
                             _livePortraitMask.value = maskFrame
                             val nextSubjectMode = maskFrame?.subjectMode ?: PortraitSubjectMode.STANDBY_SHARP
                             if (_uiState.value.portraitSubjectMode != nextSubjectMode) {
@@ -1090,6 +1091,13 @@ class OpticaViewModel(
                     onAiCamDetection = { detection ->
                         if (_uiState.value.cameraMode == OpticaCameraMode.AI_CAM) {
                             _aiCamDetection.value = detection
+                        }
+                    },
+                    onTrackedSubjectBox = { box ->
+                        if (_uiState.value.userSettings.subjectTrackingEnabled) {
+                            _trackedSubjectBox.value = box
+                        } else if (_trackedSubjectBox.value != null) {
+                            _trackedSubjectBox.value = null
                         }
                     },
                     onTelemetry = { telemetry ->
@@ -1396,6 +1404,8 @@ class OpticaViewModel(
             val initialVisual = when {
                 stateSnapshot.cameraMode == OpticaCameraMode.NIGHT ->
                     SessionVisualState.NightProcessing(selected.id, 0.08f)
+                stateSnapshot.cameraMode == OpticaCameraMode.BOKEH ->
+                    SessionVisualState.PortraitProcessing(selected.id, "Capture Bokeh…")
                 stateSnapshot.cameraMode == OpticaCameraMode.PORTRAIT ->
                     SessionVisualState.PortraitProcessing(selected.id, "Capture Portrait…")
                 stateSnapshot.cameraMode == OpticaCameraMode.AI_CAM ->
@@ -1643,239 +1653,16 @@ class OpticaViewModel(
         }
     }
 
-    fun openPortraitEditor(uri: Uri) {
-        editorPreviewRenderJob?.cancel()
-        releaseEditorBitmaps()
-        _uiState.update { it.copy(showPortraitEditor = true) }
-        _portraitEditorState.value = PortraitEditorState(
-            sourceUri = uri,
-            isLoading = true,
-        )
+    fun setSubjectTrackingEnabled(enabled: Boolean) {
+        if (!enabled) {
+            _trackedSubjectBox.value = null
+        }
+        controller.updateSubjectTrackingEnabled(enabled)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(subjectTrackingEnabled = enabled))
+        }
         viewModelScope.launch {
-            val appCtx = getApplication<Application>()
-            val bundle = withContext(Dispatchers.IO) {
-                PortraitMetadataHelper.loadEditablePortraitBundle(appCtx, uri)
-            }
-            if (bundle == null) {
-                _uiState.update { it.copy(showPortraitEditor = false) }
-                _portraitEditorState.value = PortraitEditorState()
-                showTemporaryBanner("Données bokeh non-destructives indisponibles")
-                return@launch
-            }
-            activeEditorBundle = bundle
-            val previewSharp = withContext(Dispatchers.Default) {
-                val src = bundle.sharpBitmap
-                val maxSide = 1280f
-                val longSide = maxOf(src.width, src.height).coerceAtLeast(1)
-                if (longSide > maxSide) {
-                    val s = maxSide / longSide.toFloat()
-                    Bitmap.createScaledBitmap(
-                        src,
-                        (src.width * s).toInt().coerceAtLeast(1),
-                        (src.height * s).toInt().coerceAtLeast(1),
-                        true,
-                    )
-                } else {
-                    src.copy(Bitmap.Config.ARGB_8888, false)
-                }
-            }
-            val initialBokeh = withContext(Dispatchers.Default) {
-                editorBokehProcessor.renderStillBokehWithMask(
-                    sharpBitmap = previewSharp,
-                    alphaMap = bundle.alphaMap,
-                    maskW = bundle.maskWidth,
-                    maskH = bundle.maskHeight,
-                    apertureFStop = bundle.metadata.apertureFStop,
-                    focusNormX = bundle.metadata.focusNormX,
-                    focusNormY = bundle.metadata.focusNormY,
-                    lensId = bundle.metadata.lensId,
-                )
-            }
-            _portraitEditorState.value = PortraitEditorState(
-                sourceUri = uri,
-                sharpPreviewBitmap = previewSharp,
-                bokehPreviewBitmap = initialBokeh,
-                apertureFStop = bundle.metadata.apertureFStop.coerceIn(1.4f, 8.0f),
-                focusNormX = bundle.metadata.focusNormX.coerceIn(0.05f, 0.95f),
-                focusNormY = bundle.metadata.focusNormY.coerceIn(0.05f, 0.95f),
-                lensId = bundle.metadata.lensId,
-                isLoading = false,
-                isRenderingPreview = false,
-                isSaving = false,
-            )
-        }
-    }
-
-    fun updatePortraitEditorAperture(fStop: Float) {
-        val clamped = fStop.coerceIn(1.4f, 8.0f)
-        val cur = _portraitEditorState.value
-        _portraitEditorState.value = cur.copy(apertureFStop = clamped)
-        scheduleEditorPreviewRender(
-            apertureFStop = clamped,
-            focusNormX = cur.focusNormX,
-            focusNormY = cur.focusNormY,
-        )
-    }
-
-    fun updatePortraitEditorFocus(normX: Float, normY: Float) {
-        val fx = normX.coerceIn(0.05f, 0.95f)
-        val fy = normY.coerceIn(0.05f, 0.95f)
-        val cur = _portraitEditorState.value
-        _portraitEditorState.value = cur.copy(focusNormX = fx, focusNormY = fy)
-        scheduleEditorPreviewRender(
-            apertureFStop = cur.apertureFStop,
-            focusNormX = fx,
-            focusNormY = fy,
-        )
-    }
-
-    private fun scheduleEditorPreviewRender(
-        apertureFStop: Float,
-        focusNormX: Float,
-        focusNormY: Float,
-    ) {
-        val bundle = activeEditorBundle ?: return
-        val sharpPreview = _portraitEditorState.value.sharpPreviewBitmap ?: return
-        editorPreviewRenderJob?.cancel()
-        editorPreviewRenderJob = viewModelScope.launch {
-            delay(42L)
-            _portraitEditorState.update { it.copy(isRenderingPreview = true) }
-            val rendered = withContext(Dispatchers.Default) {
-                editorBokehProcessor.renderStillBokehWithMask(
-                    sharpBitmap = sharpPreview,
-                    alphaMap = bundle.alphaMap,
-                    maskW = bundle.maskWidth,
-                    maskH = bundle.maskHeight,
-                    apertureFStop = apertureFStop,
-                    focusNormX = focusNormX,
-                    focusNormY = focusNormY,
-                    lensId = bundle.metadata.lensId,
-                )
-            }
-            val oldPreview = _portraitEditorState.value.bokehPreviewBitmap
-            _portraitEditorState.update {
-                it.copy(
-                    bokehPreviewBitmap = rendered,
-                    isRenderingPreview = false,
-                )
-            }
-            if (oldPreview != null && oldPreview !== rendered && oldPreview !== sharpPreview && !oldPreview.isRecycled) {
-                oldPreview.recycle()
-            }
-        }
-    }
-
-    fun saveEditedPortraitCopy() {
-        val bundle = activeEditorBundle ?: return
-        val edState = _portraitEditorState.value
-        if (edState.isSaving) return
-        _portraitEditorState.update { it.copy(isSaving = true) }
-        viewModelScope.launch {
-            val appCtx = getApplication<Application>()
-            val saveRes = withContext(Dispatchers.Default) {
-                runCatching {
-                    val fullRendered = editorBokehProcessor.renderStillBokehWithMask(
-                        sharpBitmap = bundle.sharpBitmap,
-                        alphaMap = bundle.alphaMap,
-                        maskW = bundle.maskWidth,
-                        maskH = bundle.maskHeight,
-                        apertureFStop = edState.apertureFStop,
-                        focusNormX = edState.focusNormX,
-                        focusNormY = edState.focusNormY,
-                        lensId = bundle.metadata.lensId,
-                    )
-                    val editId = PortraitMetadataHelper.newEditId()
-                    val newMeta = PortraitXmpMetadata(
-                        apertureFStop = edState.apertureFStop,
-                        focusNormX = edState.focusNormX,
-                        focusNormY = edState.focusNormY,
-                        lensId = bundle.metadata.lensId,
-                        maskWidth = bundle.maskWidth,
-                        maskHeight = bundle.maskHeight,
-                        editId = editId,
-                    )
-                    val rawJpeg = MediaStorageHelper.compressBitmapToJpeg(fullRendered, quality = 95)
-                    val xmpJpeg = PortraitMetadataHelper.injectXmpIntoJpeg(
-                        rawJpeg,
-                        PortraitMetadataHelper.buildPortraitXmpXml(newMeta),
-                    )
-                    val sizeLabel = "${fullRendered.width}×${fullRendered.height}"
-                    val thumb = Bitmap.createScaledBitmap(
-                        fullRendered,
-                        220.coerceAtMost(fullRendered.width),
-                        ((220f / fullRendered.width.coerceAtLeast(1)) * fullRendered.height).toInt().coerceAtLeast(1),
-                        true,
-                    )
-                    if (fullRendered !== bundle.sharpBitmap && !fullRendered.isRecycled) {
-                        fullRendered.recycle()
-                    }
-                    val badge = if (bundle.metadata.lensId == "2") "2x" else if (bundle.metadata.lensId == "1") "Front" else "1x"
-                    val uri = MediaStorageHelper.saveJpegCapture(
-                        context = appCtx,
-                        jpegBytes = xmpJpeg,
-                        cameraId = bundle.metadata.lensId,
-                        badge = badge,
-                        suffix = "Portrait_Edit",
-                    ).getOrThrow()
-                    PortraitMetadataHelper.saveEditablePortraitBundle(
-                        context = appCtx,
-                        savedUri = uri,
-                        sharpBaseBitmap = bundle.sharpBitmap,
-                        alphaMap = bundle.alphaMap,
-                        maskW = bundle.maskWidth,
-                        maskH = bundle.maskHeight,
-                        meta = newMeta,
-                    )
-                    CapturedPhoto(
-                        uri = uri,
-                        cameraId = bundle.metadata.lensId,
-                        resolutionLabel = sizeLabel,
-                        byteSize = xmpJpeg.size,
-                        thumbnail = thumb,
-                        isPortraitEditable = true,
-                        portraitApertureFStop = edState.apertureFStop,
-                        portraitLensId = bundle.metadata.lensId,
-                    )
-                }
-            }
-            saveRes.onSuccess { newPhoto ->
-                _uiState.update { it.copy(lastCapturedPhoto = newPhoto) }
-                closePortraitEditor()
-                showTemporaryBanner("Portrait ré-édité enregistré (${String.format(Locale.US, "f/%.1f", edState.apertureFStop)})")
-            }.onFailure { err ->
-                _portraitEditorState.update { it.copy(isSaving = false) }
-                showTemporaryBanner("Échec sauvegarde édition : ${err.message}")
-            }
-        }
-    }
-
-    fun closePortraitEditor() {
-        editorPreviewRenderJob?.cancel()
-        _uiState.update { it.copy(showPortraitEditor = false) }
-        _portraitEditorState.value = PortraitEditorState()
-        releaseEditorBitmaps()
-    }
-
-    private fun releaseEditorBitmaps() {
-        val prev = _portraitEditorState.value
-        val bundle = activeEditorBundle
-        activeEditorBundle = null
-        runCatching {
-            if (prev.bokehPreviewBitmap != null &&
-                prev.bokehPreviewBitmap !== prev.sharpPreviewBitmap &&
-                !prev.bokehPreviewBitmap.isRecycled
-            ) {
-                prev.bokehPreviewBitmap.recycle()
-            }
-            if (prev.sharpPreviewBitmap != null &&
-                prev.sharpPreviewBitmap !== bundle?.sharpBitmap &&
-                !prev.sharpPreviewBitmap.isRecycled
-            ) {
-                prev.sharpPreviewBitmap.recycle()
-            }
-            if (bundle != null && !bundle.sharpBitmap.isRecycled) {
-                bundle.sharpBitmap.recycle()
-            }
+            userPrefsRepo.setSubjectTrackingEnabled(enabled)
         }
     }
 
@@ -1896,16 +1683,13 @@ class OpticaViewModel(
     }
 
     fun toggleEnabledMode(mode: OpticaCameraMode) {
-        if (mode == OpticaCameraMode.PHOTO) {
-            showTemporaryBanner("Le mode Photo reste toujours actif")
+        if (mode in OpticaCameraMode.LOCKED_MODES) {
+            showTemporaryBanner("Photo et Vidéo restent toujours actifs")
             return
         }
+        val order = _uiState.value.userSettings.modeOrder
         val current = _uiState.value.userSettings.enabledModes.toMutableList()
         if (mode in current) {
-            if (current.size <= 2) {
-                showTemporaryBanner("Conservez au moins 2 modes actifs")
-                return
-            }
             current.remove(mode)
             if (_uiState.value.cameraMode == mode) {
                 selectCameraMode(OpticaCameraMode.PHOTO)
@@ -1913,18 +1697,53 @@ class OpticaViewModel(
         } else {
             current.add(mode)
         }
-        val ordered = OpticaCameraMode.entries.filter { it in current }
-        _uiState.update { it.copy(userSettings = it.userSettings.copy(enabledModes = ordered)) }
-        viewModelScope.launch { userPrefsRepo.setEnabledModes(ordered) }
+        val (sanitizedOrder, sanitizedEnabled) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(order, current)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(modeOrder = sanitizedOrder, enabledModes = sanitizedEnabled))
+        }
+        viewModelScope.launch { userPrefsRepo.setModeConfig(sanitizedOrder, sanitizedEnabled) }
+    }
+
+    fun moveModeUp(mode: OpticaCameraMode) {
+        val currentOrder = _uiState.value.userSettings.modeOrder.toMutableList()
+        val idx = currentOrder.indexOf(mode)
+        if (idx <= 0) return
+        currentOrder[idx] = currentOrder[idx - 1].also { currentOrder[idx - 1] = currentOrder[idx] }
+        val (sanitizedOrder, sanitizedEnabled) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
+            currentOrder,
+            _uiState.value.userSettings.enabledModes,
+        )
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(modeOrder = sanitizedOrder, enabledModes = sanitizedEnabled))
+        }
+        viewModelScope.launch { userPrefsRepo.setModeConfig(sanitizedOrder, sanitizedEnabled) }
+    }
+
+    fun moveModeDown(mode: OpticaCameraMode) {
+        val currentOrder = _uiState.value.userSettings.modeOrder.toMutableList()
+        val idx = currentOrder.indexOf(mode)
+        if (idx < 0 || idx >= currentOrder.lastIndex) return
+        currentOrder[idx] = currentOrder[idx + 1].also { currentOrder[idx + 1] = currentOrder[idx] }
+        val (sanitizedOrder, sanitizedEnabled) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
+            currentOrder,
+            _uiState.value.userSettings.enabledModes,
+        )
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(modeOrder = sanitizedOrder, enabledModes = sanitizedEnabled))
+        }
+        viewModelScope.launch { userPrefsRepo.setModeConfig(sanitizedOrder, sanitizedEnabled) }
     }
 
     fun resetEnabledModes() {
-        val defaults = OpticaCameraMode.DEFAULT_MINIMAL_MODES
-        if (_uiState.value.cameraMode !in defaults) {
+        val defaultOrder = OpticaCameraMode.DEFAULT_MODE_ORDER
+        val defaultEnabled = OpticaCameraMode.DEFAULT_ENABLED_MODES
+        if (_uiState.value.cameraMode !in defaultEnabled) {
             selectCameraMode(OpticaCameraMode.PHOTO)
         }
-        _uiState.update { it.copy(userSettings = it.userSettings.copy(enabledModes = defaults)) }
-        viewModelScope.launch { userPrefsRepo.setEnabledModes(defaults) }
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(modeOrder = defaultOrder, enabledModes = defaultEnabled))
+        }
+        viewModelScope.launch { userPrefsRepo.setModeConfig(defaultOrder, defaultEnabled) }
     }
 
     fun exportReproductionGuidePdf(onReady: (Uri) -> Unit) {
@@ -2058,8 +1877,6 @@ class OpticaViewModel(
         closeJob?.cancel()
         closingBadgeJob?.cancel()
         watchdogJob?.cancel()
-        editorPreviewRenderJob?.cancel()
-        releaseEditorBitmaps()
         controller.release()
         super.onCleared()
     }
