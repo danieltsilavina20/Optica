@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "org.lineageos.aperture"
+    applicationId = "org.lineageos.aperture.dev"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

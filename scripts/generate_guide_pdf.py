@@ -257,7 +257,7 @@ def build_pages() -> List[PageBuilder]:
     col_w = CONTENT_W / 4.0
     metrics = [
         ("DISTRIBUTION", "APK autonome", "Sans root / sans Magisk"),
-        ("IDENTIFIANT", "org.lineageos.aperture", "minSdk 24 · targetSdk 36"),
+        ("IDENTIFIANT", "org.lineageos.aperture.dev", "minSdk 24 · targetSdk 36"),
         ("CAPTEURS", "5 optiques arrière", "0.4x Macro à 50x"),
         ("MOTEUR IA", "100% hors-ligne", "Sans Google Play Services"),
     ]
@@ -344,8 +344,9 @@ def build_pages() -> List[PageBuilder]:
         y,
         "Compatibilité ROM sans privilèges système",
         "Les clés vendor tucana (ex. contrôle d'ouverture et profils opmode 5x) sont interrogées avec "
-        "garde-fous try/catch et repli automatique sur une session Camera2 standard. Aucun fichier système "
-        "ne doit être remplacé pour lancer l'application au quotidien.",
+        "garde-fous try/catch et repli automatique sur une session Camera2 standard. L'identifiant "
+        "org.lineageos.aperture.dev évite tout conflit avec Aperture tout en restant autorisé dans "
+        "vendor.camera.aux.packagelist pour accéder aux capteurs auxiliaires sans root ni Magisk.",
         accent=C_GREEN,
     )
 
