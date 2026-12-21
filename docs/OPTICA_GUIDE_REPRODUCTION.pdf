@@ -662,7 +662,7 @@ endobj
 << /Type /Page /Parent 4 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 9 0 R >>
 endobj
 11 0 obj
-<< /Length 10309 >>
+<< /Length 10321 >>
 stream
 0.055 0.055 0.063 rg
 0.00 797.89 595.28 44.00 re f
@@ -701,13 +701,13 @@ BT /F1 9.10 Tf 1 0 0 1 42.00 722.89 Tm (par défaut.) Tj ET
 0.851 0.169 0.141 rg
 42.00 698.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 52.00 684.89 Tm (Barre inférieure épurée) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 52.00 684.89 Tm (Barre inférieure extensible) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 672.89 Tm (Par défaut seuls Portrait, Photo et Vidéo apparaissent. Le déclencheur) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 672.89 Tm (Tirer vers le haut étire directement la barre des modes de base) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 662.49 Tm (adopte un anneau fin argenté avec point rouge discret en Portrait / Nuit) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 662.49 Tm (\(Portrait, Photo, Vidéo\) pour révéler les autres modes dans le même) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 652.09 Tm (/ AI.) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 652.09 Tm (style Leica, sans tiroir séparé.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
@@ -715,13 +715,13 @@ BT /F1 7.40 Tf 1 0 0 1 52.00 652.09 Tm (/ AI.) Tj ET
 0.055 0.055 0.063 rg
 303.64 698.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 313.64 684.89 Tm (Tiroir coulissant vers le haut) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 313.64 684.89 Tm (Molette zoom Leica animée) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 672.89 Tm (Tirer vers le haut soulève naturellement les modes déjà actifs dans une) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 672.89 Tm (Arc gradué à 72 repères usinés, équivalences 35 mm \(14/24/50/120) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 662.49 Tm (feuille obsidienne dépolie avec raccourcis d'optique, grille et lien) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 662.49 Tm (mm\), ressort fluide et retour haptique. Ouverture par défaut sur) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 652.09 Tm (Personnaliser.) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 652.09 Tm (l'objectif principal 1x.) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
@@ -729,13 +729,13 @@ BT /F1 7.40 Tf 1 0 0 1 313.64 652.09 Tm (Personnaliser.) Tj ET
 0.851 0.169 0.141 rg
 42.00 630.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 52.00 616.89 Tm (Paramètres éditoriaux Leica) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 52.00 616.89 Tm (Cadre de mise au point Leica) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 604.89 Tm (Nouvelle section MODES DE L'APPAREIL \(Photo verrouillé) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 604.89 Tm (Grand cadre lumineux à équerres s'adaptant au sujet en Portrait,) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 594.49 Tm (indispensable, min. 2 modes, bouton Réinitialiser\) et persistance) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 594.49 Tm (accompagné du curseur vertical de luminosité solaire \(EV réel -2.0 à) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 52.00 584.09 Tm (DataStore via enabled_modes.) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 52.00 584.09 Tm (+2.0\).) Tj ET
 0.961 0.953 0.937 rg
 0.847 0.835 0.812 RG
 0.50 w
@@ -743,13 +743,13 @@ BT /F1 7.40 Tf 1 0 0 1 52.00 584.09 Tm (DataStore via enabled_modes.) Tj ET
 0.055 0.055 0.063 rg
 303.64 630.89 249.64 2.50 re f
 0.086 0.086 0.094 rg
-BT /F2 8.40 Tf 1 0 0 1 313.64 616.89 Tm (Export PDF intégré) Tj ET
+BT /F2 8.40 Tf 1 0 0 1 313.64 616.89 Tm (Export PDF & personnalisation) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 604.89 Tm (Depuis Paramètres > GUIDE & DIAGNOSTIC > Exporter le guide PDF,) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 604.89 Tm (Section MODES DE L'APPAREIL dans Paramètres \(min. 2 modes,) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 594.49 Tm (Optica génère ce guide localement \(PdfDocument A4\) et ouvre le menu) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 594.49 Tm (Photo verrouillé\) et export A4 local via GUIDE & DIAGNOSTIC >) Tj ET
 0.373 0.365 0.345 rg
-BT /F1 7.40 Tf 1 0 0 1 313.64 584.09 Tm (de partage Android.) Tj ET
+BT /F1 7.40 Tf 1 0 0 1 313.64 584.09 Tm (Exporter le guide PDF.) Tj ET
 0.851 0.169 0.141 rg
 47.60 558.39 m
 47.60 559.83 46.44 560.99 45.00 560.99 c
@@ -919,11 +919,11 @@ xref
 0000019862 00000 n 
 0000028195 00000 n 
 0000028348 00000 n 
-0000038710 00000 n 
-0000038864 00000 n 
-0000038914 00000 n 
+0000038722 00000 n 
+0000038876 00000 n 
+0000038926 00000 n 
 trailer
 << /Size 15 /Root 13 0 R /Info 14 0 R >>
 startxref
-39065
+39077
 %%EOF

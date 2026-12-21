@@ -579,10 +579,10 @@ def build_pages() -> List[PageBuilder]:
     y += 8.0
 
     ui_cards = [
-        ("Barre inférieure épurée", "Par défaut seuls Portrait, Photo et Vidéo apparaissent. Le déclencheur adopte un anneau fin argenté avec point rouge discret en Portrait / Nuit / AI."),
-        ("Tiroir coulissant vers le haut", "Tirer vers le haut soulève naturellement les modes déjà actifs dans une feuille obsidienne dépolie avec raccourcis d'optique, grille et lien Personnaliser."),
-        ("Paramètres éditoriaux Leica", "Nouvelle section MODES DE L'APPAREIL (Photo verrouillé indispensable, min. 2 modes, bouton Réinitialiser) et persistance DataStore via enabled_modes."),
-        ("Export PDF intégré", "Depuis Paramètres > GUIDE & DIAGNOSTIC > Exporter le guide PDF, Optica génère ce guide localement (PdfDocument A4) et ouvre le menu de partage Android."),
+        ("Barre inférieure extensible", "Tirer vers le haut étire directement la barre des modes de base (Portrait, Photo, Vidéo) pour révéler les autres modes dans le même style Leica, sans tiroir séparé."),
+        ("Molette zoom Leica animée", "Arc gradué à 72 repères usinés, équivalences 35 mm (14/24/50/120 mm), ressort fluide et retour haptique. Ouverture par défaut sur l'objectif principal 1x."),
+        ("Cadre de mise au point Leica", "Grand cadre lumineux à équerres s'adaptant au sujet en Portrait, accompagné du curseur vertical de luminosité solaire (EV réel -2.0 à +2.0)."),
+        ("Export PDF & personnalisation", "Section MODES DE L'APPAREIL dans Paramètres (min. 2 modes, Photo verrouillé) et export A4 local via GUIDE & DIAGNOSTIC > Exporter le guide PDF."),
     ]
     cw = (CONTENT_W - 12.0) / 2.0
     for i, (t, d) in enumerate(ui_cards):

@@ -190,6 +190,15 @@ class TucanaCameraController(
     private var isPortraitObjectFocusArmed: Boolean = false
 
     @Volatile
+    private var activeExposureBiasEv: Float = 0f
+
+    @Volatile
+    private var activeAfMeteringRect: MeteringRectangle? = null
+
+    @Volatile
+    private var activeAeMeteringRect: MeteringRectangle? = null
+
+    @Volatile
     private var cachedHalCapabilities: TucanaHalCapabilities = TucanaHalCapabilities()
 
     private val blockedLogicalIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
@@ -521,6 +530,9 @@ class TucanaCameraController(
         activeFocusDiopters = null
         userManualFocusTimestampMs = 0L
         isPortraitObjectFocusArmed = false
+        activeExposureBiasEv = 0f
+        activeAfMeteringRect = null
+        activeAeMeteringRect = null
         activeAiDetection = AiCamDetectionState()
         portraitBokehProcessor.resetTemporalState()
         aiCamAnalyzer.reset()
@@ -1218,6 +1230,15 @@ class TucanaCameraController(
     fun updateFlashMode(flashMode: OpticaFlashMode) {
         val node = activeNode ?: return
         activeFlashMode = if (node.hasFlash) flashMode else OpticaFlashMode.OFF
+        cameraHandler.post {
+            applyLiveRepeatingSettingsLocked()
+        }
+    }
+
+    fun updateExposureBiasEv(biasEv: Float) {
+        val clamped = biasEv.coerceIn(-2.0f, 2.0f)
+        if (kotlin.math.abs(clamped - activeExposureBiasEv) < 0.02f && clamped != 0f) return
+        activeExposureBiasEv = clamped
         cameraHandler.post {
             applyLiveRepeatingSettingsLocked()
         }
@@ -3297,6 +3318,9 @@ class TucanaCameraController(
                 (cy + boxSize / 2).coerceIn(activeArray.top + 1, activeArray.bottom),
             )
             val meteringRect = MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+            activeAfMeteringRect = meteringRect
+            activeAeMeteringRect = meteringRect
+            activeExposureBiasEv = 0f
 
             val triggerBuilder = buildSafeRequest(
                 device = device,
@@ -3336,6 +3360,9 @@ class TucanaCameraController(
             )
             if (activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AF_REGIONS.name)) {
                 resumeBuilder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(meteringRect))
+            }
+            if (activeSupportedRequestKeys.contains(CaptureRequest.CONTROL_AE_REGIONS.name)) {
+                resumeBuilder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(meteringRect))
             }
             session.setRepeatingRequest(resumeBuilder.build(), activeRepeatingCallback, cameraHandler)
             true
@@ -3717,6 +3744,33 @@ class TucanaCameraController(
         }
         if (desiredAeMode != null && requestKeySet.contains(CaptureRequest.CONTROL_AE_MODE.name)) {
             builder.set(CaptureRequest.CONTROL_AE_MODE, desiredAeMode)
+        }
+        val afRect = activeAfMeteringRect
+        if (afRect != null &&
+            tele5xProfile?.forceAfOff != true &&
+            (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0 &&
+            requestKeySet.contains(CaptureRequest.CONTROL_AF_REGIONS.name)
+        ) {
+            builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(afRect))
+        }
+        val aeRect = activeAeMeteringRect
+        if (aeRect != null &&
+            tele5xProfile?.forceAeRegionCenter != true &&
+            (chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0 &&
+            requestKeySet.contains(CaptureRequest.CONTROL_AE_REGIONS.name)
+        ) {
+            builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(aeRect))
+        }
+        if (activeExposureBiasEv != 0f &&
+            requestKeySet.contains(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION.name)
+        ) {
+            val evRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val evStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: (1f / 3f)
+            if (evRange != null && evStep > 0.01f) {
+                val targetStep = (activeExposureBiasEv / evStep).roundToInt()
+                    .coerceIn(evRange.lower, evRange.upper)
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, targetStep)
+            }
         }
         if (requestKeySet.contains(CaptureRequest.FLASH_MODE.name)) {
             val hwFlashMode = when {

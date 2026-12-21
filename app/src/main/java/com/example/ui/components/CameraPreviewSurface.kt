@@ -31,11 +31,21 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,9 +68,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import com.example.camera.FocusReticleState
+import java.util.Locale
 import com.example.camera.LivePortraitMaskFrame
 import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.PreviewSurfaceInput
@@ -99,6 +118,8 @@ fun CameraPreviewSurface(
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
     onTapToFocus: (sensorNormX: Float, sensorNormY: Float, viewX: Float, viewY: Float, displayNormX: Float, displayNormY: Float) -> Unit,
+    onFocusExposureBiasChange: (Float) -> Unit = {},
+    onFocusExposureInteraction: () -> Unit = {},
     onPinchZoomScale: (Float) -> Unit = {},
     onRegisterSnapshotProvider: ((() -> Bitmap?) -> Unit) = {},
     yuvFallbackBitmap: Bitmap? = null,
@@ -649,9 +670,13 @@ fun CameraPreviewSurface(
             }
 
             if (focusReticle != null) {
+                val liveMask = livePortraitMaskFlow?.collectAsState()?.value
                 FocusReticleOverlay(
                     reticle = focusReticle,
                     accentColor = MaterialTheme.colorScheme.primary,
+                    livePortraitMask = if (cameraMode == OpticaCameraMode.PORTRAIT) liveMask else null,
+                    onExposureBiasChange = onFocusExposureBiasChange,
+                    onExposureInteraction = onFocusExposureInteraction,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -712,42 +737,258 @@ private fun ViewfinderGridOverlay(modifier: Modifier = Modifier) {
     }
 }
 
+private fun computeSubjectBoxFraction(mask: LivePortraitMaskFrame?): Pair<Float, Float>? {
+    if (mask == null || mask.presenceAlpha < 0.30f || mask.width <= 4 || mask.height <= 4) return null
+    val bytes = mask.rgbaBytes
+    val w = mask.width
+    val h = mask.height
+    if (bytes.size < w * h * 4) return null
+    var minX = w
+    var maxX = -1
+    var minY = h
+    var maxY = -1
+    val step = 4
+    var y = 0
+    while (y < h) {
+        val rowOffset = y * w * 4
+        var x = 0
+        while (x < w) {
+            val alpha = bytes[rowOffset + x * 4 + 3].toInt() and 0xFF
+            if (alpha > 110) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+            x += step
+        }
+        y += step
+    }
+    if (maxX <= minX || maxY <= minY) return null
+    val fracW = ((maxX - minX).toFloat() / w.toFloat()).coerceIn(0.28f, 0.72f)
+    val fracH = ((maxY - minY).toFloat() / h.toFloat()).coerceIn(0.24f, 0.62f)
+    return fracW to fracH
+}
+
 @Composable
 private fun FocusReticleOverlay(
     reticle: FocusReticleState,
     accentColor: Color,
+    livePortraitMask: LivePortraitMaskFrame?,
+    onExposureBiasChange: (Float) -> Unit,
+    onExposureInteraction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var scaleTarget by remember(reticle.id) { mutableFloatStateOf(1.35f) }
+    val density = LocalDensity.current
+    var scaleTarget by remember(reticle.id) { mutableFloatStateOf(1.22f) }
+    var isDraggingEv by remember(reticle.id) { mutableStateOf(false) }
+    val latestOnEv by rememberUpdatedState(onExposureBiasChange)
+    val latestOnInteract by rememberUpdatedState(onExposureInteraction)
+    val latestEv by rememberUpdatedState(reticle.exposureBiasEv)
+
     LaunchedEffect(reticle.id) {
         scaleTarget = 1f
     }
     val scale by animateFloatAsState(
         targetValue = scaleTarget,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
-        label = "focus_reticle_scale",
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
+        label = "leica_focus_frame_scale",
     )
 
-    Canvas(modifier = modifier) {
-        val half = 28.dp.toPx() * scale
-        val stroke = 1.6.dp.toPx()
-        val tick = 5.dp.toPx()
-        val cornerRadius = 6.dp.toPx()
-        val left = reticle.xPx - half
-        val top = reticle.yPx - half
-        val boxSize = half * 2f
+    val subjectFraction = remember(reticle.id, livePortraitMask?.presenceAlpha) {
+        computeSubjectBoxFraction(livePortraitMask)
+    }
 
-        drawRoundRect(
-            color = accentColor,
-            topLeft = Offset(left, top),
-            size = androidx.compose.ui.geometry.Size(boxSize, boxSize),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerRadius, cornerRadius),
-            style = Stroke(width = stroke),
-        )
-        drawLine(accentColor, Offset(reticle.xPx, top), Offset(reticle.xPx, top + tick), strokeWidth = stroke)
-        drawLine(accentColor, Offset(reticle.xPx, top + boxSize), Offset(reticle.xPx, top + boxSize - tick), strokeWidth = stroke)
-        drawLine(accentColor, Offset(left, reticle.yPx), Offset(left + tick, reticle.yPx), strokeWidth = stroke)
-        drawLine(accentColor, Offset(left + boxSize, reticle.yPx), Offset(left + boxSize - tick, reticle.yPx), strokeWidth = stroke)
+    BoxWithConstraints(modifier = modifier) {
+        val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val baseW = with(density) {
+            if (subjectFraction != null) {
+                (containerW * subjectFraction.first).coerceIn(112.dp.toPx(), 230.dp.toPx())
+            } else {
+                118.dp.toPx()
+            }
+        }
+        val baseH = with(density) {
+            if (subjectFraction != null) {
+                (containerH * subjectFraction.second).coerceIn(120.dp.toPx(), 260.dp.toPx())
+            } else {
+                118.dp.toPx()
+            }
+        }
+
+        val frameW = baseW * scale
+        val frameH = baseH * scale
+        val halfW = frameW / 2f
+        val halfH = frameH / 2f
+        val clampedCx = reticle.xPx.coerceIn(halfW * 0.45f, containerW - halfW * 0.45f)
+        val clampedCy = reticle.yPx.coerceIn(halfH * 0.45f, containerH - halfH * 0.45f)
+
+        val bracketColor = if (reticle.isLocked) Color(0xFFFFEAB5) else Color(0xFFFFFDF7)
+        val centerDotColor = if (reticle.isLocked) accentColor else bracketColor.copy(alpha = 0.85f)
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val left = clampedCx - halfW
+            val top = clampedCy - halfH
+            val right = clampedCx + halfW
+            val bottom = clampedCy + halfH
+            val armLen = minOf(frameW, frameH) * 0.24f
+            val stroke = 2.0.dp.toPx()
+            val shadowStroke = 3.6.dp.toPx()
+            val shadowColor = Color.Black.copy(alpha = 0.42f)
+
+            // Subtle luminous inner frame sheen giving the bright Leica viewfinder lock sensation
+            drawRect(
+                color = Color.White.copy(alpha = if (reticle.isLocked) 0.085f else 0.045f),
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(frameW, frameH),
+            )
+
+            // Soft outer glow border when locked
+            drawRect(
+                color = bracketColor.copy(alpha = if (reticle.isLocked) 0.24f else 0.14f),
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(frameW, frameH),
+                style = Stroke(width = 0.8.dp.toPx()),
+            )
+
+            // Helper to draw crisp machined L-shaped Leica corner brackets
+            fun drawCorner(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+                drawLine(shadowColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = shadowStroke, cap = StrokeCap.Square)
+                drawLine(shadowColor, Offset(x2, y2), Offset(x3, y3), strokeWidth = shadowStroke, cap = StrokeCap.Square)
+                drawLine(bracketColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = stroke, cap = StrokeCap.Square)
+                drawLine(bracketColor, Offset(x2, y2), Offset(x3, y3), strokeWidth = stroke, cap = StrokeCap.Square)
+            }
+
+            drawCorner(left + armLen, top, left, top, left, top + armLen)
+            drawCorner(right - armLen, top, right, top, right, top + armLen)
+            drawCorner(left + armLen, bottom, left, bottom, left, bottom - armLen)
+            drawCorner(right - armLen, bottom, right, bottom, right, bottom - armLen)
+
+            // Delicate center crosshair & luminous Leica lock dot
+            val cross = 7.dp.toPx()
+            val crossGap = 4.dp.toPx()
+            val crossColor = bracketColor.copy(alpha = 0.82f)
+            drawLine(crossColor, Offset(clampedCx - crossGap - cross, clampedCy), Offset(clampedCx - crossGap, clampedCy), 1.dp.toPx())
+            drawLine(crossColor, Offset(clampedCx + crossGap, clampedCy), Offset(clampedCx + crossGap + cross, clampedCy), 1.dp.toPx())
+            drawLine(crossColor, Offset(clampedCx, clampedCy - crossGap - cross), Offset(clampedCx, clampedCy - crossGap), 1.dp.toPx())
+            drawLine(crossColor, Offset(clampedCx, clampedCy + crossGap), Offset(clampedCx, clampedCy + crossGap + cross), 1.dp.toPx())
+            drawCircle(color = centerDotColor, radius = 2.4.dp.toPx(), center = Offset(clampedCx, clampedCy))
+        }
+
+        // Adjacent MIUI / Leica Vertical Sun Exposure (EV) Slider
+        val trackHeightDp = 128.dp
+        val trackHeightPx = with(density) { trackHeightDp.toPx() }
+        val sliderOffsetPx = with(density) { 18.dp.toPx() }
+        val sliderWidthPx = with(density) { 48.dp.toPx() }
+        val placeLeft = clampedCx + halfW + sliderOffsetPx + sliderWidthPx > containerW
+        val sliderX = if (placeLeft) {
+            (clampedCx - halfW - sliderOffsetPx - sliderWidthPx).coerceAtLeast(with(density) { 6.dp.toPx() })
+        } else {
+            (clampedCx + halfW + sliderOffsetPx).coerceAtMost(containerW - sliderWidthPx - with(density) { 6.dp.toPx() })
+        }
+        val sliderTopY = (clampedCy - trackHeightPx / 2f)
+            .coerceIn(with(density) { 80.dp.toPx() }, (containerH - trackHeightPx - with(density) { 180.dp.toPx() }).coerceAtLeast(with(density) { 80.dp.toPx() }))
+
+        val evNorm = ((-reticle.exposureBiasEv + 2.0f) / 4.0f).coerceIn(0f, 1f) // top = +2.0 EV (brighter)
+        val sunColor = if (isDraggingEv || abs(reticle.exposureBiasEv) > 0.05f) Color(0xFFFFE599) else Color(0xFFFFFDF7)
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(sliderX.roundToInt(), sliderTopY.roundToInt()) }
+                .width(48.dp)
+                .height(trackHeightDp)
+                .pointerInput(reticle.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            isDraggingEv = true
+                            latestOnInteract()
+                        },
+                        onDragEnd = { isDraggingEv = false },
+                        onDragCancel = { isDraggingEv = false },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val deltaEv = (-dragAmount / trackHeightPx) * 4.0f
+                            latestOnEv((latestEv + deltaEv).coerceIn(-2.0f, 2.0f))
+                        },
+                    )
+                },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val padY = 12.dp.toPx()
+                val usableH = size.height - padY * 2f
+                val sunY = padY + evNorm * usableH
+                val gap = 14.dp.toPx()
+
+                if (sunY - gap > padY) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        start = Offset(cx + 0.6f, padY),
+                        end = Offset(cx + 0.6f, sunY - gap),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = sunColor.copy(alpha = 0.72f),
+                        start = Offset(cx, padY),
+                        end = Offset(cx, sunY - gap),
+                        strokeWidth = 1.4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (sunY + gap < size.height - padY) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        start = Offset(cx + 0.6f, sunY + gap),
+                        end = Offset(cx + 0.6f, size.height - padY),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.44f),
+                        start = Offset(cx, sunY + gap),
+                        end = Offset(cx, size.height - padY),
+                        strokeWidth = 1.2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
+            val padYPx = with(density) { 12.dp.toPx() }
+            val usableHPx = trackHeightPx - padYPx * 2f
+            val sunOffsetY = padYPx + evNorm * usableHPx - with(density) { 11.dp.toPx() }
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(0, sunOffsetY.roundToInt()) }
+                    .size(22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WbSunny,
+                    contentDescription = "Luminosité exposition",
+                    tint = sunColor,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
+            if (isDraggingEv || abs(reticle.exposureBiasEv) >= 0.08f) {
+                val sign = if (reticle.exposureBiasEv > 0f) "+" else ""
+                Text(
+                    text = String.format(Locale.US, "%s%.1f", sign, reticle.exposureBiasEv),
+                    color = sunColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 4f),
+                    ),
+                    modifier = Modifier.offset(y = (-16).dp),
+                )
+            }
+        }
     }
 }
 

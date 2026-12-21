@@ -56,6 +56,8 @@ data class FocusReticleState(
     val xPx: Float,
     val yPx: Float,
     val id: Long,
+    val exposureBiasEv: Float = 0f,
+    val isLocked: Boolean = false,
 )
 
 data class OpticaUiState(
@@ -205,7 +207,11 @@ data class OpticaUiState(
         get() = when {
             isFrontCameraSelected -> (selectedCamera?.zoomRatioRange?.second ?: 2.0f).coerceIn(1.5f, 2.5f)
             cameraMode == OpticaCameraMode.PRO_108MP -> 10.0f
-            cameraMode == OpticaCameraMode.PORTRAIT -> if (rearLenses.any { it.id == "2" }) 4.0f else 2.5f
+            cameraMode == OpticaCameraMode.PORTRAIT -> when {
+                rearLenses.any { it.id == "2" } && rearLenses.any { it.id == "5" } -> 5.0f
+                rearLenses.any { it.id == "2" } -> 4.0f
+                else -> 3.0f
+            }
             rearLenses.any { it.id == "5" } -> 50.0f
             rearLenses.any { it.id == "2" } -> 20.0f
             else -> 10.0f
@@ -411,7 +417,7 @@ class OpticaViewModel(
                 state.copy(
                     cameras = mergedCameras,
                     selectedCameraId = targetId ?: state.selectedCameraId,
-                    lastRearCameraId = if (targetIsRear) targetId!! else state.lastRearCameraId,
+                    lastRearCameraId = if (targetIsRear && targetId != null) targetId else state.lastRearCameraId,
                     logs = mergedLogs,
                 )
             }
@@ -1506,16 +1512,60 @@ class OpticaViewModel(
         if (session !is SessionVisualState.Streaming && session !is SessionVisualState.Recording) return
         controller.updatePortraitFocusDisplayNorm(displayNormX, displayNormY)
         val reticleId = System.currentTimeMillis()
-        _uiState.update { it.copy(focusReticle = FocusReticleState(viewX, viewY, reticleId)) }
+        _uiState.update {
+            it.copy(
+                focusReticle = FocusReticleState(
+                    xPx = viewX,
+                    yPx = viewY,
+                    id = reticleId,
+                    exposureBiasEv = 0f,
+                    isLocked = false,
+                ),
+            )
+        }
+        scheduleReticleDismiss(reticleId, delayMs = 3600L)
+        viewModelScope.launch(Dispatchers.IO) {
+            val locked = controller.triggerTapToFocus(normX, normY) { entry -> appendLog(entry) }
+            if (locked) {
+                _uiState.update { state ->
+                    val current = state.focusReticle
+                    if (current?.id == reticleId) {
+                        state.copy(focusReticle = current.copy(isLocked = true))
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun setFocusExposureBiasEv(biasEv: Float) {
+        val clamped = biasEv.coerceIn(-2.0f, 2.0f)
+        val current = _uiState.value.focusReticle ?: return
+        _uiState.update { state ->
+            val reticle = state.focusReticle
+            if (reticle != null) {
+                state.copy(focusReticle = reticle.copy(exposureBiasEv = clamped))
+            } else {
+                state
+            }
+        }
+        controller.updateExposureBiasEv(clamped)
+        scheduleReticleDismiss(current.id, delayMs = 3600L)
+    }
+
+    fun touchFocusReticle() {
+        val current = _uiState.value.focusReticle ?: return
+        scheduleReticleDismiss(current.id, delayMs = 3600L)
+    }
+
+    private fun scheduleReticleDismiss(reticleId: Long, delayMs: Long) {
         reticleClearJob?.cancel()
         reticleClearJob = viewModelScope.launch {
-            delay(1300L)
+            delay(delayMs)
             _uiState.update { state ->
                 if (state.focusReticle?.id == reticleId) state.copy(focusReticle = null) else state
             }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            controller.triggerTapToFocus(normX, normY) { entry -> appendLog(entry) }
         }
     }
 
