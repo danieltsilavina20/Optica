@@ -1146,17 +1146,17 @@ class PortraitPreviewGLRenderer(
                 }
                 vec3 c0 = texture(uBaseTex, vUv).rgb;
                 vec2 m0 = texture(uMaskTex, toMaskUv(vUv)).rg;
-                float sumA = m0.r * 1.4;
-                float sumD = m0.g * 1.4;
-                float sumW = 1.4;
+                float sumA = m0.r * 1.6;
+                float sumD = m0.g * 1.6;
+                float sumW = 1.6;
 
-                vec2 s1 = uTexelStep * 1.5;
-                vec2 s2 = uTexelStep * 3.0;
+                vec2 s1 = uTexelStep * 1.8;
+                vec2 s2 = uTexelStep * 3.6;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     vec3 dc1 = texture(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 24.0) * 0.85;
+                    float w1 = exp(-dot(dc1, dc1) * 12.0) * 0.85;
                     vec2 m1 = texture(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1164,19 +1164,19 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     vec3 dc2 = texture(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 24.0) * 0.45;
+                    float w2 = exp(-dot(dc2, dc2) * 12.0) * 0.45;
                     vec2 m2 = texture(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.1;
+                vec2 sd = uTexelStep * 2.4;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     vec3 dcd = texture(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 24.0) * 0.65;
+                    float wd = exp(-dot(dcd, dcd) * 12.0) * 0.65;
                     vec2 md = texture(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1184,7 +1184,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.82);
+                vec2 outMask = mix(m0, avgMask, 0.72);
                 fragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1199,62 +1199,16 @@ class PortraitPreviewGLRenderer(
             out vec4 fragColor;
 
             void main() {
-                vec3 centerRgb = texture(uBaseTex, vUv).rgb;
+                vec3 rgb = texture(uBaseTex, vUv).rgb;
                 if (uPresenceAlpha <= 0.01) {
-                    fragColor = vec4(centerRgb, 1.0);
+                    fragColor = vec4(rgb, 1.0);
                     return;
                 }
-                float centerFg = texture(uMaskSnapTex, vUv).r;
-                float centerBgW = 1.0 - smoothstep(0.02, 0.22, centerFg);
-                if (centerBgW >= 0.96) {
-                    fragColor = vec4(centerRgb, 1.0);
-                    return;
-                }
-
-                vec3 sumRgb = centerRgb * centerBgW;
-                float sumW = centerBgW;
-                for (int i = 0; i < 8; i++) {
-                    float angle = float(i) * 0.78539816;
-                    vec2 dir = vec2(cos(angle), sin(angle));
-
-                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 5.0, vec2(0.001), vec2(0.999));
-                    float fg1 = texture(uMaskSnapTex, uv1).r;
-                    float w1 = (1.0 - smoothstep(0.02, 0.22, fg1));
-                    if (w1 > 0.01) {
-                        sumRgb += texture(uBaseTex, uv1).rgb * w1;
-                        sumW += w1;
-                    }
-
-                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 14.0, vec2(0.001), vec2(0.999));
-                    float fg2 = texture(uMaskSnapTex, uv2).r;
-                    float w2 = (1.0 - smoothstep(0.02, 0.22, fg2)) * 0.70;
-                    if (w2 > 0.01) {
-                        sumRgb += texture(uBaseTex, uv2).rgb * w2;
-                        sumW += w2;
-                    }
-
-                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
-                    float fg3 = texture(uMaskSnapTex, uv3).r;
-                    float w3 = (1.0 - smoothstep(0.02, 0.22, fg3)) * 0.45;
-                    if (w3 > 0.01) {
-                        sumRgb += texture(uBaseTex, uv3).rgb * w3;
-                        sumW += w3;
-                    }
-
-                    vec2 uv4 = clamp(vUv + dir * uTexelStep * 46.0, vec2(0.001), vec2(0.999));
-                    float fg4 = texture(uMaskSnapTex, uv4).r;
-                    float w4 = (1.0 - smoothstep(0.02, 0.22, fg4)) * 0.28;
-                    if (w4 > 0.01) {
-                        sumRgb += texture(uBaseTex, uv4).rgb * w4;
-                        sumW += w4;
-                    }
-                }
-
-                if (sumW > 0.02) {
-                    fragColor = vec4(sumRgb / sumW, 1.0);
-                } else {
-                    fragColor = vec4(centerRgb, 0.0);
-                }
+                // Premultiplied soft background encoding: rgb * bgW in RGB, bgW in A.
+                // Prevents foreground color bleeding without harsh 46-texel jumping seams.
+                float fg = texture(uMaskSnapTex, vUv).r;
+                float bgW = 1.0 - smoothstep(0.14, 0.72, fg);
+                fragColor = vec4(rgb * bgW, bgW);
             }
         """
 
@@ -1268,19 +1222,13 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 vec2 d = uHalfPixel * uOffset;
-                vec4 s0 = texture(uTex, vUv);
-                vec4 s1 = texture(uTex, clamp(vUv - d, vec2(0.001), vec2(0.999)));
-                vec4 s2 = texture(uTex, clamp(vUv + d, vec2(0.001), vec2(0.999)));
-                vec4 s3 = texture(uTex, clamp(vUv + vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
-                vec4 s4 = texture(uTex, clamp(vUv - vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
-
-                vec3 sumRgb = s0.rgb * (s0.a * 4.0) + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a + s4.rgb * s4.a;
-                float sumA = s0.a * 4.0 + s1.a + s2.a + s3.a + s4.a;
-                if (sumA > 0.002) {
-                    fragColor = vec4(sumRgb / sumA, clamp(sumA / 6.0, 0.0, 1.0));
-                } else {
-                    fragColor = vec4(s0.rgb, 0.0);
-                }
+                vec4 sum = texture(uTex, vUv) * 4.0;
+                sum += texture(uTex, clamp(vUv - d, vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + d, vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv - vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
+                // True linear premultiplied Dual-Kawase downsample (preserves exact energy & soft borders)
+                fragColor = sum * 0.125;
             }
         """
 
@@ -1294,52 +1242,19 @@ class PortraitPreviewGLRenderer(
             in vec2 vUv;
             out vec4 fragColor;
 
-            vec3 sampleWithWeight(vec2 uv, float baseW, inout float accW) {
-                vec4 s = texture(uTex, clamp(uv, vec2(0.001), vec2(0.999)));
-                float w = s.a * baseW;
-                accW += w;
-                vec3 lin = s.rgb * s.rgb;
-                float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                if (lum > 0.45) {
-                    lin *= (1.0 + (lum - 0.45) * uBloomGain);
-                }
-                return lin * w;
-            }
-
             void main() {
                 vec2 hp = uHalfPixel * uOffset;
-                float accW = 0.0;
-                vec3 accLin = vec3(0.0);
-
-                accLin += sampleWithWeight(vUv + vec2(-hp.x * 2.0, 0.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(-hp.x, hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(0.0, hp.y * 2.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x, hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x * 2.0, 0.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x, -hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(0.0, -hp.y * 2.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(-hp.x, -hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv, 2.0, accW);
-
-                vec3 avgLin;
-                if (accW > 0.005) {
-                    avgLin = accLin / accW;
-                } else {
-                    float fW = 0.0;
-                    vec3 fLin = vec3(0.0);
-                    fLin += sampleWithWeight(vUv + vec2(0.28, 0.0), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(-0.28, 0.0), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(0.0, 0.28), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(0.0, -0.28), 1.0, fW);
-                    if (fW > 0.002) {
-                        avgLin = fLin / fW;
-                    } else {
-                        vec3 fb = texture(uBgFallbackTex, vUv).rgb;
-                        avgLin = fb * fb;
-                    }
-                }
-                vec3 mapped = avgLin / (1.0 + max(avgLin - vec3(0.88), vec3(0.0)) * 0.34);
-                fragColor = vec4(sqrt(clamp(mapped, 0.0, 1.0)), 1.0);
+                vec4 sum = texture(uTex, clamp(vUv + vec2(-hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + vec2(-hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture(uTex, clamp(vUv + vec2(0.0, hp.y * 2.0), vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + vec2(hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture(uTex, clamp(vUv + vec2(hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + vec2(hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture(uTex, clamp(vUv + vec2(0.0, -hp.y * 2.0), vec2(0.001), vec2(0.999)));
+                sum += texture(uTex, clamp(vUv + vec2(-hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture(uTex, clamp(vUv, vec2(0.001), vec2(0.999))) * 2.0;
+                // Clean premultiplied tent upsample (no double bloom, no double tonemap seam!)
+                fragColor = sum / 14.0;
             }
         """
 
@@ -1400,26 +1315,31 @@ class PortraitPreviewGLRenderer(
                 float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
                 float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
 
+                // Un-premultiply clean near & far Dual-Kawase textures
+                vec4 farP = texture(uFarBlurTex, vScreenUv);
+                vec4 nearP = texture(uNearBlurTex, vScreenUv);
+                vec3 farRgb = (farP.a > 0.015) ? clamp(farP.rgb / farP.a, 0.0, 1.0) : sharp;
+                vec3 nearRgb = (nearP.a > 0.015) ? clamp(nearP.rgb / nearP.a, 0.0, 1.0) : farRgb;
+
+                // Blend in linear light with a single gentle optical highlight lift & shoulder roll-off
                 vec3 linSharp = sharp * sharp;
-                vec3 outLin;
-                if (coc <= 0.015) {
-                    outLin = linSharp;
-                } else {
-                    vec3 farB = texture(uFarBlurTex, vScreenUv).rgb;
-                    vec4 nearSample = texture(uNearBlurTex, vScreenUv);
-                    vec3 nearRgb = (nearSample.a > 0.25) ? nearSample.rgb : farB;
-                    vec3 linNear = nearRgb * nearRgb;
-                    vec3 linFar = farB * farB;
-                    float nearT = smoothstep(0.01, 0.36, coc);
-                    float farT = smoothstep(0.22, 0.90, coc);
-                    vec3 stage1 = mix(linSharp, linNear, nearT);
-                    outLin = mix(stage1, linFar, farT);
+                vec3 linNear = nearRgb * nearRgb;
+                vec3 linFar = farRgb * farRgb;
+                float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
+                if (farLum > 0.50) {
+                    linFar *= (1.0 + (farLum - 0.50) * (0.28 * uLiveStrength));
                 }
 
+                float nearT = smoothstep(0.01, 0.38, coc);
+                float farT = smoothstep(0.24, 0.92, coc);
+                vec3 stage1 = mix(linSharp, linNear, nearT);
+                vec3 outLin = mix(stage1, linFar, farT);
+
+                // Uniform subtle Summilux optical vignette (no abrupt seam at CoC threshold)
                 vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
-                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.22);
+                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
                 outLin *= vig;
-                outLin = outLin / (1.0 + max(outLin - vec3(0.88), vec3(0.0)) * 0.34);
+                outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
 
                 fragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
             }
@@ -1490,17 +1410,17 @@ class PortraitPreviewGLRenderer(
                 }
                 vec3 c0 = texture2D(uBaseTex, vUv).rgb;
                 vec2 m0 = texture2D(uMaskTex, toMaskUv(vUv)).rg;
-                float sumA = m0.r * 1.4;
-                float sumD = m0.g * 1.4;
-                float sumW = 1.4;
+                float sumA = m0.r * 1.6;
+                float sumD = m0.g * 1.6;
+                float sumW = 1.6;
 
-                vec2 s1 = uTexelStep * 1.5;
-                vec2 s2 = uTexelStep * 3.0;
+                vec2 s1 = uTexelStep * 1.8;
+                vec2 s2 = uTexelStep * 3.6;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     vec3 dc1 = texture2D(uBaseTex, uv1).rgb - c0;
-                    float w1 = exp(-dot(dc1, dc1) * 24.0) * 0.85;
+                    float w1 = exp(-dot(dc1, dc1) * 12.0) * 0.85;
                     vec2 m1 = texture2D(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1508,19 +1428,19 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     vec3 dc2 = texture2D(uBaseTex, uv2).rgb - c0;
-                    float w2 = exp(-dot(dc2, dc2) * 24.0) * 0.45;
+                    float w2 = exp(-dot(dc2, dc2) * 12.0) * 0.45;
                     vec2 m2 = texture2D(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.1;
+                vec2 sd = uTexelStep * 2.4;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     vec3 dcd = texture2D(uBaseTex, uvd).rgb - c0;
-                    float wd = exp(-dot(dcd, dcd) * 24.0) * 0.65;
+                    float wd = exp(-dot(dcd, dcd) * 12.0) * 0.65;
                     vec2 md = texture2D(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1528,7 +1448,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.82);
+                vec2 outMask = mix(m0, avgMask, 0.72);
                 gl_FragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1542,62 +1462,14 @@ class PortraitPreviewGLRenderer(
             varying vec2 vUv;
 
             void main() {
-                vec3 centerRgb = texture2D(uBaseTex, vUv).rgb;
+                vec3 rgb = texture2D(uBaseTex, vUv).rgb;
                 if (uPresenceAlpha <= 0.01) {
-                    gl_FragColor = vec4(centerRgb, 1.0);
+                    gl_FragColor = vec4(rgb, 1.0);
                     return;
                 }
-                float centerFg = texture2D(uMaskSnapTex, vUv).r;
-                float centerBgW = 1.0 - smoothstep(0.02, 0.22, centerFg);
-                if (centerBgW >= 0.96) {
-                    gl_FragColor = vec4(centerRgb, 1.0);
-                    return;
-                }
-
-                vec3 sumRgb = centerRgb * centerBgW;
-                float sumW = centerBgW;
-                for (int i = 0; i < 8; i++) {
-                    float angle = float(i) * 0.78539816;
-                    vec2 dir = vec2(cos(angle), sin(angle));
-
-                    vec2 uv1 = clamp(vUv + dir * uTexelStep * 5.0, vec2(0.001), vec2(0.999));
-                    float fg1 = texture2D(uMaskSnapTex, uv1).r;
-                    float w1 = (1.0 - smoothstep(0.02, 0.22, fg1));
-                    if (w1 > 0.01) {
-                        sumRgb += texture2D(uBaseTex, uv1).rgb * w1;
-                        sumW += w1;
-                    }
-
-                    vec2 uv2 = clamp(vUv + dir * uTexelStep * 14.0, vec2(0.001), vec2(0.999));
-                    float fg2 = texture2D(uMaskSnapTex, uv2).r;
-                    float w2 = (1.0 - smoothstep(0.02, 0.22, fg2)) * 0.70;
-                    if (w2 > 0.01) {
-                        sumRgb += texture2D(uBaseTex, uv2).rgb * w2;
-                        sumW += w2;
-                    }
-
-                    vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
-                    float fg3 = texture2D(uMaskSnapTex, uv3).r;
-                    float w3 = (1.0 - smoothstep(0.02, 0.22, fg3)) * 0.45;
-                    if (w3 > 0.01) {
-                        sumRgb += texture2D(uBaseTex, uv3).rgb * w3;
-                        sumW += w3;
-                    }
-
-                    vec2 uv4 = clamp(vUv + dir * uTexelStep * 46.0, vec2(0.001), vec2(0.999));
-                    float fg4 = texture2D(uMaskSnapTex, uv4).r;
-                    float w4 = (1.0 - smoothstep(0.02, 0.22, fg4)) * 0.28;
-                    if (w4 > 0.01) {
-                        sumRgb += texture2D(uBaseTex, uv4).rgb * w4;
-                        sumW += w4;
-                    }
-                }
-
-                if (sumW > 0.02) {
-                    gl_FragColor = vec4(sumRgb / sumW, 1.0);
-                } else {
-                    gl_FragColor = vec4(centerRgb, 0.0);
-                }
+                float fg = texture2D(uMaskSnapTex, vUv).r;
+                float bgW = 1.0 - smoothstep(0.14, 0.72, fg);
+                gl_FragColor = vec4(rgb * bgW, bgW);
             }
         """
 
@@ -1610,19 +1482,12 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 vec2 d = uHalfPixel * uOffset;
-                vec4 s0 = texture2D(uTex, vUv);
-                vec4 s1 = texture2D(uTex, clamp(vUv - d, vec2(0.001), vec2(0.999)));
-                vec4 s2 = texture2D(uTex, clamp(vUv + d, vec2(0.001), vec2(0.999)));
-                vec4 s3 = texture2D(uTex, clamp(vUv + vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
-                vec4 s4 = texture2D(uTex, clamp(vUv - vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
-
-                vec3 sumRgb = s0.rgb * (s0.a * 4.0) + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a + s4.rgb * s4.a;
-                float sumA = s0.a * 4.0 + s1.a + s2.a + s3.a + s4.a;
-                if (sumA > 0.002) {
-                    gl_FragColor = vec4(sumRgb / sumA, clamp(sumA / 6.0, 0.0, 1.0));
-                } else {
-                    gl_FragColor = vec4(s0.rgb, 0.0);
-                }
+                vec4 sum = texture2D(uTex, vUv) * 4.0;
+                sum += texture2D(uTex, clamp(vUv - d, vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + d, vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv - vec2(d.x, -d.y), vec2(0.001), vec2(0.999)));
+                gl_FragColor = sum * 0.125;
             }
         """
 
@@ -1635,52 +1500,18 @@ class PortraitPreviewGLRenderer(
             uniform float uBloomGain;
             varying vec2 vUv;
 
-            vec3 sampleWithWeight(vec2 uv, float baseW, inout float accW) {
-                vec4 s = texture2D(uTex, clamp(uv, vec2(0.001), vec2(0.999)));
-                float w = s.a * baseW;
-                accW += w;
-                vec3 lin = s.rgb * s.rgb;
-                float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                if (lum > 0.45) {
-                    lin *= (1.0 + (lum - 0.45) * uBloomGain);
-                }
-                return lin * w;
-            }
-
             void main() {
                 vec2 hp = uHalfPixel * uOffset;
-                float accW = 0.0;
-                vec3 accLin = vec3(0.0);
-
-                accLin += sampleWithWeight(vUv + vec2(-hp.x * 2.0, 0.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(-hp.x, hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(0.0, hp.y * 2.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x, hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x * 2.0, 0.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(hp.x, -hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(0.0, -hp.y * 2.0), 1.0, accW);
-                accLin += sampleWithWeight(vUv + vec2(-hp.x, -hp.y), 2.0, accW);
-                accLin += sampleWithWeight(vUv, 2.0, accW);
-
-                vec3 avgLin;
-                if (accW > 0.005) {
-                    avgLin = accLin / accW;
-                } else {
-                    float fW = 0.0;
-                    vec3 fLin = vec3(0.0);
-                    fLin += sampleWithWeight(vUv + vec2(0.28, 0.0), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(-0.28, 0.0), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(0.0, 0.28), 1.0, fW);
-                    fLin += sampleWithWeight(vUv + vec2(0.0, -0.28), 1.0, fW);
-                    if (fW > 0.002) {
-                        avgLin = fLin / fW;
-                    } else {
-                        vec3 fb = texture2D(uBgFallbackTex, vUv).rgb;
-                        avgLin = fb * fb;
-                    }
-                }
-                vec3 mapped = avgLin / (1.0 + max(avgLin - vec3(0.88), vec3(0.0)) * 0.34);
-                gl_FragColor = vec4(sqrt(clamp(mapped, 0.0, 1.0)), 1.0);
+                vec4 sum = texture2D(uTex, clamp(vUv + vec2(-hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + vec2(-hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture2D(uTex, clamp(vUv + vec2(0.0, hp.y * 2.0), vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + vec2(hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture2D(uTex, clamp(vUv + vec2(hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + vec2(hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture2D(uTex, clamp(vUv + vec2(0.0, -hp.y * 2.0), vec2(0.001), vec2(0.999)));
+                sum += texture2D(uTex, clamp(vUv + vec2(-hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
+                sum += texture2D(uTex, clamp(vUv, vec2(0.001), vec2(0.999))) * 2.0;
+                gl_FragColor = sum / 14.0;
             }
         """
 
@@ -1740,26 +1571,28 @@ class PortraitPreviewGLRenderer(
                 float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
                 float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
 
+                vec4 farP = texture2D(uFarBlurTex, vScreenUv);
+                vec4 nearP = texture2D(uNearBlurTex, vScreenUv);
+                vec3 farRgb = (farP.a > 0.015) ? clamp(farP.rgb / farP.a, 0.0, 1.0) : sharp;
+                vec3 nearRgb = (nearP.a > 0.015) ? clamp(nearP.rgb / nearP.a, 0.0, 1.0) : farRgb;
+
                 vec3 linSharp = sharp * sharp;
-                vec3 outLin;
-                if (coc <= 0.015) {
-                    outLin = linSharp;
-                } else {
-                    vec3 farB = texture2D(uFarBlurTex, vScreenUv).rgb;
-                    vec4 nearSample = texture2D(uNearBlurTex, vScreenUv);
-                    vec3 nearRgb = (nearSample.a > 0.25) ? nearSample.rgb : farB;
-                    vec3 linNear = nearRgb * nearRgb;
-                    vec3 linFar = farB * farB;
-                    float nearT = smoothstep(0.01, 0.36, coc);
-                    float farT = smoothstep(0.22, 0.90, coc);
-                    vec3 stage1 = mix(linSharp, linNear, nearT);
-                    outLin = mix(stage1, linFar, farT);
+                vec3 linNear = nearRgb * nearRgb;
+                vec3 linFar = farRgb * farRgb;
+                float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
+                if (farLum > 0.50) {
+                    linFar *= (1.0 + (farLum - 0.50) * (0.28 * uLiveStrength));
                 }
 
+                float nearT = smoothstep(0.01, 0.38, coc);
+                float farT = smoothstep(0.24, 0.92, coc);
+                vec3 stage1 = mix(linSharp, linNear, nearT);
+                vec3 outLin = mix(stage1, linFar, farT);
+
                 vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
-                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.22);
+                float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
                 outLin *= vig;
-                outLin = outLin / (1.0 + max(outLin - vec3(0.88), vec3(0.0)) * 0.34);
+                outLin = outLin / (1.0 + max(outLin - vec3(0.90), vec3(0.0)) * 0.28);
 
                 gl_FragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
             }

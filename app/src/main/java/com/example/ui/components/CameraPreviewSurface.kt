@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -69,6 +70,7 @@ import com.example.camera.model.OpticaAspectRatio
 import com.example.camera.model.OpticaCameraMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -216,15 +218,68 @@ fun CameraPreviewSurface(
                 .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
+        // Natural optical rack-focus pull state: masks physical sensor handovers as a smooth
+        // lens focus breathing / defocus pull instead of a hard cut or flying card.
+        var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
+        var activeAnchorZoom by remember { mutableFloatStateOf(1.0f) }
+        var activeIsZoomHandover by remember { mutableStateOf(false) }
+        val transitionAlphaAnim = remember { Animatable(0f) }
+        val rackBlurAnim = remember { Animatable(0f) }
+
+        LaunchedEffect(transitionBitmap, isZoomHandoverActive) {
+            if (transitionBitmap != null) {
+                activeTransitionBmp = transitionBitmap
+                activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.05f)
+                activeIsZoomHandover = isZoomHandoverActive
+                transitionAlphaAnim.snapTo(1f)
+                val targetBlur = if (isZoomHandoverActive) 20f else 14f
+                rackBlurAnim.animateTo(
+                    targetValue = targetBlur,
+                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                )
+            } else if (activeTransitionBmp != null) {
+                // Smoothly cross-dissolve outgoing defocused frame into incoming lens while pulling
+                // focus cleanly back to tack-sharp (zero cut, zero black flash).
+                launch {
+                    transitionAlphaAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    )
+                    activeTransitionBmp = null
+                    activeIsZoomHandover = false
+                }
+                rackBlurAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                )
+            } else if (rackBlurAnim.value > 0.01f) {
+                rackBlurAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+
+        val currentRackBlurDp = rackBlurAnim.value
+        val rackProgress = (currentRackBlurDp / 20f).coerceIn(0f, 1f)
+        val opticalBreathingScale = 1.0f + (rackProgress * 0.032f)
+        val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val liveSurfaceModifier = if (supportsHardwareBlur && currentRackBlurDp > 0.4f) {
+            Modifier
+                .fillMaxSize()
+                .blur(radius = (currentRackBlurDp * 0.65f).dp)
+        } else {
+            Modifier.fillMaxSize()
+        }
+
         Box(
             modifier = frameModifier
                 .clipToBounds()
                 .background(Color.Black)
                 .graphicsLayer {
-                    if (macroBridgeScale > 1.001f) {
-                        scaleX = macroBridgeScale
-                        scaleY = macroBridgeScale
-                    }
+                    val baseScale = if (macroBridgeScale > 1.001f) macroBridgeScale else 1.0f
+                    scaleX = baseScale * opticalBreathingScale
+                    scaleY = baseScale * opticalBreathingScale
                 }
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
@@ -255,7 +310,8 @@ fun CameraPreviewSurface(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            key(surfaceKey) {
+            Box(modifier = liveSurfaceModifier) {
+                key(surfaceKey) {
                 val viewToken = remember(surfaceKey) { surfaceTokenGenerator.incrementAndGet() }
                 if (useSurfaceView) {
                     // Keep SurfaceView at native buffer aspect inside clipped frame to prevent stretching
@@ -526,6 +582,8 @@ fun CameraPreviewSurface(
                 }
             }
 
+            }
+
             if (yuvFallbackBitmap != null) {
                 LaunchedEffect(yuvFallbackBitmap, isAwaitingFirstFrame) {
                     if (isAwaitingFirstFrame) {
@@ -537,37 +595,14 @@ fun CameraPreviewSurface(
                     bitmap = imageBitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = liveSurfaceModifier,
                 )
-            }
-
-            // Instantaneous 1.0f cover when a snapshot arrives (zero black flash), followed by an
-            // in-place optical cross-dissolve locked to the outgoing sensor's zoom continuity (never a flying card).
-            var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
-            var activeAnchorZoom by remember { mutableFloatStateOf(1.0f) }
-            var activeIsZoomHandover by remember { mutableStateOf(false) }
-            val transitionAlphaAnim = remember { Animatable(0f) }
-
-            LaunchedEffect(transitionBitmap) {
-                if (transitionBitmap != null) {
-                    activeTransitionBmp = transitionBitmap
-                    activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.05f)
-                    activeIsZoomHandover = isZoomHandoverActive
-                    transitionAlphaAnim.snapTo(1f)
-                } else if (activeTransitionBmp != null) {
-                    transitionAlphaAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                    )
-                    activeTransitionBmp = null
-                    activeIsZoomHandover = false
-                }
             }
 
             val liveAnchor = if (transitionBitmap != null) transitionAnchorZoom.coerceAtLeast(0.05f) else activeAnchorZoom
             val liveHandover = if (transitionBitmap != null) isZoomHandoverActive else activeIsZoomHandover
             val lockedTransitionScale = if (liveHandover && liveAnchor > 0.05f) {
-                (currentGlobalZoom / liveAnchor).coerceIn(0.65f, 1.85f)
+                (currentGlobalZoom / liveAnchor).coerceIn(0.75f, 1.55f)
             } else {
                 1.0f
             }
@@ -576,17 +611,36 @@ fun CameraPreviewSurface(
             val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
             if (bmpToRender != null && currentAlpha > 0.005f) {
                 val transImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
+                val snapModifier = if (supportsHardwareBlur && currentRackBlurDp > 0.4f) {
+                    Modifier
+                        .fillMaxSize()
+                        .blur(radius = currentRackBlurDp.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
                 Image(
                     bitmap = transImage,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
+                    modifier = snapModifier
                         .graphicsLayer {
                             alpha = currentAlpha
                             scaleX = lockedTransitionScale
                             scaleY = lockedTransitionScale
                         },
+                )
+            }
+
+            // Soft optical exposure veil during rack-focus handover (graceful on every API level)
+            if (rackProgress > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(
+                                alpha = (if (supportsHardwareBlur) 0.08f else 0.16f) * rackProgress,
+                            ),
+                        ),
                 )
             }
 

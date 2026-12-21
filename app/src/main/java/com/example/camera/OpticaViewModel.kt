@@ -110,6 +110,9 @@ data class OpticaUiState(
     val hdrMode: OpticaHdrMode
         get() = userSettings.hdrMode
 
+    val enabledModes: List<OpticaCameraMode>
+        get() = userSettings.enabledModes
+
     val liveAfFocused: Boolean
         get() {
             val cam = selectedCamera
@@ -919,6 +922,7 @@ class OpticaViewModel(
 
         transitionClearJob?.cancel()
         transitionFallbackJob?.cancel()
+        controller.clearPortraitObjectFocus()
         _livePortraitMask.value = null
         _aiCamDetection.value = AiCamDetectionState()
         // Mark session Opening immediately and keep outgoing activeSessionPreviewSize until new session streams
@@ -1839,6 +1843,63 @@ class OpticaViewModel(
 
     fun setVideoResolution(res: OpticaVideoResolution) {
         viewModelScope.launch { userPrefsRepo.setVideoResolution(res) }
+    }
+
+    fun toggleEnabledMode(mode: OpticaCameraMode) {
+        if (mode == OpticaCameraMode.PHOTO) {
+            showTemporaryBanner("Le mode Photo reste toujours actif")
+            return
+        }
+        val current = _uiState.value.userSettings.enabledModes.toMutableList()
+        if (mode in current) {
+            if (current.size <= 2) {
+                showTemporaryBanner("Conservez au moins 2 modes actifs")
+                return
+            }
+            current.remove(mode)
+            if (_uiState.value.cameraMode == mode) {
+                selectCameraMode(OpticaCameraMode.PHOTO)
+            }
+        } else {
+            current.add(mode)
+        }
+        val ordered = OpticaCameraMode.entries.filter { it in current }
+        _uiState.update { it.copy(userSettings = it.userSettings.copy(enabledModes = ordered)) }
+        viewModelScope.launch { userPrefsRepo.setEnabledModes(ordered) }
+    }
+
+    fun resetEnabledModes() {
+        val defaults = OpticaCameraMode.DEFAULT_MINIMAL_MODES
+        if (_uiState.value.cameraMode !in defaults) {
+            selectCameraMode(OpticaCameraMode.PHOTO)
+        }
+        _uiState.update { it.copy(userSettings = it.userSettings.copy(enabledModes = defaults)) }
+        viewModelScope.launch { userPrefsRepo.setEnabledModes(defaults) }
+    }
+
+    fun exportReproductionGuidePdf(onReady: (Uri) -> Unit) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                OpticaPdfGuideExporter.generateGuidePdf(
+                    context = getApplication(),
+                    cameras = _uiState.value.cameras,
+                    halCapabilities = _uiState.value.halCapabilities,
+                )
+            }
+            result.onSuccess { uri ->
+                onReady(uri)
+            }.onFailure { err ->
+                appendLog(
+                    SessionLogEntry(
+                        timestamp = "EXPORT",
+                        cameraId = "-",
+                        level = LogLevel.ERROR,
+                        message = "Échec export guide PDF : ${err.message}",
+                    ),
+                )
+                showTemporaryBanner("Erreur export PDF : ${err.message}")
+            }
+        }
     }
 
     fun setSettingsOpen(open: Boolean) {

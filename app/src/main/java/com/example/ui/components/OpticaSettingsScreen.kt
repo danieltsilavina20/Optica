@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,12 +16,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DeveloperMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,7 +43,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.camera.model.OpticaAspectRatio
+import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
@@ -59,11 +63,16 @@ fun OpticaSettingsScreen(
     onSelectOutputFormat: (OpticaOutputFormat) -> Unit,
     onSelectVideoResolution: (OpticaVideoResolution) -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleEnabledMode: (OpticaCameraMode) -> Unit,
+    onResetEnabledModes: () -> Unit,
+    onExportPdfGuide: () -> Unit,
     onOpenInspector: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler { onClose() }
+
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -76,12 +85,13 @@ fun OpticaSettingsScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+            // Editorial Leica top bar with restrained vermilion dot accent & 0.5dp hairline
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IconButton(
                     onClick = onClose,
@@ -95,30 +105,120 @@ fun OpticaSettingsScreen(
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
                 Text(
                     text = "Paramètres",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        letterSpacing = (-0.3).sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                 )
             }
+            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.CenterHorizontally)
                     .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 44.dp),
+                verticalArrangement = Arrangement.spacedBy(28.dp),
             ) {
+                // Customizable Camera Modes section
                 item {
-                    SettingsSectionGroup(title = "APPARENCE") {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                    LeicaSection(
+                        title = "MODES DE L'APPAREIL",
+                        trailing = {
+                            Text(
+                                text = "Réinitialiser",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    letterSpacing = 0.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onResetEnabledModes() }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .testTag("reset_modes_button"),
+                            )
+                        },
+                        subtitle = "${settings.enabledModes.size} modes actifs sur la barre minimale et le tiroir",
+                    ) {
+                        OpticaCameraMode.entries.forEachIndexed { idx, mode ->
+                            val isEnabled = mode in settings.enabledModes
+                            val isLocked = mode == OpticaCameraMode.PHOTO
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isLocked) { onToggleEnabledMode(mode) }
+                                    .padding(vertical = 12.dp)
+                                    .testTag("toggle_mode_${mode.name}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontWeight = FontWeight.Normal,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        if (isLocked) {
+                                            Text(
+                                                text = "ESSENTIEL",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 9.5.sp,
+                                                    letterSpacing = 0.9.sp,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = mode.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = isEnabled,
+                                    onCheckedChange = { if (!isLocked) onToggleEnabledMode(mode) },
+                                    enabled = !isLocked,
+                                    colors = leicaSwitchColors(),
+                                )
+                            }
+                            if (idx < OpticaCameraMode.entries.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                            }
+                        }
+                    }
+                }
+
+                // Appearance & Composition
+                item {
+                    LeicaSection(title = "APPARENCE & CADRAGE") {
+                        Column(modifier = Modifier.padding(vertical = 12.dp)) {
                             Text(
                                 text = "Thème de l'interface",
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            SegmentedOptionRow(
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LeicaSegmentedRow(
                                 options = OpticaThemePreference.entries,
                                 selected = settings.themePreference,
                                 labelOf = { it.label },
@@ -126,15 +226,13 @@ fun OpticaSettingsScreen(
                                 onSelect = onSelectTheme,
                             )
                         }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onToggleGrid() }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(vertical = 12.dp)
+                                .testTag("settings_grid_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -142,7 +240,6 @@ fun OpticaSettingsScreen(
                                 Text(
                                     text = "Grille de composition",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
                                 )
                                 Text(
                                     text = "Repère des tiers sur le viseur",
@@ -153,25 +250,22 @@ fun OpticaSettingsScreen(
                             Switch(
                                 checked = settings.showGrid,
                                 onCheckedChange = { onToggleGrid() },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                ),
+                                colors = leicaSwitchColors(),
                             )
                         }
                     }
                 }
 
+                // Photo & Output
                 item {
-                    SettingsSectionGroup(title = "PHOTO & SORTIE") {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                    LeicaSection(title = "PHOTO & SORTIE") {
+                        Column(modifier = Modifier.padding(vertical = 12.dp)) {
                             Text(
                                 text = "Format d'image",
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            SegmentedOptionRow(
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LeicaSegmentedRow(
                                 options = OpticaAspectRatio.entries,
                                 selected = settings.aspectRatio,
                                 labelOf = { it.label },
@@ -179,19 +273,15 @@ fun OpticaSettingsScreen(
                                 onSelect = onSelectAspectRatio,
                             )
                         }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                        Column(modifier = Modifier.padding(vertical = 12.dp)) {
                             Text(
                                 text = "Résolution finale",
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             OpticaPhotoResolution.entries.forEach { res ->
-                                SelectableSettingsRow(
+                                LeicaOptionRow(
                                     title = res.label,
                                     subtitle = res.subtitle,
                                     selected = settings.photoResolution == res,
@@ -200,11 +290,8 @@ fun OpticaSettingsScreen(
                                 )
                             }
                         }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                        Column(modifier = Modifier.padding(vertical = 12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -213,11 +300,10 @@ fun OpticaSettingsScreen(
                                 Text(
                                     text = "Format de fichier",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
                                 )
                                 if (!activeCameraSupportsRaw) {
                                     Text(
-                                        text = "JPEG seul sur cet ID",
+                                        text = "JPEG seul sur cet objectif",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -225,7 +311,7 @@ fun OpticaSettingsScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             OpticaOutputFormat.entries.forEach { fmt ->
-                                SelectableSettingsRow(
+                                LeicaOptionRow(
                                     title = fmt.label,
                                     subtitle = fmt.subtitle,
                                     selected = settings.outputFormat == fmt,
@@ -237,19 +323,14 @@ fun OpticaSettingsScreen(
                     }
                 }
 
+                // Video
                 item {
-                    SettingsSectionGroup(title = "VIDÉO") {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "Qualité d'enregistrement",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
+                    LeicaSection(title = "VIDÉO") {
+                        Column(modifier = Modifier.padding(vertical = 10.dp)) {
                             OpticaVideoResolution.entries.forEach { vid ->
-                                SelectableSettingsRow(
+                                LeicaOptionRow(
                                     title = vid.label,
-                                    subtitle = "${vid.width}×${vid.height} • ${vid.fps} ips",
+                                    subtitle = "${vid.width}×${vid.height} · ${vid.fps} ips",
                                     selected = settings.videoResolution == vid,
                                     testTag = "video_res_${vid.name}",
                                     onClick = { onSelectVideoResolution(vid) },
@@ -259,8 +340,43 @@ fun OpticaSettingsScreen(
                     }
                 }
 
+                // Guide PDF & Diagnostic
                 item {
-                    SettingsSectionGroup(title = "DIAGNOSTIC MATÉRIEL") {
+                    LeicaSection(title = "GUIDE & DIAGNOSTIC") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onExportPdfGuide() }
+                                .padding(vertical = 14.dp)
+                                .testTag("export_pdf_guide_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Exporter le guide PDF",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Architecture complète & reproduction Tucana",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -268,16 +384,21 @@ fun OpticaSettingsScreen(
                                     onClose()
                                     onOpenInspector()
                                 }
-                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                                .padding(vertical = 14.dp)
                                 .testTag("inspector_button"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeveloperMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp),
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Inspecteur capteurs & journaux",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -301,33 +422,57 @@ fun OpticaSettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionGroup(
+private fun LeicaSection(
     title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 10.dp, bottom = 6.dp),
-        )
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                content()
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    letterSpacing = 1.6.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (trailing != null) {
+                trailing()
             }
         }
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            )
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        )
     }
 }
 
 @Composable
-private fun <T> SegmentedOptionRow(
+private fun <T> LeicaSegmentedRow(
     options: List<T>,
     selected: T,
     labelOf: (T) -> String,
@@ -335,26 +480,25 @@ private fun <T> SegmentedOptionRow(
     onSelect: (T) -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
-        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
                 Surface(
-                    color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shape = RoundedCornerShape(10.dp),
-                    tonalElevation = if (isSelected) 2.dp else 0.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { onSelect(option) }
                         .testTag("$tagPrefix$option"),
                 ) {
@@ -364,10 +508,12 @@ private fun <T> SegmentedOptionRow(
                     ) {
                         Text(
                             text = labelOf(option),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                letterSpacing = 0.2.sp,
+                            ),
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -381,7 +527,7 @@ private fun <T> SegmentedOptionRow(
 }
 
 @Composable
-private fun SelectableSettingsRow(
+private fun LeicaOptionRow(
     title: String,
     subtitle: String,
     selected: Boolean,
@@ -391,9 +537,10 @@ private fun SelectableSettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp)
+            .padding(vertical = 10.dp, horizontal = 2.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -401,8 +548,9 @@ private fun SelectableSettingsRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                ),
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -414,7 +562,7 @@ private fun SelectableSettingsRow(
         if (selected) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
@@ -423,9 +571,18 @@ private fun SelectableSettingsRow(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }
     }
 }
+
+@Composable
+private fun leicaSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+)

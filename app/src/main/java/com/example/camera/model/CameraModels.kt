@@ -25,13 +25,22 @@ enum class LogLevel {
     ERROR,
 }
 
-enum class OpticaCameraMode(val label: String) {
-    NIGHT("Nuit"),
-    PORTRAIT("Portrait"),
-    PHOTO("Photo"),
-    AI_CAM("AI Cam"),
-    VIDEO("Vidéo"),
-    PRO_108MP("108 MP"),
+enum class OpticaCameraMode(val label: String, val description: String) {
+    NIGHT("Nuit", "Pose longue multi-images en basse lumière"),
+    PORTRAIT("Portrait", "Bokeh optique naturel avec retouche d'ouverture"),
+    PHOTO("Photo", "Capture principale équilibrée (mode essentiel)"),
+    AI_CAM("AI Cam", "Détection automatique de scène et réglages"),
+    VIDEO("Vidéo", "Enregistrement fluide jusqu'en 4K UHD"),
+    PRO_108MP("108 MP", "Pleine résolution native du capteur principal"),
+    ;
+
+    companion object {
+        val DEFAULT_MINIMAL_MODES: List<OpticaCameraMode> = listOf(
+            PORTRAIT,
+            PHOTO,
+            VIDEO,
+        )
+    }
 }
 
 enum class OpticaAspectRatio(val label: String, val landscapeRatio: Float?) {
@@ -85,7 +94,7 @@ enum class OpticaVideoResolution(
 }
 
 data class OpticaUserSettings(
-    val themePreference: OpticaThemePreference = OpticaThemePreference.SYSTEM,
+    val themePreference: OpticaThemePreference = OpticaThemePreference.DARK,
     val aspectRatio: OpticaAspectRatio = OpticaAspectRatio.RATIO_4_3,
     val photoResolution: OpticaPhotoResolution = OpticaPhotoResolution.MAX,
     val outputFormat: OpticaOutputFormat = OpticaOutputFormat.JPEG,
@@ -93,6 +102,7 @@ data class OpticaUserSettings(
     val showGrid: Boolean = false,
     val portraitApertureFStop: Float = 2.8f,
     val hdrMode: OpticaHdrMode = OpticaHdrMode.HDR,
+    val enabledModes: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_MINIMAL_MODES,
 )
 
 enum class TeleCaptureStreamMode {

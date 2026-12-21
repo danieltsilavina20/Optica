@@ -522,6 +522,10 @@ class PortraitBokehProcessor(
                 if (faces.isNotEmpty()) {
                     reinforceFacesInMask(rawBuffer, segData.width, segData.height, faces, aW, aH, minAlpha = 0.96f)
                 }
+                if (faces.isNotEmpty() || segData.isHumanDetected) {
+                    // Fill interior holes on the compact low-res mask (~25x faster than 1280px)
+                    PortraitSegmentationEngine.fillInteriorSubjectHoles(rawBuffer, segData.width, segData.height)
+                }
 
                 val analysisPixels = IntArray(aW * aH)
                 analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
@@ -570,14 +574,11 @@ class PortraitBokehProcessor(
                     refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
                 }
                 val outAlpha = FloatArray(colorPolished.size) { i ->
-                    val rawEdge = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
-                    if (rawEdge >= 0.86f) 1.0f else rawEdge
+                    smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
                 }
                 if (faces.isNotEmpty()) {
                     reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
                 }
-                // Guarantee interior body/arm/clothing regions remain 100% crisp
-                PortraitSegmentationEngine.fillInteriorSubjectHoles(outAlpha, aW, aH)
 
                 val rendered = renderStillBokehWithMask(
                     sharpBitmap = fullResBitmap,

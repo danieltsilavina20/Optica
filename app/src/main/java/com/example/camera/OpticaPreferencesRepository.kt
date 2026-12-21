@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.camera.model.OpticaAspectRatio
+import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
@@ -31,7 +32,7 @@ class OpticaPreferencesRepository(private val context: Context) {
         }
         .map { prefs ->
             OpticaUserSettings(
-                themePreference = enumOrDefault(prefs[KEY_THEME], OpticaThemePreference.SYSTEM),
+                themePreference = enumOrDefault(prefs[KEY_THEME], OpticaThemePreference.DARK),
                 aspectRatio = enumOrDefault(prefs[KEY_ASPECT_RATIO], OpticaAspectRatio.RATIO_4_3),
                 photoResolution = enumOrDefault(prefs[KEY_PHOTO_RES], OpticaPhotoResolution.MAX),
                 outputFormat = enumOrDefault(prefs[KEY_OUTPUT_FORMAT], OpticaOutputFormat.JPEG),
@@ -39,6 +40,7 @@ class OpticaPreferencesRepository(private val context: Context) {
                 showGrid = prefs[KEY_SHOW_GRID] ?: false,
                 portraitApertureFStop = (prefs[KEY_PORTRAIT_FSTOP] ?: 2.8f).coerceIn(1.4f, 8.0f),
                 hdrMode = enumOrDefault(prefs[KEY_HDR_MODE], OpticaHdrMode.HDR),
+                enabledModes = decodeEnabledModes(prefs[KEY_ENABLED_MODES]),
             )
         }
 
@@ -74,6 +76,23 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_HDR_MODE] = mode.name }
     }
 
+    suspend fun setEnabledModes(modes: List<OpticaCameraMode>) {
+        val sanitized = sanitizeEnabledModes(modes)
+        context.opticaDataStore.edit { it[KEY_ENABLED_MODES] = sanitized.joinToString(",") { m -> m.name } }
+    }
+
+    private fun decodeEnabledModes(raw: String?): List<OpticaCameraMode> {
+        if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MINIMAL_MODES
+        val parsed = raw.split(",")
+            .mapNotNull { name -> runCatching { enumValueOf<OpticaCameraMode>(name.trim()) }.getOrNull() }
+        return sanitizeEnabledModes(parsed)
+    }
+
+    private fun sanitizeEnabledModes(modes: List<OpticaCameraMode>): List<OpticaCameraMode> {
+        val ordered = OpticaCameraMode.entries.filter { it in modes || it == OpticaCameraMode.PHOTO }
+        return if (ordered.size >= 2) ordered else OpticaCameraMode.DEFAULT_MINIMAL_MODES
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, fallback: T): T {
         if (raw.isNullOrBlank()) return fallback
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
@@ -88,5 +107,6 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_SHOW_GRID = booleanPreferencesKey("show_grid")
         private val KEY_PORTRAIT_FSTOP = floatPreferencesKey("portrait_fstop")
         private val KEY_HDR_MODE = stringPreferencesKey("hdr_mode")
+        private val KEY_ENABLED_MODES = stringPreferencesKey("enabled_modes")
     }
 }

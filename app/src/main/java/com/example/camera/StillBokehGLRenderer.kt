@@ -91,6 +91,7 @@ object StillBokehGLRenderer {
         var maskTexId = 0
         var bgIsoFbo: FboTarget? = null
         var bgFillFbo: FboTarget? = null
+        var nearBlurFbo: FboTarget? = null
         var discFbo: FboTarget? = null
 
         var isoProg = 0
@@ -214,6 +215,7 @@ object StillBokehGLRenderer {
 
             bgIsoFbo = createFbo(bw, bh)
             bgFillFbo = createFbo(bw, bh)
+            nearBlurFbo = createFbo(bw, bh)
             discFbo = createFbo(bw, bh)
 
             val vsSrc = if (isEs3) QUAD_VS_ES3 else QUAD_VS_ES2
@@ -249,7 +251,22 @@ object StillBokehGLRenderer {
             GLES20.glUniform2f(GLES20.glGetUniformLocation(fillProg, "uTexelStep"), 1f / bw, 1f / bh)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 3: 40-tap Golden-Angle Optical Circle-of-Confusion Disc + highlight amplification
+            // Pass 3a: Genuine mid-radius optical near-blur pass (eliminates unblurred halo seam!)
+            val nearRadiusPx = (discRadiusPx * 0.34f).coerceIn(1.2f, 8.5f)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, nearBlurFbo.fboId)
+            GLES20.glViewport(0, 0, bw, bh)
+            GLES20.glUseProgram(discProg)
+            bindQuad(discProg, quadBuffer)
+            bindTex(discProg, "uBgTex", 0, bgFillFbo.texId)
+            GLES20.glUniform2f(
+                GLES20.glGetUniformLocation(discProg, "uTexelRadius"),
+                nearRadiusPx / bw.toFloat(),
+                nearRadiusPx / bh.toFloat(),
+            )
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(discProg, "uBloomGain"), 0.0f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+            // Pass 3b: 64-tap Golden-Angle Optical Circle-of-Confusion Disc + highlight amplification
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, discFbo.fboId)
             GLES20.glViewport(0, 0, bw, bh)
             GLES20.glUseProgram(discProg)
@@ -263,13 +280,13 @@ object StillBokehGLRenderer {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(discProg, "uBloomGain"), bloomGain)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 4: Full-res composite onto PBuffer (alpha >= 0.80 stays 100% original crisp pixel)
+            // Pass 4: Full-res composite onto PBuffer with smooth linear-light mid/far blur blend
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, outW, outH)
             GLES20.glUseProgram(compProg)
             bindQuad(compProg, quadBuffer)
             bindTex(compProg, "uSharpTex", 0, sharpTexId)
-            bindTex(compProg, "uNearBlurTex", 1, bgFillFbo.texId)
+            bindTex(compProg, "uNearBlurTex", 1, nearBlurFbo.texId)
             bindTex(compProg, "uFarBlurTex", 2, discFbo.texId)
             bindTex(compProg, "uMaskTex", 3, maskTexId)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(compProg, "uStrength"), strength)
@@ -300,6 +317,7 @@ object StillBokehGLRenderer {
                 runCatching {
                     deleteFbo(bgIsoFbo)
                     deleteFbo(bgFillFbo)
+                    deleteFbo(nearBlurFbo)
                     deleteFbo(discFbo)
                     if (sharpTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(sharpTexId), 0)
                     if (maskTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(maskTexId), 0)
@@ -444,7 +462,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture(uSharpTex, vUv).rgb;
             float fg0 = texture(uMaskTex, vUv).r;
-            float bgW0 = 1.0 - smoothstep(0.06, 0.30, fg0);
+            float bgW0 = 1.0 - smoothstep(0.12, 0.56, fg0);
             if (bgW0 >= 0.96) {
                 fragColor = vec4(c0, 1.0);
                 return;
@@ -455,19 +473,19 @@ object StillBokehGLRenderer {
                 float ang = float(i) * 0.78539816;
                 vec2 dir = vec2(cos(ang), sin(ang));
                 vec2 uv1 = clamp(vUv + dir * uTexelStep * 4.0, vec2(0.001), vec2(0.999));
-                float w1 = 1.0 - smoothstep(0.06, 0.30, texture(uMaskTex, uv1).r);
+                float w1 = 1.0 - smoothstep(0.12, 0.56, texture(uMaskTex, uv1).r);
                 if (w1 > 0.02) {
                     sumRgb += texture(uSharpTex, uv1).rgb * w1;
                     sumW += w1;
                 }
                 vec2 uv2 = clamp(vUv + dir * uTexelStep * 12.0, vec2(0.001), vec2(0.999));
-                float w2 = (1.0 - smoothstep(0.06, 0.30, texture(uMaskTex, uv2).r)) * 0.75;
+                float w2 = (1.0 - smoothstep(0.12, 0.56, texture(uMaskTex, uv2).r)) * 0.75;
                 if (w2 > 0.02) {
                     sumRgb += texture(uSharpTex, uv2).rgb * w2;
                     sumW += w2;
                 }
                 vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
-                float w3 = (1.0 - smoothstep(0.06, 0.30, texture(uMaskTex, uv3).r)) * 0.42;
+                float w3 = (1.0 - smoothstep(0.12, 0.56, texture(uMaskTex, uv3).r)) * 0.42;
                 if (w3 > 0.02) {
                     sumRgb += texture(uSharpTex, uv3).rgb * w3;
                     sumW += w3;
@@ -491,7 +509,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture2D(uSharpTex, vUv).rgb;
             float fg0 = texture2D(uMaskTex, vUv).r;
-            float bgW0 = 1.0 - smoothstep(0.06, 0.30, fg0);
+            float bgW0 = 1.0 - smoothstep(0.12, 0.56, fg0);
             if (bgW0 >= 0.96) {
                 gl_FragColor = vec4(c0, 1.0);
                 return;
@@ -502,19 +520,19 @@ object StillBokehGLRenderer {
                 float ang = float(i) * 0.78539816;
                 vec2 dir = vec2(cos(ang), sin(ang));
                 vec2 uv1 = clamp(vUv + dir * uTexelStep * 4.0, vec2(0.001), vec2(0.999));
-                float w1 = 1.0 - smoothstep(0.06, 0.30, texture2D(uMaskTex, uv1).r);
+                float w1 = 1.0 - smoothstep(0.12, 0.56, texture2D(uMaskTex, uv1).r);
                 if (w1 > 0.02) {
                     sumRgb += texture2D(uSharpTex, uv1).rgb * w1;
                     sumW += w1;
                 }
                 vec2 uv2 = clamp(vUv + dir * uTexelStep * 12.0, vec2(0.001), vec2(0.999));
-                float w2 = (1.0 - smoothstep(0.06, 0.30, texture2D(uMaskTex, uv2).r)) * 0.75;
+                float w2 = (1.0 - smoothstep(0.12, 0.56, texture2D(uMaskTex, uv2).r)) * 0.75;
                 if (w2 > 0.02) {
                     sumRgb += texture2D(uSharpTex, uv2).rgb * w2;
                     sumW += w2;
                 }
                 vec2 uv3 = clamp(vUv + dir * uTexelStep * 28.0, vec2(0.001), vec2(0.999));
-                float w3 = (1.0 - smoothstep(0.06, 0.30, texture2D(uMaskTex, uv3).r)) * 0.42;
+                float w3 = (1.0 - smoothstep(0.12, 0.56, texture2D(uMaskTex, uv3).r)) * 0.42;
                 if (w3 > 0.02) {
                     sumRgb += texture2D(uSharpTex, uv3).rgb * w3;
                     sumW += w3;
@@ -693,28 +711,30 @@ object StillBokehGLRenderer {
         void main() {
             vec3 sharp = texture(uSharpTex, vUv).rgb;
             vec2 mask = texture(uMaskTex, vUv).rg;
-            float bgMix = 1.0 - smoothstep(0.04, 0.92, mask.r);
+            float bgMix = 1.0 - smoothstep(0.06, 0.90, mask.r);
             float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
             float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
             float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
 
-            if (coc <= 0.015) {
-                fragColor = vec4(sharp, 1.0);
-                return;
-            }
             vec3 linSharp = sharp * sharp;
-            vec3 nearB = texture(uNearBlurTex, vUv).rgb;
-            vec3 farB = texture(uFarBlurTex, vUv).rgb;
-            vec3 linNear = nearB * nearB;
-            vec3 linFar = farB * farB;
+            vec3 outLin;
+            if (coc <= 0.01) {
+                outLin = linSharp;
+            } else {
+                vec3 nearB = texture(uNearBlurTex, vUv).rgb;
+                vec3 farB = texture(uFarBlurTex, vUv).rgb;
+                vec3 linNear = nearB * nearB;
+                vec3 linFar = farB * farB;
 
-            float nearT = smoothstep(0.02, 0.42, coc);
-            float farT = smoothstep(0.28, 0.95, coc);
-            vec3 stage1 = mix(linSharp, linNear, nearT);
-            vec3 outLin = mix(stage1, linFar, farT);
+                float nearT = smoothstep(0.01, 0.40, coc);
+                float farT = smoothstep(0.28, 0.94, coc);
+                vec3 stage1 = mix(linSharp, linNear, nearT);
+                outLin = mix(stage1, linFar, farT);
+            }
 
+            // Apply Summilux optical vignette uniformly across the whole image (no contour pop seam)
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
-            float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.18);
+            float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
             outLin *= vig;
             fragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
         }
@@ -736,28 +756,29 @@ object StillBokehGLRenderer {
         void main() {
             vec3 sharp = texture2D(uSharpTex, vUv).rgb;
             vec2 mask = texture2D(uMaskTex, vUv).rg;
-            float bgMix = 1.0 - smoothstep(0.04, 0.92, mask.r);
+            float bgMix = 1.0 - smoothstep(0.06, 0.90, mask.r);
             float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
             float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
             float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
 
-            if (coc <= 0.015) {
-                gl_FragColor = vec4(sharp, 1.0);
-                return;
-            }
             vec3 linSharp = sharp * sharp;
-            vec3 nearB = texture2D(uNearBlurTex, vUv).rgb;
-            vec3 farB = texture2D(uFarBlurTex, vUv).rgb;
-            vec3 linNear = nearB * nearB;
-            vec3 linFar = farB * farB;
+            vec3 outLin;
+            if (coc <= 0.01) {
+                outLin = linSharp;
+            } else {
+                vec3 nearB = texture2D(uNearBlurTex, vUv).rgb;
+                vec3 farB = texture2D(uFarBlurTex, vUv).rgb;
+                vec3 linNear = nearB * nearB;
+                vec3 linFar = farB * farB;
 
-            float nearT = smoothstep(0.02, 0.42, coc);
-            float farT = smoothstep(0.28, 0.95, coc);
-            vec3 stage1 = mix(linSharp, linNear, nearT);
-            vec3 outLin = mix(stage1, linFar, farT);
+                float nearT = smoothstep(0.01, 0.40, coc);
+                float farT = smoothstep(0.28, 0.94, coc);
+                vec3 stage1 = mix(linSharp, linNear, nearT);
+                outLin = mix(stage1, linFar, farT);
+            }
 
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
-            float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.18);
+            float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
             outLin *= vig;
             gl_FragColor = vec4(sqrt(clamp(outLin, 0.0, 1.0)), 1.0);
         }
