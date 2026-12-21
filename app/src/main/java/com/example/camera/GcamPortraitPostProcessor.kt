@@ -19,7 +19,11 @@ import kotlin.math.sqrt
  */
 object GcamPortraitPostProcessor {
 
-    fun process(source: Bitmap, isFront: Boolean = false): Bitmap {
+    fun process(
+        source: Bitmap,
+        isFront: Boolean = false,
+        applyVignette: Boolean = true,
+    ): Bitmap {
         if (source.isRecycled || source.width < 16 || source.height < 16) return source
         return try {
             val w = source.width
@@ -32,6 +36,7 @@ object GcamPortraitPostProcessor {
                 width = w,
                 height = h,
                 isFront = isFront,
+                applyVignette = applyVignette,
             )
 
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -52,6 +57,7 @@ object GcamPortraitPostProcessor {
         width: Int,
         height: Int,
         isFront: Boolean = false,
+        applyVignette: Boolean = true,
     ) {
         val total = width * height
         if (width < 4 || height < 4 || pixels.size < total) return
@@ -232,13 +238,15 @@ object GcamPortraitPostProcessor {
                 bOut = lumOut + (bOut - lumOut) * vibranceFactor
 
                 // Very subtle organic optical vignette (<= 6.5% at extreme corners)
-                val nx = (rx - width * 0.5f) * invHalfW
-                val dist2 = nx * nx + ny2
-                val vigExcess = dist2 - 0.55f
-                val vig = if (vigExcess > 0f) (1f - vigExcess * 0.045f).coerceIn(0.935f, 1f) else 1f
-                rOut *= vig
-                gOut *= vig
-                bOut *= vig
+                if (applyVignette) {
+                    val nx = (rx - width * 0.5f) * invHalfW
+                    val dist2 = nx * nx + ny2
+                    val vigExcess = dist2 - 0.55f
+                    val vig = if (vigExcess > 0f) (1f - vigExcess * 0.045f).coerceIn(0.935f, 1f) else 1f
+                    rOut *= vig
+                    gOut *= vig
+                    bOut *= vig
+                }
 
                 val rFinal = rOut.toInt().coerceIn(0, 255)
                 val gFinal = gOut.toInt().coerceIn(0, 255)

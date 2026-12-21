@@ -50,6 +50,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -119,6 +121,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.camera.LivePortraitMaskFrame
+import com.example.camera.OpticaPhotoEffect
 import com.example.camera.OpticaUiState
 import com.example.camera.OpticaViewModel
 import com.example.camera.PreviewSurfaceHandle
@@ -291,8 +294,9 @@ fun OpticaCameraScreen(
                 onCycleHdr = viewModel::cycleHdrMode,
                 onCycleRatio = viewModel::cycleAspectRatio,
                 onToggleGrid = viewModel::toggleGrid,
+                onToggleEffectsPicker = viewModel::toggleEffectsPicker,
+                onSelectPhotoEffect = viewModel::selectPhotoEffect,
                 onApertureChange = viewModel::setPortraitAperture,
-                onClearPortraitObjectFocus = viewModel::clearPortraitObjectFocus,
                 onOpenSettings = { viewModel.setSettingsOpen(true) },
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
                 onOpenGallery = {
@@ -334,6 +338,8 @@ fun OpticaCameraScreen(
                 onSelectVideoResolution = viewModel::setVideoResolution,
                 onToggleGrid = viewModel::toggleGrid,
                 onToggleSubjectTracking = viewModel::setSubjectTrackingEnabled,
+                onToggleMirrorSelfie = viewModel::setMirrorSelfie,
+                onToggleEffectsEnabled = viewModel::setEffectsEnabled,
                 onToggleEnabledMode = viewModel::toggleEnabledMode,
                 onMoveModeUp = viewModel::moveModeUp,
                 onMoveModeDown = viewModel::moveModeDown,
@@ -416,8 +422,9 @@ private fun OpticaViewfinderWorkspace(
     onCycleHdr: () -> Unit,
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleEffectsPicker: () -> Unit,
+    onSelectPhotoEffect: (OpticaPhotoEffect) -> Unit,
     onApertureChange: (Float) -> Unit,
-    onClearPortraitObjectFocus: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInspector: () -> Unit,
     onOpenGallery: () -> Unit,
@@ -487,6 +494,7 @@ private fun OpticaViewfinderWorkspace(
             transitionAlignDyNorm = uiState.transitionAlignDyNorm,
             isZoomHandoverActive = uiState.isZoomHandoverActive,
             isAwaitingFirstFrame = uiState.isAwaitingNewSessionFirstFrame,
+            activePhotoEffect = if (uiState.userSettings.effectsEnabled) uiState.activePhotoEffect else OpticaPhotoEffect.ORIGINAL,
             onFirstFrameRendered = onFirstFrameRendered,
             modifier = Modifier.fillMaxSize(),
         )
@@ -498,29 +506,48 @@ private fun OpticaViewfinderWorkspace(
             session is SessionVisualState.AiCamProcessing ||
             session is SessionVisualState.NightProcessing
 
-        // Layer 1: Transparent / gradient floating Top Bar over live viewfinder (no white bar)
-        MiuiTranslucentTopBar(
-            isEdgeToEdge = isEdgeToEdgePreview,
-            flashMode = uiState.flashMode,
-            hasFlash = selected?.hasFlash == true,
-            hdrMode = uiState.hdrMode,
-            showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
-                uiState.cameraMode == OpticaCameraMode.BOKEH ||
-                uiState.cameraMode == OpticaCameraMode.PORTRAIT,
-            isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
-            isAiCamMode = uiState.cameraMode == OpticaCameraMode.AI_CAM,
-            aiCamDetection = aiCamDetection,
-            aspectRatio = uiState.aspectRatio,
-            showGrid = uiState.showGrid,
-            isRecording = session is SessionVisualState.Recording,
-            isCapturing = isCapturingNow,
-            onCycleFlash = onCycleFlash,
-            onCycleHdr = onCycleHdr,
-            onCycleRatio = onCycleRatio,
-            onToggleGrid = onToggleGrid,
-            onOpenSettings = onOpenSettings,
+        // Layer 1: Transparent / gradient floating Top Bar + optional sleek effects strip
+        Column(
             modifier = Modifier.align(Alignment.TopCenter),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            MiuiTranslucentTopBar(
+                isEdgeToEdge = isEdgeToEdgePreview,
+                flashMode = uiState.flashMode,
+                hasFlash = selected?.hasFlash == true,
+                hdrMode = uiState.hdrMode,
+                showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
+                    uiState.cameraMode == OpticaCameraMode.BOKEH ||
+                    uiState.cameraMode == OpticaCameraMode.PORTRAIT,
+                isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
+                isAiCamMode = uiState.cameraMode == OpticaCameraMode.AI_CAM,
+                aiCamDetection = aiCamDetection,
+                aspectRatio = uiState.aspectRatio,
+                showGrid = uiState.showGrid,
+                effectsEnabled = uiState.userSettings.effectsEnabled,
+                showEffectsPicker = uiState.showEffectsPicker,
+                hasActiveEffect = uiState.activePhotoEffect != OpticaPhotoEffect.ORIGINAL,
+                isRecording = session is SessionVisualState.Recording,
+                isCapturing = isCapturingNow,
+                onCycleFlash = onCycleFlash,
+                onCycleHdr = onCycleHdr,
+                onCycleRatio = onCycleRatio,
+                onToggleGrid = onToggleGrid,
+                onToggleEffectsPicker = onToggleEffectsPicker,
+                onOpenSettings = onOpenSettings,
+            )
+
+            AnimatedVisibility(
+                visible = uiState.userSettings.effectsEnabled && uiState.showEffectsPicker && session !is SessionVisualState.Recording,
+                enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { -it / 3 }),
+                exit = fadeOut(tween(140)) + slideOutVertically(targetOffsetY = { -it / 3 }),
+            ) {
+                PhotoEffectsStrip(
+                    selectedEffect = uiState.activePhotoEffect,
+                    onSelectEffect = onSelectPhotoEffect,
+                )
+            }
+        }
 
         // Layer 2: Minimal recording timer (no center processing text overlays — GCam spinner lives on gallery thumbnail)
         if (session is SessionVisualState.Recording) {
@@ -670,19 +697,10 @@ private fun OpticaViewfinderWorkspace(
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PortraitSubjectStatusPill(
-                        subjectMode = uiState.portraitSubjectMode,
-                        onResetObjectFocus = onClearPortraitObjectFocus,
-                    )
-                    HyperOsApertureControl(
-                        apertureFStop = uiState.portraitApertureFStop,
-                        onApertureChange = onApertureChange,
-                    )
-                }
+                HyperOsApertureControl(
+                    apertureFStop = uiState.portraitApertureFStop,
+                    onApertureChange = onApertureChange,
+                )
             }
 
             AnimatedVisibility(
@@ -797,12 +815,16 @@ private fun MiuiTranslucentTopBar(
     aiCamDetection: AiCamDetectionState,
     aspectRatio: OpticaAspectRatio,
     showGrid: Boolean,
+    effectsEnabled: Boolean,
+    showEffectsPicker: Boolean,
+    hasActiveEffect: Boolean,
     isRecording: Boolean,
     isCapturing: Boolean,
     onCycleFlash: () -> Unit,
     onCycleHdr: () -> Unit,
     onCycleRatio: () -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleEffectsPicker: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -995,6 +1017,26 @@ private fun MiuiTranslucentTopBar(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (effectsEnabled) {
+                    IconButton(
+                        onClick = onToggleEffectsPicker,
+                        enabled = !isRecording,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("effects_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoFixHigh,
+                            contentDescription = "Effets photo",
+                            tint = when {
+                                showEffectsPicker || hasActiveEffect -> MaterialTheme.colorScheme.primary
+                                else -> Color.White.copy(alpha = 0.92f)
+                            },
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
+
                 if (!isAiCamMode) {
                     IconButton(
                         onClick = onToggleGrid,
@@ -1023,6 +1065,88 @@ private fun MiuiTranslucentTopBar(
                         contentDescription = stringResource(R.string.settings_open_cd),
                         tint = Color.White.copy(alpha = if (isRecording) 0.36f else 0.94f),
                         modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoEffectsStrip(
+    selectedEffect: OpticaPhotoEffect,
+    onSelectEffect: (OpticaPhotoEffect) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color(0xFF101012).copy(alpha = 0.62f),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("effects_picker_strip"),
+    ) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            items(OpticaPhotoEffect.entries, key = { it.name }) { effect ->
+                val isSelected = effect == selectedEffect
+                val swatchBrush = remember(effect) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(effect.swatchStartHex),
+                            Color(effect.swatchEndHex),
+                        ),
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectEffect(effect) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("effect_chip_${effect.name}"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(swatchBrush)
+                            .border(
+                                width = if (isSelected) 2.dp else 0.8.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.30f)
+                                },
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
+                            )
+                        }
+                    }
+                    Text(
+                        text = effect.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.White.copy(alpha = 0.82f)
+                        },
+                        maxLines = 1,
                     )
                 }
             }
@@ -1770,80 +1894,6 @@ private fun CameraPermissionGate(
                         color = Color.White,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PortraitSubjectStatusPill(
-    subjectMode: PortraitSubjectMode,
-    onResetObjectFocus: () -> Unit,
-) {
-    val labelText = when (subjectMode) {
-        PortraitSubjectMode.STANDBY_SHARP -> stringResource(R.string.portrait_standby_sharp_pill)
-        PortraitSubjectMode.HUMAN_ACTIVE -> stringResource(R.string.portrait_human_active_pill)
-        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> stringResource(R.string.portrait_tap_object_active_pill)
-    }
-    val tintColor = when (subjectMode) {
-        PortraitSubjectMode.STANDBY_SHARP -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-        PortraitSubjectMode.HUMAN_ACTIVE -> MaterialTheme.colorScheme.primary
-        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> MaterialTheme.colorScheme.secondary
-    }
-    val pillBg = when (subjectMode) {
-        PortraitSubjectMode.STANDBY_SHARP -> MaterialTheme.colorScheme.surface.copy(alpha = 0.56f)
-        PortraitSubjectMode.HUMAN_ACTIVE -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
-        PortraitSubjectMode.TAP_OBJECT_ACTIVE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.56f)
-    }
-    val pillModifier = if (subjectMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
-        Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .clickable(
-                onClickLabel = stringResource(R.string.portrait_tap_object_reset_cd),
-                onClick = onResetObjectFocus,
-            )
-            .testTag("portrait_subject_pill")
-    } else {
-        Modifier
-            .clip(CircleShape)
-            .testTag("portrait_subject_pill")
-    }
-
-    Surface(
-        color = pillBg,
-        shape = CircleShape,
-        border = BorderStroke(0.75.dp, tintColor.copy(alpha = 0.45f)),
-        modifier = pillModifier,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = when (subjectMode) {
-                    PortraitSubjectMode.HUMAN_ACTIVE -> Icons.Outlined.Portrait
-                    PortraitSubjectMode.TAP_OBJECT_ACTIVE -> Icons.Outlined.CenterFocusStrong
-                    PortraitSubjectMode.STANDBY_SHARP -> Icons.Outlined.BlurOn
-                },
-                contentDescription = null,
-                tint = tintColor,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = labelText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-            )
-            if (subjectMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.portrait_tap_object_reset_cd),
-                    tint = tintColor,
-                    modifier = Modifier.size(13.dp),
-                )
             }
         }
     }

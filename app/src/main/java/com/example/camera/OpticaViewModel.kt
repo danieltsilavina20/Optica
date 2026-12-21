@@ -102,6 +102,8 @@ data class OpticaUiState(
     val portraitSubjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
     val pendingProcessingCount: Int = 0,
     val processingProgress: Float? = null,
+    val activePhotoEffect: OpticaPhotoEffect = OpticaPhotoEffect.ORIGINAL,
+    val showEffectsPicker: Boolean = false,
 ) {
     val isBackgroundProcessing: Boolean
         get() = pendingProcessingCount > 0
@@ -355,9 +357,19 @@ class OpticaViewModel(
         viewModelScope.launch {
             userPrefsRepo.settingsFlow.collect { loaded ->
                 val prev = _uiState.value.userSettings
-                _uiState.update { it.copy(userSettings = loaded) }
+                _uiState.update {
+                    it.copy(
+                        userSettings = loaded,
+                        activePhotoEffect = if (loaded.effectsEnabled) it.activePhotoEffect else OpticaPhotoEffect.ORIGINAL,
+                        showEffectsPicker = if (loaded.effectsEnabled) it.showEffectsPicker else false,
+                    )
+                }
                 controller.updatePortraitAperture(loaded.portraitApertureFStop)
                 controller.updateSubjectTrackingEnabled(loaded.subjectTrackingEnabled)
+                controller.updateMirrorSelfie(loaded.mirrorSelfie)
+                if (!loaded.effectsEnabled) {
+                    controller.updatePhotoEffect(OpticaPhotoEffect.ORIGINAL)
+                }
 
                 val needsSessionReconfig = prev.photoResolution != loaded.photoResolution ||
                     prev.outputFormat != loaded.outputFormat ||
@@ -1660,6 +1672,42 @@ class OpticaViewModel(
         viewModelScope.launch {
             userPrefsRepo.setSubjectTrackingEnabled(enabled)
         }
+    }
+
+    fun setMirrorSelfie(enabled: Boolean) {
+        controller.updateMirrorSelfie(enabled)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(mirrorSelfie = enabled))
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setMirrorSelfie(enabled)
+        }
+    }
+
+    fun setEffectsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            controller.updatePhotoEffect(OpticaPhotoEffect.ORIGINAL)
+        }
+        _uiState.update {
+            it.copy(
+                userSettings = it.userSettings.copy(effectsEnabled = enabled),
+                activePhotoEffect = if (enabled) it.activePhotoEffect else OpticaPhotoEffect.ORIGINAL,
+                showEffectsPicker = if (enabled) it.showEffectsPicker else false,
+            )
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setEffectsEnabled(enabled)
+        }
+    }
+
+    fun toggleEffectsPicker() {
+        if (!_uiState.value.userSettings.effectsEnabled) return
+        _uiState.update { it.copy(showEffectsPicker = !it.showEffectsPicker) }
+    }
+
+    fun selectPhotoEffect(effect: OpticaPhotoEffect) {
+        controller.updatePhotoEffect(effect)
+        _uiState.update { it.copy(activePhotoEffect = effect) }
     }
 
     fun setThemePreference(theme: OpticaThemePreference) {

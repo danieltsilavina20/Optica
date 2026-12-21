@@ -735,7 +735,7 @@ class PortraitBokehProcessor(
             focusDistanceGain = focusDistanceGain,
         )
         if (glRendered != null) {
-            OpticaNativeEngine.enhanceDetail(glRendered, detailStrength = 0.0f, caSuppressStrength = 0.20f)
+            OpticaNativeEngine.enhanceDetail(glRendered, detailStrength = 0.0f, caSuppressStrength = 0.22f)
             return glRendered
         }
 

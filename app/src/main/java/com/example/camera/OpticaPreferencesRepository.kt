@@ -46,6 +46,8 @@ class OpticaPreferencesRepository(private val context: Context) {
                 modeOrder = sanitizedOrder,
                 enabledModes = sanitizedEnabled,
                 subjectTrackingEnabled = prefs[KEY_SUBJECT_TRACKING] ?: true,
+                mirrorSelfie = prefs[KEY_MIRROR_SELFIE] ?: true,
+                effectsEnabled = prefs[KEY_EFFECTS_ENABLED] ?: false,
             )
         }
 
@@ -93,6 +95,14 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_SUBJECT_TRACKING] = enabled }
     }
 
+    suspend fun setMirrorSelfie(enabled: Boolean) {
+        context.opticaDataStore.edit { it[KEY_MIRROR_SELFIE] = enabled }
+    }
+
+    suspend fun setEffectsEnabled(enabled: Boolean) {
+        context.opticaDataStore.edit { it[KEY_EFFECTS_ENABLED] = enabled }
+    }
+
     private fun decodeModeOrder(raw: String?): List<OpticaCameraMode> {
         if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MODE_ORDER
         return raw.split(",")
@@ -122,6 +132,8 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_MODE_ORDER = stringPreferencesKey("mode_order_v2")
         private val KEY_ENABLED_MODES = stringPreferencesKey("enabled_modes_v2")
         private val KEY_SUBJECT_TRACKING = booleanPreferencesKey("subject_tracking_enabled")
+        private val KEY_MIRROR_SELFIE = booleanPreferencesKey("mirror_selfie_enabled")
+        private val KEY_EFFECTS_ENABLED = booleanPreferencesKey("photo_effects_enabled")
 
         fun sanitizeModeOrderAndEnabled(
             order: List<OpticaCameraMode>,

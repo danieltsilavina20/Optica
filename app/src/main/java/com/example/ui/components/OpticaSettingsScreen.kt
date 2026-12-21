@@ -66,6 +66,8 @@ fun OpticaSettingsScreen(
     onSelectVideoResolution: (OpticaVideoResolution) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleSubjectTracking: (Boolean) -> Unit,
+    onToggleMirrorSelfie: (Boolean) -> Unit,
+    onToggleEffectsEnabled: (Boolean) -> Unit,
     onToggleEnabledMode: (OpticaCameraMode) -> Unit,
     onMoveModeUp: (OpticaCameraMode) -> Unit,
     onMoveModeDown: (OpticaCameraMode) -> Unit,
@@ -302,6 +304,68 @@ fun OpticaSettingsScreen(
                             Switch(
                                 checked = settings.subjectTrackingEnabled,
                                 onCheckedChange = onToggleSubjectTracking,
+                                colors = leicaSwitchColors(),
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleMirrorSelfie(!settings.mirrorSelfie) }
+                                .padding(vertical = 12.dp)
+                                .testTag("settings_mirror_selfie_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            ) {
+                                Text(
+                                    text = "Miroir selfie",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = "Enregistre les selfies tels que vus dans le viseur (tous les modes)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings.mirrorSelfie,
+                                onCheckedChange = onToggleMirrorSelfie,
+                                colors = leicaSwitchColors(),
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleEffectsEnabled(!settings.effectsEnabled) }
+                                .padding(vertical = 12.dp)
+                                .testTag("settings_effects_enabled_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            ) {
+                                Text(
+                                    text = "Effets photo",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = "Affiche le bouton de retouche en haut avec 10 styles éditoriaux",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings.effectsEnabled,
+                                onCheckedChange = onToggleEffectsEnabled,
                                 colors = leicaSwitchColors(),
                             )
                         }

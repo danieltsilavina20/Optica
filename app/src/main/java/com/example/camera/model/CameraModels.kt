@@ -120,6 +120,8 @@ data class OpticaUserSettings(
     val modeOrder: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_MODE_ORDER,
     val enabledModes: List<OpticaCameraMode> = OpticaCameraMode.DEFAULT_ENABLED_MODES,
     val subjectTrackingEnabled: Boolean = true,
+    val mirrorSelfie: Boolean = true,
+    val effectsEnabled: Boolean = false,
 )
 
 data class SubjectBoxNorm(

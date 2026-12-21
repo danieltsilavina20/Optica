@@ -528,6 +528,20 @@ object MediaStorageHelper {
         return rotated
     }
 
+    fun applyHorizontalMirror(source: Bitmap): Bitmap {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return source
+        return try {
+            val matrix = android.graphics.Matrix().apply {
+                preScale(-1f, 1f)
+            }
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, false)
+        } catch (_: OutOfMemoryError) {
+            source
+        } catch (_: Throwable) {
+            source
+        }
+    }
+
     suspend fun writeTempDiagnosticReport(
         context: Context,
         reportText: String,

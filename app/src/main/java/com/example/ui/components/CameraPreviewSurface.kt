@@ -2,7 +2,10 @@ package com.example.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.os.Build
@@ -64,6 +67,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix as ComposeColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +88,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import com.example.camera.FocusReticleState
 import java.util.Locale
 import com.example.camera.LivePortraitMaskFrame
+import com.example.camera.OpticaPhotoEffect
+import com.example.camera.PhotoEffects
 import com.example.camera.PreviewSurfaceHandle
 import com.example.camera.PreviewSurfaceInput
 import com.example.camera.model.CameraFacingKind
@@ -140,6 +147,7 @@ fun CameraPreviewSurface(
     transitionAlignDyNorm: Float = 0f,
     isZoomHandoverActive: Boolean = false,
     isAwaitingFirstFrame: Boolean = false,
+    activePhotoEffect: OpticaPhotoEffect = OpticaPhotoEffect.ORIGINAL,
     onFirstFrameRendered: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -203,8 +211,34 @@ fun CameraPreviewSurface(
         onDispose {}
     }
 
-    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode) {
-        if (useSurfaceView || cameraMode == OpticaCameraMode.BOKEH) return@LaunchedEffect
+    val activeEffectPaint = remember(activePhotoEffect) {
+        val cm = PhotoEffects.colorMatrixFor(activePhotoEffect)
+        if (cm != null) {
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(cm)
+            }
+        } else {
+            null
+        }
+    }
+    val activeComposeColorFilter = remember(activePhotoEffect) {
+        PhotoEffects.colorMatrixFor(activePhotoEffect)?.let { cm ->
+            ColorFilter.colorMatrix(ComposeColorMatrix(cm.array))
+        }
+    }
+
+    LaunchedEffect(surfaceKey, useSurfaceView, textureViewRef, activeEffectPaint) {
+        if (useSurfaceView) return@LaunchedEffect
+        val tv = textureViewRef ?: return@LaunchedEffect
+        if (activeEffectPaint != null) {
+            tv.setLayerType(View.LAYER_TYPE_HARDWARE, activeEffectPaint)
+        } else {
+            tv.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+    }
+
+    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode, isAwaitingFirstFrame) {
+        if (useSurfaceView || cameraMode == OpticaCameraMode.BOKEH || isAwaitingFirstFrame) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -244,59 +278,53 @@ fun CameraPreviewSurface(
                 .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
-        // Natural optical rack-focus pull state: masks physical sensor handovers as a smooth
-        // lens focus breathing / defocus pull instead of a hard cut or flying card.
+        // Smooth optical blur-pull handover with LOCKED aspect ratio and ZERO stretching:
+        // outgoing frame keeps its exact geometry, softens into a silky blur, holds blurred
+        // while the next lens/mode session initializes, then dissolves cleanly into the sharp feed.
         var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
-        var activeAnchorZoom by remember { mutableFloatStateOf(1.0f) }
-        var activeIsZoomHandover by remember { mutableStateOf(false) }
+        var activeBlurredBmp by remember { mutableStateOf<Bitmap?>(null) }
+        var activeSnapshotAspect by remember { mutableFloatStateOf(3f / 4f) }
         val transitionAlphaAnim = remember { Animatable(0f) }
-        val rackBlurAnim = remember { Animatable(0f) }
+        val blurBlendAnim = remember { Animatable(0f) }
 
         LaunchedEffect(transitionBitmap, isZoomHandoverActive) {
             if (transitionBitmap != null) {
-                activeTransitionBmp = transitionBitmap
-                activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.05f)
-                activeIsZoomHandover = isZoomHandoverActive
+                val snapAspect = if (transitionBitmap.height > 0) {
+                    (transitionBitmap.width.toFloat() / transitionBitmap.height.toFloat()).coerceIn(0.35f, 2.8f)
+                } else {
+                    desiredFrameAspect
+                }
+                if (activeTransitionBmp !== transitionBitmap) {
+                    activeTransitionBmp = transitionBitmap
+                    activeSnapshotAspect = snapAspect
+                    activeBlurredBmp = createFastSoftBlur(transitionBitmap)
+                    blurBlendAnim.snapTo(0f)
+                }
                 transitionAlphaAnim.snapTo(1f)
-                val targetBlur = if (isZoomHandoverActive) 20f else 14f
-                rackBlurAnim.animateTo(
-                    targetValue = targetBlur,
-                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                blurBlendAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                 )
             } else if (activeTransitionBmp != null) {
-                // Smoothly cross-dissolve outgoing defocused frame into incoming lens while pulling
-                // focus cleanly back to tack-sharp (zero cut, zero black flash).
-                launch {
-                    transitionAlphaAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                    )
-                    activeTransitionBmp = null
-                    activeIsZoomHandover = false
-                }
-                rackBlurAnim.animateTo(
+                // Hold the soft blur momentarily while the incoming lens settles, then cross-dissolve out cleanly
+                transitionAlphaAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                 )
-            } else if (rackBlurAnim.value > 0.01f) {
-                rackBlurAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                )
+                activeTransitionBmp = null
+                activeBlurredBmp = null
+                blurBlendAnim.snapTo(0f)
             }
         }
 
-        val currentRackBlurDp = rackBlurAnim.value
-        val rackProgress = (currentRackBlurDp / 20f).coerceIn(0f, 1f)
-        val opticalBreathingScale = 1.0f + (rackProgress * 0.032f)
-        val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        val liveSurfaceModifier = if (supportsHardwareBlur && currentRackBlurDp > 0.4f) {
-            Modifier
-                .fillMaxSize()
-                .blur(radius = (currentRackBlurDp * 0.65f).dp)
-        } else {
-            Modifier.fillMaxSize()
-        }
+        val hasTransitionOverlay = (transitionBitmap ?: activeTransitionBmp) != null &&
+            (transitionBitmap != null || transitionAlphaAnim.value > 0.005f)
+        val hideLiveWhileSwitching = hasTransitionOverlay && isAwaitingFirstFrame
+        val liveSurfaceModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = if (hideLiveWhileSwitching) 0f else 1f
+            }
 
         Box(
             modifier = frameModifier
@@ -304,8 +332,8 @@ fun CameraPreviewSurface(
                 .background(Color.Black)
                 .graphicsLayer {
                     val baseScale = if (macroBridgeScale > 1.001f) macroBridgeScale else 1.0f
-                    scaleX = baseScale * opticalBreathingScale
-                    scaleY = baseScale * opticalBreathingScale
+                    scaleX = baseScale
+                    scaleY = baseScale
                 }
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
@@ -533,7 +561,7 @@ fun CameraPreviewSurface(
                                 addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
                                     val w = right - left
                                     val h = bottom - top
-                                    if (w > 0 && h > 0) {
+                                    if (w > 0 && h > 0 && !latestIsAwaitingFirstFrame) {
                                         configureTextureTransform(
                                             v as TextureView,
                                             w,
@@ -549,13 +577,15 @@ fun CameraPreviewSurface(
                                         width: Int,
                                         height: Int,
                                     ) {
-                                        configureTextureTransform(
-                                            this@apply,
-                                            width,
-                                            height,
-                                            latestPreviewSize,
-                                            latestDisplayRotation,
-                                        )
+                                        if (!latestIsAwaitingFirstFrame) {
+                                            configureTextureTransform(
+                                                this@apply,
+                                                width,
+                                                height,
+                                                latestPreviewSize,
+                                                latestDisplayRotation,
+                                            )
+                                        }
                                         latestOnAvailable(
                                             PreviewSurfaceHandle(
                                                 token = viewToken,
@@ -576,13 +606,15 @@ fun CameraPreviewSurface(
                                         width: Int,
                                         height: Int,
                                     ) {
-                                        configureTextureTransform(
-                                            this@apply,
-                                            width,
-                                            height,
-                                            latestPreviewSize,
-                                            latestDisplayRotation,
-                                        )
+                                        if (!latestIsAwaitingFirstFrame) {
+                                            configureTextureTransform(
+                                                this@apply,
+                                                width,
+                                                height,
+                                                latestPreviewSize,
+                                                latestDisplayRotation,
+                                            )
+                                        }
                                     }
 
                                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -600,7 +632,7 @@ fun CameraPreviewSurface(
                         },
                         update = { tv ->
                             textureViewRef = tv
-                            if (tv.width > 0 && tv.height > 0 && previewSize != null) {
+                            if (tv.width > 0 && tv.height > 0 && previewSize != null && !latestIsAwaitingFirstFrame) {
                                 configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
                             }
                         },
@@ -621,52 +653,8 @@ fun CameraPreviewSurface(
                     bitmap = imageBitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    colorFilter = activeComposeColorFilter,
                     modifier = liveSurfaceModifier,
-                )
-            }
-
-            val liveAnchor = if (transitionBitmap != null) transitionAnchorZoom.coerceAtLeast(0.05f) else activeAnchorZoom
-            val liveHandover = if (transitionBitmap != null) isZoomHandoverActive else activeIsZoomHandover
-            val lockedTransitionScale = if (liveHandover && liveAnchor > 0.05f) {
-                (currentGlobalZoom / liveAnchor).coerceIn(0.75f, 1.55f)
-            } else {
-                1.0f
-            }
-
-            val bmpToRender = transitionBitmap ?: activeTransitionBmp
-            val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
-            if (bmpToRender != null && currentAlpha > 0.005f) {
-                val transImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
-                val snapModifier = if (supportsHardwareBlur && currentRackBlurDp > 0.4f) {
-                    Modifier
-                        .fillMaxSize()
-                        .blur(radius = currentRackBlurDp.dp)
-                } else {
-                    Modifier.fillMaxSize()
-                }
-                Image(
-                    bitmap = transImage,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = snapModifier
-                        .graphicsLayer {
-                            alpha = currentAlpha
-                            scaleX = lockedTransitionScale
-                            scaleY = lockedTransitionScale
-                        },
-                )
-            }
-
-            // Soft optical exposure veil during rack-focus handover (graceful on every API level)
-            if (rackProgress > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Color.Black.copy(
-                                alpha = (if (supportsHardwareBlur) 0.08f else 0.16f) * rackProgress,
-                            ),
-                        ),
                 )
             }
 
@@ -706,7 +694,107 @@ fun CameraPreviewSurface(
                 )
             }
         }
+
+        // Transition snapshot overlay rendered OUTSIDE frameModifier with its own locked
+        // aspect ratio so switching aspect ratios, modes, or physical lenses NEVER stretches it.
+        val bmpToRender = transitionBitmap ?: activeTransitionBmp
+        val blurBmpToRender = activeBlurredBmp
+        val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
+        val blurBlend = blurBlendAnim.value
+        if (bmpToRender != null && currentAlpha > 0.005f) {
+            val snapAspectModifier = if (abs(activeSnapshotAspect - containerAspect) < 0.005f) {
+                Modifier.fillMaxSize()
+            } else if (containerAspect > activeSnapshotAspect) {
+                Modifier
+                    .fillMaxSize()
+                    .aspectRatio(activeSnapshotAspect, matchHeightConstraintsFirst = true)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .aspectRatio(activeSnapshotAspect, matchHeightConstraintsFirst = false)
+            }
+            val sharpImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
+            val blurredImage = remember(blurBmpToRender) { blurBmpToRender?.asImageBitmap() }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = currentAlpha }
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = snapAspectModifier.clipToBounds(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = sharpImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        colorFilter = activeComposeColorFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = if (blurredImage != null) (1f - blurBlend).coerceIn(0f, 1f) else 1f
+                            },
+                    )
+                    if (blurredImage != null && blurBlend > 0.01f) {
+                        Image(
+                            bitmap = blurredImage,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = activeComposeColorFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = blurBlend.coerceIn(0f, 1f)
+                                },
+                        )
+                    }
+                    // Subtle neutral optical veil keeps blur pull calm and refined
+                    if (blurBlend > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.10f * blurBlend)),
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+/**
+ * Generates a fast, silky-smooth soft-blurred preview frame via two-pass bilinear
+ * downscale/upscale. Zero RenderScript/API 31 requirement and preserves exact aspect ratio.
+ */
+private fun createFastSoftBlur(src: Bitmap): Bitmap? {
+    if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
+    return runCatching {
+        val longSide = maxOf(src.width, src.height)
+        val midScale = (96f / longSide).coerceAtMost(1f)
+        val midW = (src.width * midScale).roundToInt().coerceAtLeast(8)
+        val midH = (src.height * midScale).roundToInt().coerceAtLeast(8)
+        val tinyScale = (30f / longSide).coerceAtMost(1f)
+        val tinyW = (src.width * tinyScale).roundToInt().coerceAtLeast(6)
+        val tinyH = (src.height * tinyScale).roundToInt().coerceAtLeast(6)
+
+        val mid = Bitmap.createScaledBitmap(src, midW, midH, true)
+        val tiny = Bitmap.createScaledBitmap(mid, tinyW, tinyH, true)
+        if (mid !== src && mid !== tiny) mid.recycle()
+
+        val smooth = Bitmap.createScaledBitmap(tiny, midW * 2, midH * 2, true)
+        if (tiny !== src && tiny !== smooth) tiny.recycle()
+
+        // Slight soft pass for ultra-creamy gaussian-like defocus
+        val out = Bitmap.createBitmap(smooth.width, smooth.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(smooth, 0f, 0f, paint)
+        if (smooth !== out && smooth !== src) smooth.recycle()
+        out
+    }.getOrNull()
 }
 
 private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
