@@ -20,12 +20,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,9 +38,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -53,8 +50,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -95,6 +90,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,6 +141,7 @@ import com.example.ui.components.OpticaSettingsScreen
 import com.example.ui.components.currentDisplayRotation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -525,7 +522,7 @@ private fun OpticaViewfinderWorkspace(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // Layer 2: Status / Recording / Portrait / HDR+ / AI Cam / Night / Error overlays
+        // Layer 2: Minimal recording timer (no center processing text overlays — GCam spinner lives on gallery thumbnail)
         if (session is SessionVisualState.Recording) {
             RecordingTimerPill(
                 elapsedSec = session.elapsedSec,
@@ -533,26 +530,6 @@ private fun OpticaViewfinderWorkspace(
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 62.dp),
-            )
-        } else if (session is SessionVisualState.NightProcessing) {
-            NightProcessingPill(
-                progress = session.progress,
-                modifier = Modifier.align(Alignment.Center),
-            )
-        } else if (session is SessionVisualState.PortraitProcessing) {
-            PortraitProcessingPill(
-                stepLabel = session.stepLabel,
-                modifier = Modifier.align(Alignment.Center),
-            )
-        } else if (session is SessionVisualState.AiCamProcessing) {
-            PortraitProcessingPill(
-                stepLabel = session.stepLabel,
-                modifier = Modifier.align(Alignment.Center),
-            )
-        } else if (session is SessionVisualState.HdrProcessing) {
-            PortraitProcessingPill(
-                stepLabel = session.stepLabel,
-                modifier = Modifier.align(Alignment.Center),
             )
         }
 
@@ -664,28 +641,16 @@ private fun OpticaViewfinderWorkspace(
             }
         }
 
-        // Subtle translucent scrim when the unified mode deck is stretched upward
-
-        val drawerScrimAlpha by animateFloatAsState(
-            targetValue = if (uiState.showModesDrawer) 0.24f else 0f,
-            animationSpec = tween(220),
-            label = "unified_drawer_scrim",
-        )
-        if (uiState.showModesDrawer || drawerScrimAlpha > 0.01f) {
+        // Lightweight static translucent scrim (GPU alpha only, zero layout churn)
+        if (uiState.showModesDrawer) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = drawerScrimAlpha))
-                    .then(
-                        if (uiState.showModesDrawer) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSetModesDrawerOpen(false) },
-                            )
-                        } else {
-                            Modifier
-                        },
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSetModesDrawerOpen(false) },
                     ),
             )
         }
@@ -743,6 +708,7 @@ private fun OpticaViewfinderWorkspace(
                 )
             }
 
+            val deckScope = rememberCoroutineScope()
             LeicaUnifiedBottomDeck(
                 isEdgeToEdge = isEdgeToEdgePreview,
                 isExpanded = uiState.showModesDrawer,
@@ -754,20 +720,33 @@ private fun OpticaViewfinderWorkspace(
                 isMacroSelected = uiState.selectedCameraId == "4",
                 showGrid = uiState.showGrid,
                 lastCapturedPhoto = uiState.lastCapturedPhoto,
+                isProcessingGallery = uiState.isBackgroundProcessing,
+                processingProgress = uiState.processingProgress,
                 canUseShutter = uiState.canUseShutter,
                 isCapturing = isCapturingNow,
                 isRecording = session is SessionVisualState.Recording,
                 hasFrontCamera = uiState.hasFrontCamera,
                 isFrontSelected = uiState.isFrontCameraSelected,
-                onSelectMode = { mode ->
+                onSelectMode = { mode, fromDrawer ->
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSetModesDrawerOpen(false)
-                    onSelectMode(mode, snapshotProvider)
+                    if (fromDrawer) {
+                        onSetModesDrawerOpen(false)
+                        // Let the drawer dismiss cleanly on this frame before swapping camera surfaces
+                        deckScope.launch {
+                            delay(24L)
+                            onSelectMode(mode, snapshotProvider)
+                        }
+                    } else {
+                        onSelectMode(mode, snapshotProvider)
+                    }
                 },
                 onSelectMacro = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSetModesDrawerOpen(false)
-                    onSelectMacro(snapshotProvider)
+                    deckScope.launch {
+                        delay(24L)
+                        onSelectMacro(snapshotProvider)
+                    }
                 },
                 onSelectLens = { id ->
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1051,7 +1030,6 @@ private fun MiuiTranslucentTopBar(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LeicaUnifiedBottomDeck(
     isEdgeToEdge: Boolean,
@@ -1064,12 +1042,14 @@ private fun LeicaUnifiedBottomDeck(
     isMacroSelected: Boolean,
     showGrid: Boolean,
     lastCapturedPhoto: CapturedPhoto?,
+    isProcessingGallery: Boolean,
+    processingProgress: Float?,
     canUseShutter: Boolean,
     isCapturing: Boolean,
     isRecording: Boolean,
     hasFrontCamera: Boolean,
     isFrontSelected: Boolean,
-    onSelectMode: (OpticaCameraMode) -> Unit,
+    onSelectMode: (OpticaCameraMode, Boolean) -> Unit,
     onSelectMacro: () -> Unit,
     onSelectLens: (String) -> Unit,
     onToggleGrid: () -> Unit,
@@ -1085,57 +1065,53 @@ private fun LeicaUnifiedBottomDeck(
         secondaryModes.take(OpticaCameraMode.MAX_SECONDARY_MODES)
     }
     val showMacroInDrawer = hasMacroLens && drawerModes.size < OpticaCameraMode.MAX_SECONDARY_MODES
-    val showExpandedArea = isExpanded
-    val topCorner by animateDpAsState(
-        targetValue = if (isExpanded) 22.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
-        label = "unified_deck_corner",
-    )
-    val surfaceAlpha by animateFloatAsState(
-        targetValue = if (isExpanded) 0.90f else if (isEdgeToEdge) 0.72f else 0.86f,
-        animationSpec = tween(220),
-        label = "unified_deck_alpha",
-    )
-    val topHairlineAlpha by animateFloatAsState(
-        targetValue = if (isExpanded) 0.14f else 0f,
-        animationSpec = tween(220),
-        label = "unified_deck_border",
-    )
 
-    val deckBrush = remember(surfaceAlpha, isExpanded) {
-        if (isExpanded) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF0A0A0B).copy(alpha = surfaceAlpha),
-                    Color(0xFF0A0A0B).copy(alpha = 0.94f),
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color(0xFF0A0A0B).copy(alpha = (surfaceAlpha * 0.56f).coerceIn(0f, 1f)),
-                    Color(0xFF0A0A0B).copy(alpha = surfaceAlpha),
-                ),
-            )
-        }
+    // Pre-allocated static brushes & shape: zero per-frame allocations during drawer open/close
+    val collapsedBrush = remember(isEdgeToEdge) {
+        val baseAlpha = if (isEdgeToEdge) 0.72f else 0.86f
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color(0xFF101012).copy(alpha = baseAlpha * 0.56f),
+                Color(0xFF101012).copy(alpha = baseAlpha),
+            ),
+        )
     }
-
-    val labelShadow = remember { Shadow(Color.Black.copy(alpha = 0.70f), Offset(0f, 1f), 3f) }
+    val expandedBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF121215).copy(alpha = 0.92f),
+                Color(0xFF101012).copy(alpha = 0.96f),
+            ),
+        )
+    }
+    val drawerShape = remember { RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) }
+    val labelShadow = remember { Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 3f) }
     var dragAccumPx by remember { mutableFloatStateOf(0f) }
     val triggerThresholdPx = with(density) { 28.dp.toPx() }
-    val textPrimary = Color(0xFFF3F1EC)
-    val textSecondary = Color(0xFFA09D96)
+    val textPrimary = Color(0xFFECE9E2)
+    val textSecondary = Color(0xFF9E9A92)
+
+    val drawerRows = remember(drawerModes, showMacroInDrawer) {
+        val entries = buildList<OpticaCameraMode?> {
+            drawerModes.forEach { add(it) }
+            if (showMacroInDrawer) add(null) // null represents Macro shortcut
+        }
+        entries.chunked(3)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = topCorner, topEnd = topCorner))
-            .background(deckBrush)
-            .border(
-                width = 0.5.dp,
-                color = Color.White.copy(alpha = topHairlineAlpha),
-                shape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner),
+            .then(
+                if (isExpanded) {
+                    Modifier
+                        .clip(drawerShape)
+                        .background(expandedBrush)
+                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), drawerShape)
+                } else {
+                    Modifier.background(collapsedBrush)
+                },
             )
             .pointerInput(isRecording, isExpanded) {
                 detectVerticalDragGestures(
@@ -1173,99 +1149,95 @@ private fun LeicaUnifiedBottomDeck(
                     .width(if (isExpanded) 38.dp else 30.dp)
                     .height(2.5.dp)
                     .clip(CircleShape)
-                    .background(textPrimary.copy(alpha = if (isExpanded) 0.52f else 0.38f)),
+                    .background(textPrimary.copy(alpha = if (isExpanded) 0.50f else 0.36f)),
             )
         }
 
-        // Stretched extension directly above the base modes — SAME visual language, NO foreign card!
+        // Fast GPU slide+fade drawer extension (zero FlowRow measure churn, zero relayout storm)
         AnimatedVisibility(
-            visible = showExpandedArea,
-            enter = expandVertically(
-                expandFrom = Alignment.Bottom,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
-            ) + fadeIn(tween(180)),
-            exit = shrinkVertically(
-                shrinkTowards = Alignment.Bottom,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
-            ) + fadeOut(tween(140)),
+            visible = isExpanded,
+            enter = slideInVertically(tween(170)) { it / 3 } + fadeIn(tween(150)),
+            exit = slideOutVertically(tween(130)) { it / 3 } + fadeOut(tween(110)),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Up to 5 additional modes strictly ordered by Settings (+ Macro if slot available)
-                if (drawerModes.isNotEmpty() || showMacroInDrawer) {
-                    FlowRow(
+                drawerRows.forEach { rowItems ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        drawerModes.forEach { mode ->
-                            val selected = cameraMode == mode && !isMacroSelected
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !isRecording && !isCapturing) { onSelectMode(mode) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    .testTag("drawer_active_mode_${mode.name}"),
-                            ) {
-                                Text(
-                                    text = mode.label.uppercase(Locale.getDefault()),
-                                    color = if (selected) textPrimary else textPrimary.copy(alpha = 0.68f),
-                                    fontSize = 11.5.sp,
-                                    letterSpacing = 1.4.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                )
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Box(
+                        rowItems.forEach { item ->
+                            if (item != null) {
+                                val selected = cameraMode == item && !isMacroSelected
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
-                                )
-                            }
-                        }
-                        if (showMacroInDrawer) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !isRecording && !isCapturing) { onSelectMacro() }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    .testTag("drawer_mode_macro"),
-                            ) {
-                                Text(
-                                    text = "MACRO",
-                                    color = if (isMacroSelected && !isFrontSelected) textPrimary else textPrimary.copy(alpha = 0.68f),
-                                    fontSize = 11.5.sp,
-                                    letterSpacing = 1.4.sp,
-                                    fontWeight = if (isMacroSelected && !isFrontSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                )
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Box(
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isRecording) { onSelectMode(item, true) }
+                                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                                        .testTag("drawer_active_mode_${item.name}"),
+                                ) {
+                                    Text(
+                                        text = item.label.uppercase(Locale.getDefault()),
+                                        color = if (selected) textPrimary else textPrimary.copy(alpha = 0.68f),
+                                        fontSize = 11.5.sp,
+                                        letterSpacing = 1.3.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
+                                    )
+                                }
+                            } else {
+                                val selectedMacro = isMacroSelected && !isFrontSelected
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isMacroSelected && !isFrontSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        ),
-                                )
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isRecording) { onSelectMacro() }
+                                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                                        .testTag("drawer_mode_macro"),
+                                ) {
+                                    Text(
+                                        text = "MACRO",
+                                        color = if (selectedMacro) textPrimary else textPrimary.copy(alpha = 0.68f),
+                                        fontSize = 11.5.sp,
+                                        letterSpacing = 1.3.sp,
+                                        fontWeight = if (selectedMacro) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selectedMacro) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            ),
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Hairline divider separating extra modes from quiet utility row
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
@@ -1274,7 +1246,6 @@ private fun LeicaUnifiedBottomDeck(
                         .background(Color.White.copy(alpha = 0.12f)),
                 )
 
-                // Whisper-quiet optical shortcuts + subtle Customize link (zero visual bloat)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1282,7 +1253,7 @@ private fun LeicaUnifiedBottomDeck(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         rearLenses.forEach { lens ->
                             val isSelected = !isFrontSelected && selectedCameraId == lens.id
@@ -1372,24 +1343,19 @@ private fun LeicaUnifiedBottomDeck(
             }
         }
 
-        // Primary mode strip (max 3 modes ordered by Settings)
-        val modeSpacing by animateDpAsState(
-            targetValue = if (isExpanded) 30.dp else 26.dp,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
-            label = "base_mode_spacing",
-        )
-        LazyRow(
+        // Lightweight static Row for the <= 3 primary modes (zero LazyRow subcomposition overhead)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(modeSpacing, Alignment.CenterHorizontally),
+                .padding(horizontal = 24.dp, vertical = 4.dp)
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(primaryModes) { mode ->
+            primaryModes.forEach { mode ->
                 val selected = mode == cameraMode && !isMacroSelected
                 val labelColor by animateColorAsState(
-                    targetValue = if (selected) textPrimary else textPrimary.copy(alpha = 0.56f),
+                    targetValue = if (selected) textPrimary else textPrimary.copy(alpha = 0.54f),
                     label = "mode_strip_color",
                 )
                 Column(
@@ -1397,7 +1363,7 @@ private fun LeicaUnifiedBottomDeck(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !isRecording && !isCapturing) { onSelectMode(mode) }
+                        .clickable(enabled = !isRecording) { onSelectMode(mode, false) }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag("mode_${mode.name}"),
                 ) {
@@ -1430,6 +1396,8 @@ private fun LeicaUnifiedBottomDeck(
         ) {
             GalleryThumbnailButton(
                 lastCapturedPhoto = lastCapturedPhoto,
+                isProcessing = isProcessingGallery,
+                processingProgress = processingProgress,
                 onClick = onOpenGallery,
             )
 
@@ -1493,116 +1461,96 @@ private fun RecordingTimerPill(
 }
 
 @Composable
-private fun NightProcessingPill(
-    progress: Float,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = Color(0xFF101014).copy(alpha = 0.76f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(
-                progress = { progress.coerceIn(0.05f, 1f) },
-                modifier = Modifier.size(22.dp),
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 2.5.dp,
-            )
-            Text(
-                text = "Pose longue Nuit…",
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PortraitProcessingPill(
-    stepLabel: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = Color(0xFF101014).copy(alpha = 0.80f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-        modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 2.5.dp,
-            )
-            Text(
-                text = stepLabel,
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
-
-@Composable
 private fun GalleryThumbnailButton(
     lastCapturedPhoto: CapturedPhoto?,
+    isProcessing: Boolean,
+    processingProgress: Float?,
     onClick: () -> Unit,
 ) {
     val thumb = lastCapturedPhoto?.thumbnail
-    Surface(
-        color = Color.Black.copy(alpha = 0.44f),
-        shape = CircleShape,
-        border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.34f)),
+    val thumbAlpha by animateFloatAsState(
+        targetValue = if (isProcessing) 0.68f else 1f,
+        animationSpec = tween(180),
+        label = "gallery_processing_alpha",
+    )
+
+    Box(
         modifier = Modifier
-            .size(50.dp)
+            .size(56.dp)
             .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
             .testTag("gallery_button"),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (thumb != null) {
-                val imageBitmap = remember(thumb) { thumb.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = stringResource(R.string.gallery_open_cd),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (lastCapturedPhoto.isVideo) {
-                    Box(
+        Surface(
+            color = Color.Black.copy(alpha = 0.44f),
+            shape = CircleShape,
+            border = BorderStroke(
+                width = if (isProcessing) 0.dp else 1.2.dp,
+                color = if (isProcessing) Color.Transparent else Color.White.copy(alpha = 0.34f),
+            ),
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (thumb != null) {
+                    val imageBitmap = remember(thumb) { thumb.asImageBitmap() }
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = stringResource(R.string.gallery_open_cd),
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.58f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = thumbAlpha },
+                    )
+                    if (lastCapturedPhoto.isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.58f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoLibrary,
+                        contentDescription = stringResource(R.string.gallery_open_cd),
+                        tint = Color.White.copy(alpha = thumbAlpha),
+                        modifier = Modifier.size(21.dp),
+                    )
                 }
+            }
+        }
+
+        // GCam-style circular loading ring around the gallery thumbnail (zero center text clutter)
+        if (isProcessing) {
+            if (processingProgress != null) {
+                CircularProgressIndicator(
+                    progress = { processingProgress.coerceIn(0.06f, 1f) },
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("gallery_processing_ring"),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    strokeWidth = 2.4.dp,
+                )
             } else {
-                Icon(
-                    imageVector = Icons.Outlined.PhotoLibrary,
-                    contentDescription = stringResource(R.string.gallery_open_cd),
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("gallery_processing_ring"),
+                    color = Color(0xFFECE9E2),
+                    trackColor = Color.White.copy(alpha = 0.18f),
+                    strokeWidth = 2.4.dp,
                 )
             }
         }
@@ -1667,8 +1615,12 @@ private fun MiuiAdaptiveShutterButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val innerScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
+        targetValue = when {
+            isPressed -> 0.86f
+            capturing -> 0.90f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
         label = "shutter_scale",
     )
     val innerCorner by animateDpAsState(
@@ -1681,15 +1633,14 @@ private fun MiuiAdaptiveShutterButton(
     )
 
     val ringColor = when {
-        capturing -> MaterialTheme.colorScheme.primary
         recording -> MaterialTheme.colorScheme.primary
-        !enabled -> Color(0xFFF3F1EC).copy(alpha = 0.28f)
-        else -> Color(0xFFF3F1EC).copy(alpha = 0.92f)
+        !enabled && !capturing -> Color(0xFFECE9E2).copy(alpha = 0.28f)
+        else -> Color(0xFFECE9E2).copy(alpha = 0.92f)
     }
     val innerColor = when {
-        !enabled -> Color(0xFFF3F1EC).copy(alpha = 0.22f)
+        !enabled && !capturing -> Color(0xFFECE9E2).copy(alpha = 0.22f)
         cameraMode == OpticaCameraMode.VIDEO -> MaterialTheme.colorScheme.primary
-        else -> Color(0xFFF3F1EC)
+        else -> Color(0xFFECE9E2)
     }
 
     val cd = when {
@@ -1698,7 +1649,7 @@ private fun MiuiAdaptiveShutterButton(
         else -> stringResource(R.string.capture_shutter_cd)
     }
 
-    val showRedDot = !capturing && !recording && (
+    val showRedDot = !recording && (
         cameraMode == OpticaCameraMode.BOKEH ||
             cameraMode == OpticaCameraMode.PORTRAIT ||
             cameraMode == OpticaCameraMode.NIGHT ||
@@ -1720,32 +1671,24 @@ private fun MiuiAdaptiveShutterButton(
             .testTag("shutter_button"),
         contentAlignment = Alignment.Center,
     ) {
-        if (capturing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(30.dp),
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 2.5.dp,
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(innerSize)
-                    .graphicsLayer {
-                        scaleX = innerScale
-                        scaleY = innerScale
-                    }
-                    .clip(RoundedCornerShape(innerCorner))
-                    .background(innerColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (showRedDot) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
+        Box(
+            modifier = Modifier
+                .size(innerSize)
+                .graphicsLayer {
+                    scaleX = innerScale
+                    scaleY = innerScale
                 }
+                .clip(RoundedCornerShape(innerCorner))
+                .background(innerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (showRedDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
             }
         }
     }

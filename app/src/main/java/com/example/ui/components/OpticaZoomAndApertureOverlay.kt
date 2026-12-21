@@ -53,6 +53,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -78,9 +82,9 @@ private data class RulerLandmark(
     val value: Float,
 )
 
-private val LeicaInk = Color(0xFFF3F1EC)
-private val LeicaMuted = Color(0xFFA5A29B)
-private val LeicaObsidianGlass = Color(0xFF0E0E10).copy(alpha = 0.56f)
+private val LeicaInk = Color(0xFFECE9E2)
+private val LeicaMuted = Color(0xFF9E9A92)
+private val LeicaObsidianGlass = Color(0xFF101012).copy(alpha = 0.56f)
 
 /**
  * Modern Leica-styled aperture ruler for Portrait mode (f/1.4 .. f/8.0).
@@ -183,7 +187,7 @@ fun HyperOsApertureControl(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(54.dp)
                             .testTag("portrait_aperture_slider"),
                     )
                 }
@@ -281,8 +285,13 @@ fun HyperOsZoomControl(
     }
     val animatedNormalized by animateFloatAsState(
         targetValue = rawNormalized,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
         label = "leica_zoom_dial_spring",
+    )
+    val readoutScale by animateFloatAsState(
+        targetValue = if (isZoomActive) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "leica_readout_scale",
     )
 
     val landmarks = remember(safeMin, safeMax, isFrontSelected, hasMacroLens, hasUwLens, has2xLens, has5xLens) {
@@ -347,6 +356,10 @@ fun HyperOsZoomControl(
                 ) {
                     // Leica focal-length readout: crisp tabular 35mm mm + subtle vermilion zoom badge
                     Row(
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = readoutScale
+                            scaleY = readoutScale
+                        },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -407,7 +420,7 @@ fun HyperOsZoomControl(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
+                            .height(64.dp)
                             .testTag("continuous_zoom_slider"),
                     )
                 }
@@ -532,6 +545,23 @@ private fun LeicaArcDialCanvas(
     val latestNorm by rememberUpdatedState(normalizedValue)
     val latestLandmarks by rememberUpdatedState(landmarks)
 
+    val baseLabelStyle = remember {
+        TextStyle(
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+        )
+    }
+    val measuredLabels = remember(landmarks, showFocalLabels, textMeasurer) {
+        landmarks.map { lm ->
+            val displayText = if (showFocalLabels) lm.focalLabel else lm.label
+            textMeasurer.measure(text = displayText, style = baseLabelStyle)
+        }
+    }
+    val labelShadow = remember {
+        Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1.2f), 4f)
+    }
+
     LaunchedEffect(normalizedValue, landmarks) {
         val hit = landmarks.firstOrNull { abs(it.normalizedPos - normalizedValue) < 0.014f }
         if (hit != null && abs(hit.value - lastHapticLandmark) > 0.01f) {
@@ -586,7 +616,7 @@ private fun LeicaArcDialCanvas(
         val totalTicks = 72
         val baseCurveDrop = if (curvedArc) 10.dp.toPx() else 0f
 
-        // Delicate concave barrel hairline guide
+        // Delicate concave barrel hairline guide with spotlight falloff at ends
         if (curvedArc) {
             val arcPath = Path().apply {
                 val steps = 28
@@ -600,43 +630,45 @@ private fun LeicaArcDialCanvas(
             }
             drawPath(
                 path = arcPath,
-                color = Color.White.copy(alpha = 0.14f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.6.dp.toPx()),
+                color = Color.White.copy(alpha = 0.11f),
+                style = Stroke(width = 0.6.dp.toPx()),
             )
         }
 
-        // 72 machined Leica dial tick marks
+        // 72 machined Leica dial tick marks with smooth Gaussian spotlight falloff
         for (i in 0..totalTicks) {
             val tickNorm = i.toFloat() / totalTicks.toFloat()
             val x = centerX + tickNorm * scaleSpanPx + offsetPx
             if (x < 0f || x > size.width) continue
 
             val distRatio = (abs(x - centerX) / halfW).coerceIn(0f, 1f)
-            val edgeAlpha = (1f - distRatio * distRatio * 1.05f).coerceIn(0f, 1f)
-            if (edgeAlpha <= 0.02f) continue
+            val tickFocus = exp(-(distRatio * distRatio) * 6.5f).coerceIn(0f, 1f)
+            if (tickFocus <= 0.03f) continue
 
             val curveY = (distRatio * distRatio) * baseCurveDrop
             val isMajor = i % 12 == 0
             val isMid = i % 6 == 0 && !isMajor
-            val tickHeight = when {
-                isMajor -> 16.dp.toPx()
-                isMid -> 11.dp.toPx()
-                else -> 6.5.dp.toPx()
+            val baseHeight = when {
+                isMajor -> 15.dp.toPx()
+                isMid -> 10.5.dp.toPx()
+                else -> 6.dp.toPx()
             }
+            // Gently magnify tick length as it passes through the center spotlight
+            val tickHeight = baseHeight * (0.76f + 0.30f * tickFocus)
             val topY = 8.dp.toPx() + curveY + (16.dp.toPx() - tickHeight) * 0.35f
             val strokeW = when {
                 isMajor -> 1.4.dp.toPx()
                 isMid -> 1.0.dp.toPx()
-                else -> 0.75.dp.toPx()
+                else -> 0.72.dp.toPx()
             }
             val tickAlpha = when {
-                isMajor -> 0.92f
-                isMid -> 0.60f
-                else -> 0.34f
-            } * edgeAlpha
+                isMajor -> 0.94f
+                isMid -> 0.62f
+                else -> 0.36f
+            } * tickFocus
 
             drawLine(
-                color = Color.Black.copy(alpha = 0.36f * edgeAlpha),
+                color = Color.Black.copy(alpha = 0.34f * tickFocus),
                 start = Offset(x + 0.7f, topY + 0.7f),
                 end = Offset(x + 0.7f, topY + tickHeight + 0.7f),
                 strokeWidth = strokeW,
@@ -651,52 +683,55 @@ private fun LeicaArcDialCanvas(
             )
         }
 
-        // Optical stop labels along the curved barrel
+        // Optical stop labels: continuous Leica spotlight magnification & fade (no discrete snap)
         if (showLabels) {
-            landmarks.forEach { lm ->
+            for (index in landmarks.indices) {
+                val lm = landmarks[index]
+                val layout = measuredLabels.getOrNull(index) ?: continue
                 val x = centerX + lm.normalizedPos * scaleSpanPx + offsetPx
-                if (x in 18f..(size.width - 18f)) {
-                    val distRatio = (abs(x - centerX) / halfW).coerceIn(0f, 1f)
-                    val edgeAlpha = (1f - distRatio * distRatio).coerceIn(0f, 1f)
-                    val curveY = (distRatio * distRatio) * baseCurveDrop
-                    val isNearCenter = abs(x - centerX) < 14.dp.toPx()
+                if (x < 6f || x > size.width - 6f) continue
 
-                    // Tall vermilion highlight tick at optical stop
-                    if (isNearCenter) {
-                        drawLine(
-                            color = accentColor.copy(alpha = 0.9f),
-                            start = Offset(x, 6.dp.toPx() + curveY),
-                            end = Offset(x, 22.dp.toPx() + curveY),
-                            strokeWidth = 1.6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
+                val distRatio = (abs(x - centerX) / halfW).coerceIn(0f, 1f)
+                val focus = exp(-(distRatio * distRatio) * 9.5f).coerceIn(0f, 1f)
+                val labelAlpha = (0.04f + 0.96f * focus * focus).coerceIn(0f, 1f)
+                if (labelAlpha <= 0.05f) continue
 
-                    val textColor = if (isNearCenter) accentColor else LeicaInk.copy(alpha = 0.85f * edgeAlpha)
-                    val displayText = if (showFocalLabels) {
-                        if (lm.focalLabel == "M") "M" else "${lm.focalLabel}"
-                    } else {
-                        lm.label
-                    }
-                    val layout = textMeasurer.measure(
-                        text = displayText,
-                        style = TextStyle(
-                            color = textColor,
-                            fontSize = if (isNearCenter) 11.5.sp else 10.sp,
-                            fontWeight = if (isNearCenter) FontWeight.SemiBold else FontWeight.Normal,
-                            fontFeatureSettings = "tnum",
-                            shadow = Shadow(Color.Black.copy(alpha = 0.82f * edgeAlpha), Offset(0f, 1f), 3.5f),
-                        ),
+                val stopTickFocus = exp(-(distRatio * distRatio) * 18.0f).coerceIn(0f, 1f)
+                val curveY = (distRatio * distRatio) * baseCurveDrop
+
+                // Smoothly glowing accent tick above the stop as it glides through center
+                if (stopTickFocus > 0.05f) {
+                    drawLine(
+                        color = accentColor.copy(alpha = 0.92f * stopTickFocus),
+                        start = Offset(x, 6.dp.toPx() + curveY),
+                        end = Offset(x, 22.dp.toPx() + curveY),
+                        strokeWidth = (1.1f + 0.6f * stopTickFocus).dp.toPx(),
+                        cap = StrokeCap.Round,
                     )
+                }
+
+                // Smooth scale & vertical lift as the measurement reaches the center needle
+                val labelScale = 0.56f + 0.52f * focus
+                val labelLiftY = -4.5.dp.toPx() * focus
+                val labelTopY = 30.dp.toPx() + curveY + labelLiftY
+                val labelLeftX = x - layout.size.width / 2f
+                val pivot = Offset(x, labelTopY + layout.size.height / 2f)
+                val colorBlend = (focus * focus * 1.15f).coerceIn(0f, 1f)
+                val labelColor = lerp(LeicaInk, accentColor, colorBlend)
+
+                scale(scaleX = labelScale, scaleY = labelScale, pivot = pivot) {
                     drawText(
                         textLayoutResult = layout,
-                        topLeft = Offset(x - layout.size.width / 2f, 27.dp.toPx() + curveY),
+                        color = labelColor,
+                        alpha = labelAlpha,
+                        shadow = labelShadow,
+                        topLeft = Offset(labelLeftX, labelTopY),
                     )
                 }
             }
         }
 
-        // Fixed Leica vermilion center index needle with subtle pointer cap
+        // Fixed Leica center index needle with subtle pointer cap
         val needleTop = 3.dp.toPx()
         val needleBot = 24.dp.toPx()
         drawLine(

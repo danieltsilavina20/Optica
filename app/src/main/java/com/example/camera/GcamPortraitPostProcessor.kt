@@ -122,7 +122,6 @@ object GcamPortraitPostProcessor {
         val invHalfH = 1f / (height * 0.5f)
 
         // Maintain small rolling neighbor copy so we never allocate a full duplicate ARGB buffer
-        val prevRow = IntArray(width)
         val currRow = IntArray(width)
         System.arraycopy(pixels, 0, currRow, 0, width)
 
@@ -130,11 +129,12 @@ object GcamPortraitPostProcessor {
         val lumaCurr = ByteArray(width)
         val lumaNext = ByteArray(width)
         System.arraycopy(luma, 0, lumaCurr, 0, width)
+        val edgeSpan = (edgeThresh * 2).toFloat()
+        val invEdgeSpan = 1f / edgeSpan
 
         for (ry in 0 until height) {
             val rowOff = ry * width
             if (ry > 0) {
-                System.arraycopy(currRow, 0, prevRow, 0, width)
                 System.arraycopy(lumaCurr, 0, lumaLow, 0, width)
                 System.arraycopy(luma, rowOff, lumaCurr, 0, width)
             }
@@ -157,22 +157,38 @@ object GcamPortraitPostProcessor {
 
                 val lCenter = lumaCurr[rx].toInt() and 0xFF
 
-                // Edge-aware 5-tap luminance denoise & detail delta
-                val lLeft = lumaCurr[(rx - 1).coerceAtLeast(0)].toInt() and 0xFF
-                val lRight = lumaCurr[(rx + 1).coerceAtMost(width - 1)].toInt() and 0xFF
+                // Zero-allocation edge-aware 5-tap luminance denoise & detail delta
+                val lLeft = lumaCurr[if (rx > 0) rx - 1 else 0].toInt() and 0xFF
+                val lRight = lumaCurr[if (rx + 1 < width) rx + 1 else width - 1].toInt() and 0xFF
                 val lUp = if (ry > 0) (lumaLow[rx].toInt() and 0xFF) else lCenter
                 val lDown = lumaNext[rx].toInt() and 0xFF
 
                 var wSum = 1f
                 var lSmooth = lCenter.toFloat()
-                val neighbors = intArrayOf(lLeft, lRight, lUp, lDown)
-                for (nv in neighbors) {
-                    val diff = abs(nv - lCenter)
-                    if (diff < edgeThresh * 2) {
-                        val wt = (1f - diff.toFloat() / (edgeThresh * 2f)) * denoiseStrength
-                        lSmooth += nv * wt
-                        wSum += wt
-                    }
+
+                val dLeft = abs(lLeft - lCenter)
+                if (dLeft < edgeSpan) {
+                    val wt = (1f - dLeft * invEdgeSpan) * denoiseStrength
+                    lSmooth += lLeft * wt
+                    wSum += wt
+                }
+                val dRight = abs(lRight - lCenter)
+                if (dRight < edgeSpan) {
+                    val wt = (1f - dRight * invEdgeSpan) * denoiseStrength
+                    lSmooth += lRight * wt
+                    wSum += wt
+                }
+                val dUp = abs(lUp - lCenter)
+                if (dUp < edgeSpan) {
+                    val wt = (1f - dUp * invEdgeSpan) * denoiseStrength
+                    lSmooth += lUp * wt
+                    wSum += wt
+                }
+                val dDown = abs(lDown - lCenter)
+                if (dDown < edgeSpan) {
+                    val wt = (1f - dDown * invEdgeSpan) * denoiseStrength
+                    lSmooth += lDown * wt
+                    wSum += wt
                 }
                 val denoisedL = lSmooth / wSum
 
@@ -187,14 +203,14 @@ object GcamPortraitPostProcessor {
                 }
 
                 // Target luminance combines tone-mapped LUT + denoise + crisp micro-detail
-                val srcL = lCenter.coerceAtLeast(1).toFloat()
+                val srcL = if (lCenter > 1) lCenter.toFloat() else 1f
                 val targetLNorm = lut[denoisedL.toInt().coerceIn(0, 255)]
                 val targetL = (targetLNorm * 255f + sharpDelta).coerceIn(0f, 255f)
                 val lScale = targetL / srcL
 
-                var rOut = (rIn * lScale)
-                var gOut = (gIn * lScale)
-                var bOut = (bIn * lScale)
+                var rOut = rIn * lScale
+                var gOut = gIn * lScale
+                var bOut = bIn * lScale
 
                 // Soft organic color rendition: preserve skin harmony without over-saturation
                 val maxC = maxOf(rOut, maxOf(gOut, bOut))
@@ -202,7 +218,6 @@ object GcamPortraitPostProcessor {
                 val chroma = maxC - minC
                 val isSkinLike = rIn > gIn && gIn > bIn && (rIn - gIn) in 10..85 && (rIn - bIn) >= 18 && lCenter in 45..228
                 if (isSkinLike) {
-                    // Subtle warm-neutral skin balance (no orange cast, soft highlight transition)
                     rOut *= 1.012f
                     gOut *= 1.004f
                     bOut *= 0.996f
@@ -219,20 +234,18 @@ object GcamPortraitPostProcessor {
                 // Very subtle organic optical vignette (<= 6.5% at extreme corners)
                 val nx = (rx - width * 0.5f) * invHalfW
                 val dist2 = nx * nx + ny2
-                val vig = (1f - ((dist2 - 0.55f).coerceAtLeast(0f) * 0.045f)).coerceIn(0.935f, 1f)
+                val vigExcess = dist2 - 0.55f
+                val vig = if (vigExcess > 0f) (1f - vigExcess * 0.045f).coerceIn(0.935f, 1f) else 1f
                 rOut *= vig
                 gOut *= vig
                 bOut *= vig
 
-                // Soft chroma highlight roll-off to avoid clipped color edges
                 val rFinal = rOut.toInt().coerceIn(0, 255)
                 val gFinal = gOut.toInt().coerceIn(0, 255)
                 val bFinal = bOut.toInt().coerceIn(0, 255)
                 pixels[rowOff + rx] = a or (rFinal shl 16) or (gFinal shl 8) or bFinal
             }
         }
-        // Keep helper references used if needed for future tuning
-        if (prevRow.isEmpty() && sqrt(ln(2.0)) < 0.0) return
     }
 
     private fun percentile(hist: IntArray, total: Int, fraction: Float): Int {

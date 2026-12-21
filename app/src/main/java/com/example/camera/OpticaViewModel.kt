@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,7 +100,11 @@ data class OpticaUiState(
     val isSafLogFolderBound: Boolean = false,
     val halCapabilities: TucanaHalCapabilities = TucanaHalCapabilities(),
     val portraitSubjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
+    val pendingProcessingCount: Int = 0,
+    val processingProgress: Float? = null,
 ) {
+    val isBackgroundProcessing: Boolean
+        get() = pendingProcessingCount > 0
     val showGrid: Boolean
         get() = userSettings.showGrid
 
@@ -800,10 +805,15 @@ class OpticaViewModel(
             state.flashMode
         }
 
+        val isSimpleReusable = { m: OpticaCameraMode ->
+            m == OpticaCameraMode.PHOTO ||
+                m == OpticaCameraMode.NIGHT ||
+                m == OpticaCameraMode.PORTRAIT
+        }
         val canReuseWithoutReopen = nextId == currentId &&
             state.sessionState is SessionVisualState.Streaming &&
-            (state.cameraMode == OpticaCameraMode.PHOTO || state.cameraMode == OpticaCameraMode.NIGHT) &&
-            (mode == OpticaCameraMode.PHOTO || mode == OpticaCameraMode.NIGHT)
+            isSimpleReusable(state.cameraMode) &&
+            isSimpleReusable(mode)
 
         if (snapshotProvider != null) {
             lastSnapshotProvider = snapshotProvider
@@ -816,7 +826,7 @@ class OpticaViewModel(
         val snapshot = when {
             canReuseWithoutReopen -> null
             preservePendingCover -> state.transitionBitmap
-            else -> (snapshotProvider ?: lastSnapshotProvider)?.invoke()
+            else -> runCatching { (snapshotProvider ?: lastSnapshotProvider)?.invoke() }.getOrNull()
         }
         _uiState.update {
             it.copy(
@@ -830,7 +840,8 @@ class OpticaViewModel(
             )
         }
         if (canReuseWithoutReopen) {
-            // Instant zero-flicker mode switch between Photo and Night
+            // Instant zero-flicker mode switch between Photo, Night and optical Portrait
+            controller.updateCameraModeSilently(mode)
             controller.updateFlashMode(nextFlash)
             return
         }
@@ -1401,111 +1412,96 @@ class OpticaViewModel(
         stateSnapshot: OpticaUiState,
     ) {
         viewModelScope.launch {
-            val initialVisual = when {
-                stateSnapshot.cameraMode == OpticaCameraMode.NIGHT ->
-                    SessionVisualState.NightProcessing(selected.id, 0.08f)
-                stateSnapshot.cameraMode == OpticaCameraMode.BOKEH ->
-                    SessionVisualState.PortraitProcessing(selected.id, "Capture Bokeh…")
-                stateSnapshot.cameraMode == OpticaCameraMode.PORTRAIT ->
-                    SessionVisualState.PortraitProcessing(selected.id, "Capture Portrait…")
-                stateSnapshot.cameraMode == OpticaCameraMode.AI_CAM ->
-                    SessionVisualState.AiCamProcessing(selected.id, "Analyse IA…")
-                stateSnapshot.cameraMode == OpticaCameraMode.PHOTO && stateSnapshot.hdrMode == OpticaHdrMode.HDR_PLUS ->
-                    SessionVisualState.HdrProcessing(selected.id, "Capture HDR+…")
-                else -> SessionVisualState.Capturing(selected.id)
-            }
-            _uiState.update { it.copy(sessionState = initialVisual) }
-
-            val result = withContext(Dispatchers.IO) {
-                controller.captureStillPhoto(
-                    displayRotation = displayRotation,
-                    cameraMode = stateSnapshot.cameraMode,
-                    aspectRatio = stateSnapshot.userSettings.aspectRatio,
-                    screenAspectPortrait = screenAspectPortrait,
-                    outputFormat = stateSnapshot.userSettings.outputFormat,
-                    portraitApertureFStop = stateSnapshot.userSettings.portraitApertureFStop,
-                    hdrMode = stateSnapshot.hdrMode,
-                    onNightProgress = { p ->
-                        _uiState.update { st ->
-                            if (st.sessionState is SessionVisualState.NightProcessing) {
-                                st.copy(sessionState = SessionVisualState.NightProcessing(selected.id, p))
-                            } else {
-                                st
-                            }
-                        }
-                    },
-                    onPortraitStage = { label ->
-                        _uiState.update { st ->
-                            if (st.sessionState is SessionVisualState.PortraitProcessing) {
-                                st.copy(sessionState = SessionVisualState.PortraitProcessing(selected.id, label))
-                            } else {
-                                st
-                            }
-                        }
-                    },
-                    onHdrStage = { label ->
-                        _uiState.update { st ->
-                            when (st.sessionState) {
-                                is SessionVisualState.HdrProcessing ->
-                                    st.copy(sessionState = SessionVisualState.HdrProcessing(selected.id, label))
-                                is SessionVisualState.PortraitProcessing ->
-                                    st.copy(sessionState = SessionVisualState.PortraitProcessing(selected.id, label))
-                                else -> st
-                            }
-                        }
-                    },
-                    onAiStage = { label ->
-                        _uiState.update { st ->
-                            if (st.sessionState is SessionVisualState.AiCamProcessing) {
-                                st.copy(sessionState = SessionVisualState.AiCamProcessing(selected.id, label))
-                            } else {
-                                st
-                            }
-                        }
-                    },
-                    onLog = { entry -> appendLog(entry) },
+            val isNight = stateSnapshot.cameraMode == OpticaCameraMode.NIGHT
+            _uiState.update {
+                it.copy(
+                    sessionState = SessionVisualState.Capturing(selected.id),
+                    pendingProcessingCount = it.pendingProcessingCount + 1,
+                    processingProgress = if (isNight) 0.08f else null,
+                    captureFlashTick = it.captureFlashTick + 1L,
                 )
             }
 
-            val previewSize = _uiState.value.effectivePreviewSize ?: selected.selectedPreviewSize
-            _uiState.update { state ->
-                val restoredState = if (previewSize != null &&
-                    (state.sessionState is SessionVisualState.Capturing ||
-                        state.sessionState is SessionVisualState.HdrProcessing ||
-                        state.sessionState is SessionVisualState.PortraitProcessing ||
-                        state.sessionState is SessionVisualState.AiCamProcessing ||
-                        state.sessionState is SessionVisualState.NightProcessing)
-                ) {
-                    SessionVisualState.Streaming(selected.id, previewSize)
-                } else {
-                    state.sessionState
+            fun restoreStreamingIfStillCapturing() {
+                val previewSize = _uiState.value.effectivePreviewSize ?: selected.selectedPreviewSize
+                _uiState.update { state ->
+                    val restoredState = if (previewSize != null &&
+                        (state.sessionState is SessionVisualState.Capturing ||
+                            state.sessionState is SessionVisualState.HdrProcessing ||
+                            state.sessionState is SessionVisualState.PortraitProcessing ||
+                            state.sessionState is SessionVisualState.AiCamProcessing ||
+                            state.sessionState is SessionVisualState.NightProcessing)
+                    ) {
+                        SessionVisualState.Streaming(selected.id, previewSize)
+                    } else {
+                        state.sessionState
+                    }
+                    state.copy(sessionState = restoredState)
                 }
-                state.copy(sessionState = restoredState)
             }
 
-            result.onSuccess { photo ->
-                _uiState.update { state ->
-                    state.copy(
-                        lastCapturedPhoto = photo,
-                        captureFlashTick = state.captureFlashTick + 1L,
-                        cameras = state.cameras.map { cam ->
-                            if (cam.id == selected.id) {
-                                cam.copy(
-                                    testStatus = CameraTestStatus.CAPTURE_OK,
-                                    lastCaptureUri = photo.uri,
-                                    lastError = null,
-                                )
-                            } else {
-                                cam
-                            }
-                        },
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(26_000L) {
+                        controller.captureStillPhoto(
+                            displayRotation = displayRotation,
+                            cameraMode = stateSnapshot.cameraMode,
+                            aspectRatio = stateSnapshot.userSettings.aspectRatio,
+                            screenAspectPortrait = screenAspectPortrait,
+                            outputFormat = stateSnapshot.userSettings.outputFormat,
+                            portraitApertureFStop = stateSnapshot.userSettings.portraitApertureFStop,
+                            hdrMode = stateSnapshot.hdrMode,
+                            onNightProgress = { p ->
+                                _uiState.update { st ->
+                                    if (st.pendingProcessingCount > 0) {
+                                        st.copy(processingProgress = p.coerceIn(0.05f, 1f))
+                                    } else {
+                                        st
+                                    }
+                                }
+                            },
+                            onSensorReleased = {
+                                restoreStreamingIfStillCapturing()
+                            },
+                            onLog = { entry -> appendLog(entry) },
+                        )
+                    } ?: Result.failure(IllegalStateException("Délai dépassé"))
+                }
+
+                restoreStreamingIfStillCapturing()
+
+                result.onSuccess { photo ->
+                    _uiState.update { state ->
+                        state.copy(
+                            lastCapturedPhoto = photo,
+                            cameras = state.cameras.map { cam ->
+                                if (cam.id == selected.id) {
+                                    cam.copy(
+                                        testStatus = CameraTestStatus.CAPTURE_OK,
+                                        lastCaptureUri = photo.uri,
+                                        lastError = null,
+                                    )
+                                } else {
+                                    cam
+                                }
+                            },
+                        )
+                    }
+                    if (photo.extraRawUri != null) {
+                        showTemporaryBanner("+ RAW DNG")
+                    }
+                }.onFailure { err ->
+                    showTemporaryBanner("Échec : ${err.message}")
+                }
+            } finally {
+                restoreStreamingIfStillCapturing()
+                _uiState.update { st ->
+                    val nextCount = (st.pendingProcessingCount - 1).coerceAtLeast(0)
+                    st.copy(
+                        pendingProcessingCount = nextCount,
+                        processingProgress = if (nextCount == 0) null else st.processingProgress,
                     )
                 }
-                if (photo.extraRawUri != null) {
-                    showTemporaryBanner("Enregistré (${photo.resolutionLabel}) + RAW DNG")
-                }
-            }.onFailure { err ->
-                showTemporaryBanner("Échec capture : ${err.message}")
             }
         }
     }

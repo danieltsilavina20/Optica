@@ -42,21 +42,51 @@ object HdrProcessor {
         if (w < 16 || h < 16) return work
 
         val n = w * h
-        val pixels = IntArray(n)
-        work.getPixels(pixels, 0, w, 0, 0, w, h)
+        return try {
+            if (n > 8_000_000) {
+                // Fast zero-huge-allocation row-by-row filmic HDR tone curve for 12–27 MP frames
+                val lut = IntArray(256) { i ->
+                    val lin = srgbToLinearLut[i] * 1.06f
+                    val mapped = toneMapFilmic(lin).coerceIn(0f, 1f)
+                    val srgb = (mapped.pow(1f / 2.2f) * 255f).roundToInt().coerceIn(0, 255)
+                    srgb
+                }
+                val rowBuf = IntArray(w)
+                for (ry in 0 until h) {
+                    work.getPixels(rowBuf, 0, w, 0, ry, w, 1)
+                    for (rx in 0 until w) {
+                        val c = rowBuf[rx]
+                        val a = c and (0xFF shl 24)
+                        val r = lut[(c shr 16) and 0xFF]
+                        val g = lut[(c shr 8) and 0xFF]
+                        val b = lut[c and 0xFF]
+                        rowBuf[rx] = a or (r shl 16) or (g shl 8) or b
+                    }
+                    work.setPixels(rowBuf, 0, w, 0, ry, w, 1)
+                }
+                work
+            } else {
+                val pixels = IntArray(n)
+                work.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val linRgb = FloatArray(n * 3)
-        for (i in 0 until n) {
-            val c = pixels[i]
-            val p3 = i * 3
-            linRgb[p3] = srgbToLinearLut[(c shr 16) and 0xFF]
-            linRgb[p3 + 1] = srgbToLinearLut[(c shr 8) and 0xFF]
-            linRgb[p3 + 2] = srgbToLinearLut[c and 0xFF]
+                val linRgb = FloatArray(n * 3)
+                for (i in 0 until n) {
+                    val c = pixels[i]
+                    val p3 = i * 3
+                    linRgb[p3] = srgbToLinearLut[(c shr 16) and 0xFF]
+                    linRgb[p3 + 1] = srgbToLinearLut[(c shr 8) and 0xFF]
+                    linRgb[p3 + 2] = srgbToLinearLut[c and 0xFF]
+                }
+
+                toneMapLinearHdrIntoPixels(linRgb, w, h, isMultiFrame = false, outPixels = pixels)
+                work.setPixels(pixels, 0, w, 0, 0, w, h)
+                work
+            }
+        } catch (_: OutOfMemoryError) {
+            work
+        } catch (_: Throwable) {
+            work
         }
-
-        toneMapLinearHdrIntoPixels(linRgb, w, h, isMultiFrame = false, outPixels = pixels)
-        work.setPixels(pixels, 0, w, 0, 0, w, h)
-        return work
     }
 
     /**
