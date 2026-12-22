@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Optica MIO Kitchen Injector
+Comment=Injecte automatiquement Optica Halcyon 2.0 dans un projet MIO Kitchen
+Exec=sh -c 'cd "$(dirname "$1")" && ./Lancer_Optica_Injector.sh' _ %k
+Icon=camera-photo
+Terminal=false
+Categories=Utility;Development;

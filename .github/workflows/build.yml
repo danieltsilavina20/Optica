@@ -128,10 +128,13 @@ jobs:
           rm -rf "$STAGE_DIR" dist/Optica-MIO-Kitchen-Overlay.zip
           mkdir -p "$LIB_OUT"
 
-          # Copy XML metadata, fs_config, file_contexts and guide
+          # Copy XML metadata, Ubuntu GUI injector, fs_config, file_contexts and guide
           cp -r app/system_ext_overlay/* "$STAGE_DIR/"
           cp app/README_SYSTEM_ROM.md "$STAGE_DIR/README_SYSTEM_ROM.md"
           rm -f "$STAGE_DIR/system_ext/priv-app/OpticaCamera/README_PLACE_APK_HERE.txt"
+          chmod 0755 "$STAGE_DIR/optica_injector.py" \
+            "$STAGE_DIR/Lancer_Optica_Injector.sh" \
+            "$STAGE_DIR/Optica-Injector.desktop"
 
           # Copy APK as OpticaCamera.apk
           cp "$APK_PATH" "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
@@ -176,12 +179,12 @@ jobs:
           fi
 
           chmod 0644 "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
-          (cd dist && zip -qr Optica-MIO-Kitchen-Overlay.zip Optica-MIO-Kitchen-Overlay)
+          (cd dist && zip -qry Optica-MIO-Kitchen-Overlay.zip Optica-MIO-Kitchen-Overlay)
 
           {
             echo ""
             echo "### Artefacts publiés"
-            echo "- **Optica-MIO-Kitchen-Overlay** : ZIP prêt à copier-coller dans \`system_ext/\` (+ \`fs_config_optica.txt\`, \`file_contexts_optica.txt\`, \`README_SYSTEM_ROM.md\`)"
+            echo "- **Optica-MIO-Kitchen-Overlay** : ZIP prêt à l'emploi incluant **l'injecteur graphique Ubuntu** (\`Lancer_Optica_Injector.sh\` / \`Optica-Injector.desktop\`), \`OpticaCamera.apk\`, les 10 \`.so\`, les XML, \`fs_config_optica.txt\`, \`file_contexts_optica.txt\` et \`README_SYSTEM_ROM.md\`"
             echo "- **Optica-Standalone-APK** : \`app-debug.apk\`"
             echo "- **Optica-Guide-Reproduction-PDF** : \`OPTICA_GUIDE_REPRODUCTION.pdf\`"
           } >> "$GITHUB_STEP_SUMMARY"

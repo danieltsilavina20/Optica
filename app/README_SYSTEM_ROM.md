@@ -25,7 +25,24 @@ Ce dossier fournit tout ce qu'il faut pour intégrer **Optica Halcyon** (`org.li
 
 ---
 
-## Étapes d'installation dans MIO Kitchen (copier-coller)
+## Installation automatique en 1 clic sur Ubuntu (recommandé)
+
+L'artefact GitHub Actions **`Optica-MIO-Kitchen-Overlay.zip`** inclut un mini logiciel graphique autonome :
+
+1. Extrayez `Optica-MIO-Kitchen-Overlay.zip`.
+2. Double-cliquez sur **`Optica-Injector.desktop`** (clic droit → *Autoriser le lancement* si Ubuntu le demande) **ou** lancez :
+   ```bash
+   ./Lancer_Optica_Injector.sh
+   ```
+3. Sélectionnez le dossier de votre projet **MIO Kitchen** (racine, `projects/<nom>`, ou directement `system_ext/`).
+4. Cliquez sur **« Injecter dans le projet »** : le logiciel détecte automatiquement la structure (`system_ext/` ou `system/system_ext/`), sauvegarde vos fichiers existants (`.optica_backup_*`), nettoie un éventuel `Aperture` résiduel si souhaité, copie l'APK + les 10 `.so` + les 4 XML avec les bons droits (`0755`/`0644`) et met à jour `fs_config` et `file_contexts` sans doublons.
+5. Repackez simplement la partition dans MIO Kitchen et flashez !
+
+> Astuce : si `python3-tk` n'est pas installé, l'injecteur bascule automatiquement sur Zenity (fenêtres natives Ubuntu) ou sur le terminal. Pour installer l'interface sombre complète : `sudo apt install python3-tk`.
+
+---
+
+## Installation manuelle dans MIO Kitchen (copier-coller)
 
 ### 1. Compiler l'APK
 Exportez l'APK release (ou debug) depuis Android Studio / Gradle (`assembleRelease` ou `assembleDebug`).
