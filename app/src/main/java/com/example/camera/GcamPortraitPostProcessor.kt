@@ -50,7 +50,14 @@ object GcamPortraitPostProcessor {
                         OpticaNativeEngine.applyChromaLumaDenoise(
                             bitmap = work,
                             chromaStrength = (profile.denoiseChroma * 0.62f).coerceIn(0.28f, 0.48f),
-                            lumaStrength = (profile.denoiseLuma * 0.30f).coerceIn(0.06f, 0.14f),
+                            lumaStrength = (profile.denoiseLuma * 0.28f).coerceIn(0.06f, 0.14f),
+                        )
+                    }
+                    if (OpticaNativeEngine.isDetailLoaded) {
+                        OpticaNativeEngine.enhanceDetail(
+                            bitmap = work,
+                            detailStrength = if (isFront) 0.12f else 0.18f,
+                            caSuppressStrength = 0.24f,
                         )
                     }
                     return work
@@ -58,8 +65,11 @@ object GcamPortraitPostProcessor {
                 if (work !== source) work.recycle()
             }
 
+            // Heap safety: avoid allocating a duplicate 100MB+ ARGB IntArray on ultra-res 108MP frames in Kotlin fallback
             val w = source.width
             val h = source.height
+            if (maxOf(w, h) > 6000) return source
+
             val pixels = IntArray(w * h)
             source.getPixels(pixels, 0, w, 0, 0, w, h)
 

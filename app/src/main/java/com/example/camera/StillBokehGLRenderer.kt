@@ -9,6 +9,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.GLES30
 import android.opengl.GLUtils
+import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -55,7 +56,7 @@ object StillBokehGLRenderer {
         if (sharpBitmap.isRecycled || sharpBitmap.width < 16 || sharpBitmap.height < 16) return null
         if (alphaMap.size < maskW * maskH || depthMap.size < maskW * maskH) return null
 
-        return runCatching {
+        return try {
             renderInternal(
                 sharpBitmap = sharpBitmap,
                 alphaMap = alphaMap,
@@ -68,7 +69,10 @@ object StillBokehGLRenderer {
                 lensProfile = lensProfile,
                 focusDistanceGain = focusDistanceGain,
             )
-        }.getOrNull()
+        } catch (t: Throwable) {
+            Log.w("OpticaBokehGL", "renderOpticalBokeh failed: ${t.javaClass.simpleName}: ${t.message}")
+            null
+        }
     }
 
     private fun renderInternal(
@@ -137,11 +141,21 @@ object StillBokehGLRenderer {
             GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTexArr, 0)
             val maxTex = maxTexArr[0].coerceIn(2048, 8192)
 
+            // Guard against Adreno PBuffer + ByteBuffer.allocateDirect OOM (3x RGBA buffers!)
+            val runtime = Runtime.getRuntime()
+            val freeHeapBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
+            val heapCapLong = when {
+                freeHeapBytes >= 240L * 1024L * 1024L -> 4096
+                freeHeapBytes >= 140L * 1024L * 1024L -> 3264
+                else -> 2560
+            }
+            val safeMaxDim = min(maxTex, heapCapLong)
+
             val srcW = sharpBitmap.width
             val srcH = sharpBitmap.height
             val maxDim = maxOf(srcW, srcH)
-            if (maxDim > maxTex) {
-                val scale = maxTex.toFloat() / maxDim.toFloat()
+            if (maxDim > safeMaxDim) {
+                val scale = safeMaxDim.toFloat() / maxDim.toFloat()
                 val nw = (srcW * scale).roundToInt().coerceAtLeast(16)
                 val nh = (srcH * scale).roundToInt().coerceAtLeast(16)
                 workInput = Bitmap.createScaledBitmap(sharpBitmap, nw, nh, true)
@@ -162,8 +176,14 @@ object StillBokehGLRenderer {
             EGL14.eglDestroySurface(display, pbuffer)
             val fullAttribs = intArrayOf(EGL14.EGL_WIDTH, outW, EGL14.EGL_HEIGHT, outH, EGL14.EGL_NONE)
             pbuffer = EGL14.eglCreatePbufferSurface(display, activeConfig, fullAttribs, 0)
-            if (pbuffer == EGL14.EGL_NO_SURFACE) return null
-            if (!EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) return null
+            if (pbuffer == EGL14.EGL_NO_SURFACE) {
+                Log.w("OpticaBokehGL", "eglCreatePbufferSurface(${outW}x${outH}) failed: err=0x${Integer.toHexString(EGL14.eglGetError())}")
+                return null
+            }
+            if (!EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) {
+                Log.w("OpticaBokehGL", "eglMakeCurrent(${outW}x${outH}) failed: err=0x${Integer.toHexString(EGL14.eglGetError())}")
+                return null
+            }
 
             val quadCoords = floatArrayOf(
                 -1f, -1f, 0f, 0f,
@@ -226,11 +246,12 @@ object StillBokehGLRenderer {
             if (isoProg == 0 || fillProg == 0 || discProg == 0 || compProg == 0) return null
 
             val normAp = 1f - ((apertureFStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
-            val curvedAp = normAp.pow(1.15f)
-            val dofScale = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.65f, 1.45f)
-            val discRadiusPx = ((1.4f + curvedAp * 18.5f) * (bw / 800f).coerceIn(0.65f, 1.75f) * dofScale).coerceIn(1.2f, 38f)
-            val bloomGain = if (apertureFStop <= 4.8f) 0.58f * (0.4f + 0.6f * curvedAp) else 0.12f
-            val strength = (0.14f + 0.86f * (normAp * normAp * 0.50f + normAp * 0.50f)).coerceIn(0.14f, 1.0f)
+            val curvedAp = normAp.pow(1.05f)
+            val dofScale = (focusDistanceGain.coerceIn(0.75f, 1.32f) * lensProfile.bokehScale).coerceIn(0.72f, 1.55f)
+            // Rich, unmistakable DSLR-grade Circle-of-Confusion radius calibrated for f/1.4..f/8.0
+            val discRadiusPx = ((2.2f + curvedAp * 26.5f) * (bw / 768f).coerceIn(0.72f, 1.85f) * dofScale).coerceIn(1.8f, 48f)
+            val bloomGain = if (apertureFStop <= 5.0f) 0.82f * (0.42f + 0.58f * curvedAp) else 0.16f
+            val strength = (0.20f + 0.80f * (normAp * normAp * 0.35f + normAp * 0.65f)).coerceIn(0.20f, 1.0f)
 
             // Pass 1: Strict foreground-excluded pure background isolation
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgIsoFbo.fboId)
@@ -252,7 +273,7 @@ object StillBokehGLRenderer {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
             // Pass 3a: Genuine mid-radius optical near-blur pass (eliminates unblurred halo seam!)
-            val nearRadiusPx = (discRadiusPx * 0.34f).coerceIn(1.2f, 8.5f)
+            val nearRadiusPx = (discRadiusPx * 0.36f).coerceIn(1.5f, 12.0f)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, nearBlurFbo.fboId)
             GLES20.glViewport(0, 0, bw, bh)
             GLES20.glUseProgram(discProg)
@@ -413,6 +434,7 @@ object StillBokehGLRenderer {
         val linkStatus = IntArray(1)
         GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linkStatus, 0)
         if (linkStatus[0] == 0) {
+            Log.w("OpticaBokehGL", "Program link failed: ${GLES20.glGetProgramInfoLog(prog)}")
             GLES20.glDeleteProgram(prog)
             return 0
         }
@@ -426,6 +448,7 @@ object StillBokehGLRenderer {
         val compiled = IntArray(1)
         GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
         if (compiled[0] == 0) {
+            Log.w("OpticaBokehGL", "Shader compile failed: ${GLES20.glGetShaderInfoLog(shader)}")
             GLES20.glDeleteShader(shader)
             return 0
         }
@@ -747,24 +770,24 @@ object StillBokehGLRenderer {
                 float lE = dot(texture(uSharpTex, clamp(vUv + vec2(uSharpTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.2126, 0.7152, 0.0722));
                 float lW = dot(texture(uSharpTex, clamp(vUv + vec2(-uSharpTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.2126, 0.7152, 0.0722));
                 float hp = clamp(l0 - 0.25 * (lN + lS + lE + lW), -0.075, 0.075);
-                sharp = clamp(sharp + vec3(hp * 0.32 * fgCore), 0.0, 1.0);
+                sharp = clamp(sharp + vec3(hp * 0.40 * fgCore), 0.0, 1.0);
             }
 
-            float bgMix = 1.0 - smoothstep(0.16, 0.86, mask.r);
-            float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
-            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
+            float bgMix = 1.0 - smoothstep(0.14, 0.84, mask.r);
+            float focusDist = smoothstep(0.0, 0.62, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
+            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.94 + focusDist * 0.14, 0.0, 1.0);
+            float coc = clamp(bgMix * smoothstep(0.01, 0.88, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
             vec3 outLin;
-            if (coc <= 0.01) {
+            if (coc <= 0.008) {
                 outLin = linSharp;
             } else {
                 vec3 linNear = toLinear(texture(uNearBlurTex, vUv).rgb);
                 vec3 linFar = toLinear(texture(uFarBlurTex, vUv).rgb);
 
-                float nearT = smoothstep(0.01, 0.40, coc);
-                float farT = smoothstep(0.28, 0.94, coc);
+                float nearT = smoothstep(0.008, 0.34, coc);
+                float farT = smoothstep(0.22, 0.86, coc);
                 vec3 stage1 = mix(linSharp, linNear, nearT);
                 outLin = mix(stage1, linFar, farT);
             }
@@ -806,24 +829,24 @@ object StillBokehGLRenderer {
                 float lE = dot(texture2D(uSharpTex, clamp(vUv + vec2(uSharpTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.2126, 0.7152, 0.0722));
                 float lW = dot(texture2D(uSharpTex, clamp(vUv + vec2(-uSharpTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.2126, 0.7152, 0.0722));
                 float hp = clamp(l0 - 0.25 * (lN + lS + lE + lW), -0.075, 0.075);
-                sharp = clamp(sharp + vec3(hp * 0.32 * fgCore), 0.0, 1.0);
+                sharp = clamp(sharp + vec3(hp * 0.40 * fgCore), 0.0, 1.0);
             }
 
-            float bgMix = 1.0 - smoothstep(0.16, 0.86, mask.r);
-            float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
-            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.88 + focusDist * 0.16, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.02, 0.92, depthRamp) * uStrength, 0.0, 1.0);
+            float bgMix = 1.0 - smoothstep(0.14, 0.84, mask.r);
+            float focusDist = smoothstep(0.0, 0.62, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
+            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.94 + focusDist * 0.14, 0.0, 1.0);
+            float coc = clamp(bgMix * smoothstep(0.01, 0.88, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
             vec3 outLin;
-            if (coc <= 0.01) {
+            if (coc <= 0.008) {
                 outLin = linSharp;
             } else {
                 vec3 linNear = toLinear(texture2D(uNearBlurTex, vUv).rgb);
                 vec3 linFar = toLinear(texture2D(uFarBlurTex, vUv).rgb);
 
-                float nearT = smoothstep(0.01, 0.40, coc);
-                float farT = smoothstep(0.28, 0.94, coc);
+                float nearT = smoothstep(0.008, 0.34, coc);
+                float farT = smoothstep(0.22, 0.86, coc);
                 vec3 stage1 = mix(linSharp, linNear, nearT);
                 outLin = mix(stage1, linFar, farT);
             }

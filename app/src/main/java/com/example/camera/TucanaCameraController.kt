@@ -193,6 +193,9 @@ class TucanaCameraController(
     private var isPortraitObjectFocusArmed: Boolean = false
 
     @Volatile
+    private var lastLiveBokehActiveMs: Long = 0L
+
+    @Volatile
     private var activeExposureBiasEv: Float = 0f
 
     @Volatile
@@ -942,6 +945,9 @@ class TucanaCameraController(
                                                             focusDistanceNorm = activeFocusDistanceNorm,
                                                             allowTapObject = isPortraitObjectFocusArmed,
                                                         )
+                                                        if (maskFrame != null && maskFrame.presenceAlpha > 0.15f) {
+                                                            lastLiveBokehActiveMs = SystemClock.elapsedRealtime()
+                                                        }
                                                         if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
                                                             activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
                                                         }
@@ -1391,12 +1397,37 @@ class TucanaCameraController(
     }
 
     /**
-     * Applies the active editorial color effect (if any) and horizontal selfie mirror
+     * Applies per-sensor calibrated ISP mastering (when not already run),
+     * the active editorial color effect (if any), and horizontal selfie mirror
      * (when shooting with the front camera and mirror selfie is enabled), recycling
      * intermediate bitmaps cleanly.
      */
-    private fun applyFinalPhotoFinishing(source: Bitmap, isFront: Boolean): Bitmap {
+    private fun applyFinalPhotoFinishing(
+        source: Bitmap,
+        isFront: Boolean,
+        lensId: String = if (isFront) "1" else "0",
+        applyIspMastering: Boolean = false,
+    ): Bitmap {
         var current = source
+        if (applyIspMastering) {
+            val mastered = try {
+                GcamPortraitPostProcessor.process(
+                    source = current,
+                    isFront = isFront,
+                    applyVignette = false,
+                    lensId = lensId,
+                    sensorProfile = TucanaProfileManager.profileForLens(lensId),
+                )
+            } catch (_: OutOfMemoryError) {
+                current
+            } catch (_: Throwable) {
+                current
+            }
+            if (mastered !== current) {
+                current.recycle()
+                current = mastered
+            }
+        }
         val effect = activePhotoEffect
         if (effect != OpticaPhotoEffect.ORIGINAL) {
             val graded = try {
@@ -1785,7 +1816,8 @@ class TucanaCameraController(
                     capturedLongSide = activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 0,
                     focusDisplayNorm = activeFocusDisplayNorm,
                     focusDofGain = activeFocusDofGain,
-                    allowTapObject = isPortraitObjectFocusArmed,
+                    allowTapObject = isPortraitObjectFocusArmed ||
+                        (SystemClock.elapsedRealtime() - lastLiveBokehActiveMs <= 3500L),
                 )
                 null to grab
             } catch (t: Throwable) {
@@ -1823,6 +1855,7 @@ class TucanaCameraController(
             applyHdrSingle ||
             needsMirrorFlip ||
             needsPhotoEffect ||
+            cameraMode == OpticaCameraMode.PHOTO ||
             (cameraMode == OpticaCameraMode.PRO_108MP && !alreadyNative108Mp) ||
             (targetAspectFloat != null && !alreadyNative108Mp)
 
@@ -1842,7 +1875,7 @@ class TucanaCameraController(
             var thumbBitmap: Bitmap? = null
 
             if (needsBitmapPostProcess) {
-                val processedPair = withTimeoutOrNull(14_000L) {
+                val processedPair = withTimeoutOrNull(30_000L) {
                     val oriented = try {
                         MediaStorageHelper.decodeOrientedBitmap(grab.rawJpegBytes, grab.decodeRotation)
                     } catch (_: OutOfMemoryError) {
@@ -1877,8 +1910,8 @@ class TucanaCameraController(
                         val portraitLong = maxOf(baseProcessed.width, baseProcessed.height)
                         val runtime = Runtime.getRuntime()
                         val freeHeapBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
-                        // Allow crisp 20MP+ (up to 5120px long side) when heap headroom permits; safely 4096px otherwise
-                        val maxPortraitLong = if (isBokehMode && freeHeapBytes >= 180L * 1024L * 1024L) 5120 else 4096
+                        // Keep crisp 12-16MP (<= 4096px) on Adreno 618 so EGL PBuffer + direct buffers never OOM
+                        val maxPortraitLong = if (isBokehMode && freeHeapBytes >= 240L * 1024L * 1024L) 4096 else 3264
                         if (portraitLong > maxPortraitLong) {
                             val s = maxPortraitLong.toFloat() / portraitLong.toFloat()
                             val capped = Bitmap.createScaledBitmap(
@@ -1922,6 +1955,11 @@ class TucanaCameraController(
                                     onStage = onPortraitStage,
                                 )
                                 if (res.renderedBitmap !== baseProcessed) baseProcessed.recycle()
+                                if (res.engineLabel == "StandbySharp" || res.engineLabel == "Fallback") {
+                                    onLog(logEntry(grab.nodeId, LogLevel.WARN, "Bokeh engine=${res.engineLabel} (sujet non confirmé)"))
+                                } else {
+                                    onLog(logEntry(grab.nodeId, LogLevel.INFO, "Bokeh rendu via ${res.engineLabel}"))
+                                }
                                 res.renderedBitmap
                             }
                             isOpticalPortrait -> {
@@ -1936,7 +1974,8 @@ class TucanaCameraController(
                             }
                             else -> baseProcessed
                         }
-                    } catch (_: Throwable) {
+                    } catch (err: Throwable) {
+                        onLog(logEntry(grab.nodeId, LogLevel.WARN, "Fallback traitement (${err.javaClass.simpleName}): ${err.message}"))
                         baseProcessed
                     }
 
@@ -1956,9 +1995,14 @@ class TucanaCameraController(
                             if (it !== processed) processed.recycle()
                         }
                     }
-                    processed = applyFinalPhotoFinishing(ratioProcessed, isFront = grab.isFront)
+                    processed = applyFinalPhotoFinishing(
+                        source = ratioProcessed,
+                        isFront = grab.isFront,
+                        lensId = grab.nodeId,
+                        applyIspMastering = !isBokehMode && !isOpticalPortrait && !alreadyNative108Mp,
+                    )
                     val sizeLbl = "${processed.width}×${processed.height}"
-                    val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 95
+                    val jpegQuality = if (isBokehMode || isOpticalPortrait || applyHdrSingle) 98 else 97
                     val jpegOut = MediaStorageHelper.compressBitmapToJpeg(processed, quality = jpegQuality)
                     val thumb = createScaledThumbnail(processed)
                     processed.recycle()
@@ -2307,8 +2351,13 @@ class TucanaCameraController(
                 processed = finalBmp
             }
 
-            processed = applyFinalPhotoFinishing(processed, isFront = node.facing == CameraFacingKind.FRONT)
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 96)
+            processed = applyFinalPhotoFinishing(
+                source = processed,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = true,
+            )
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 97)
             val thumb = createScaledThumbnail(processed)
             val sizeLabel = "${processed.width}×${processed.height}"
             processed.recycle()
@@ -2418,9 +2467,14 @@ class TucanaCameraController(
                 sceneProfile = det.scene.ordinal,
             ) ?: error("Échec reconstruction AI Cam")
 
-            val finishedAi = applyFinalPhotoFinishing(reconstructed, isFront = node.facing == CameraFacingKind.FRONT)
+            val finishedAi = applyFinalPhotoFinishing(
+                source = reconstructed,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = maxOf(reconstructed.width, reconstructed.height) <= 6000,
+            )
             val finalSizeLabel = "${finishedAi.width}×${finishedAi.height}"
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finishedAi, quality = 96)
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finishedAi, quality = 97)
             val thumbBitmap = createScaledThumbnail(finishedAi)
             finishedAi.recycle()
 
@@ -2626,7 +2680,8 @@ class TucanaCameraController(
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
                         lensId = node.id,
-                        allowTapObject = isPortraitObjectFocusArmed,
+                        allowTapObject = isPortraitObjectFocusArmed ||
+                            (SystemClock.elapsedRealtime() - lastLiveBokehActiveMs <= 3500L),
                         onStage = onPortraitStage,
                     )
                     if (pRes.renderedBitmap !== hdrBitmap) {
@@ -2663,9 +2718,14 @@ class TucanaCameraController(
                     if (it !== hdrBitmap) hdrBitmap.recycle()
                 }
             }
-            val finalBmp = applyFinalPhotoFinishing(ratioBmp, isFront = node.facing == CameraFacingKind.FRONT)
+            val finalBmp = applyFinalPhotoFinishing(
+                source = ratioBmp,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = !isBokehMode && !isOpticalPortrait,
+            )
 
-            val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 95
+            val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 97
             val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = jpegQuality)
             val thumb = createScaledThumbnail(finalBmp)
             val sizeLabel = "${finalBmp.width}×${finalBmp.height}"
@@ -2854,9 +2914,14 @@ class TucanaCameraController(
             if (ratioNight !== merged) {
                 merged.recycle()
             }
-            val finalBmp = applyFinalPhotoFinishing(ratioNight, isFront = node.facing == CameraFacingKind.FRONT)
+            val finalBmp = applyFinalPhotoFinishing(
+                source = ratioNight,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = !applyPortraitBokeh,
+            )
 
-            val bytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 95)
+            val bytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 97)
             val thumb = createScaledThumbnail(finalBmp)
             val sizeLabel = "${finalBmp.width}×${finalBmp.height}"
             finalBmp.recycle()
@@ -2971,9 +3036,14 @@ class TucanaCameraController(
                 targetLongSide = 12032,
             ) ?: error("Échec reconstruction 108 MP")
 
-            val finished108 = applyFinalPhotoFinishing(reconstructed, isFront = node.facing == CameraFacingKind.FRONT)
+            val finished108 = applyFinalPhotoFinishing(
+                source = reconstructed,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = maxOf(reconstructed.width, reconstructed.height) <= 6000,
+            )
             val finalSizeLabel = "${finished108.width}×${finished108.height}"
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finished108, quality = 96)
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finished108, quality = 97)
             val thumbBitmap = createScaledThumbnail(finished108)
             finished108.recycle()
 

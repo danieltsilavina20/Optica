@@ -2,6 +2,7 @@ package com.example.camera
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SubjectBoxNorm
 import com.google.mlkit.vision.common.InputImage
@@ -61,8 +62,8 @@ enum class PortraitOpticalLens(
     MAIN_27MM(
         lensId = "0",
         focalEqMm = 27f,
-        bokehScale = 0.94f,
-        bgFloor = 0.32f,
+        bokehScale = 1.12f,
+        bgFloor = 0.46f,
         vignetteStrength = 0.055f,
         edgeFeatherLo = 0.08f,
         edgeFeatherHi = 0.92f,
@@ -70,8 +71,8 @@ enum class PortraitOpticalLens(
     TELE_50MM(
         lensId = "2",
         focalEqMm = 50f,
-        bokehScale = 1.18f,
-        bgFloor = 0.42f,
+        bokehScale = 1.32f,
+        bgFloor = 0.56f,
         vignetteStrength = 0.072f,
         edgeFeatherLo = 0.08f,
         edgeFeatherHi = 0.92f,
@@ -79,8 +80,8 @@ enum class PortraitOpticalLens(
     FRONT_SELFIE(
         lensId = "1",
         focalEqMm = 26f,
-        bokehScale = 0.78f,
-        bgFloor = 0.28f,
+        bokehScale = 0.96f,
+        bgFloor = 0.40f,
         vignetteStrength = 0.045f,
         edgeFeatherLo = 0.06f,
         edgeFeatherHi = 0.94f,
@@ -88,8 +89,8 @@ enum class PortraitOpticalLens(
     AI_OBJECT(
         lensId = "ai",
         focalEqMm = 35f,
-        bokehScale = 1.00f,
-        bgFloor = 0.30f,
+        bokehScale = 1.14f,
+        bgFloor = 0.44f,
         vignetteStrength = 0.050f,
         edgeFeatherLo = 0.10f,
         edgeFeatherHi = 0.90f,
@@ -155,6 +156,18 @@ class PortraitBokehProcessor(
     private var prevFocusX: Float = 0.5f
     private var prevFocusY: Float = 0.45f
     private var prevWasHuman: Boolean = false
+
+    // Last good live mask snapshot so still capture NEVER saves an unblurred photo when live bokeh worked!
+    private class LiveMaskSnapshot(
+        val alpha: FloatArray,
+        val width: Int,
+        val height: Int,
+        val timestampMs: Long,
+        val isHuman: Boolean,
+    )
+
+    @Volatile
+    private var lastGoodLiveSnapshot: LiveMaskSnapshot? = null
 
     private val srgbToLinearLut = FloatArray(256) { i ->
         (i / 255.0).pow(2.2).toFloat()
@@ -283,6 +296,9 @@ class PortraitBokehProcessor(
                         } else {
                             null
                         }
+                        if (presence > 0.15f && rgbaOut.size >= outW * outH * 4) {
+                            snapshotLiveMask(rgbaOut, outW, outH, resolvedMode == PortraitSubjectMode.HUMAN_ACTIVE)
+                        }
                         return@runCatching LivePortraitMaskFrame(
                             rgbaBytes = rgbaOut,
                             width = outW,
@@ -322,8 +338,42 @@ class PortraitBokehProcessor(
             } else {
                 null
             }
+            if (fallbackFrame.presenceAlpha > 0.15f && fallbackFrame.rgbaBytes.size >= fallbackFrame.width * fallbackFrame.height * 4) {
+                snapshotLiveMask(
+                    fallbackFrame.rgbaBytes,
+                    fallbackFrame.width,
+                    fallbackFrame.height,
+                    fallbackFrame.subjectMode == PortraitSubjectMode.HUMAN_ACTIVE,
+                )
+            }
             fallbackFrame.copy(detectedSubjectBox = fallbackBox)
         }.getOrNull()
+    }
+
+    private fun snapshotLiveMask(rgba: ByteArray, w: Int, h: Int, isHuman: Boolean) {
+        val n = w * h
+        if (w < 16 || h < 16 || rgba.size < n * 4) return
+        val alpha = FloatArray(n)
+        var fgHits = 0
+        for (i in 0 until n) {
+            val v = (rgba[i * 4].toInt() and 0xFF) / 255f
+            alpha[i] = v
+            if (v >= 0.45f) fgHits++
+        }
+        if (fgHits >= (n * 0.025f).toInt()) {
+            lastGoodLiveSnapshot = LiveMaskSnapshot(
+                alpha = alpha,
+                width = w,
+                height = h,
+                timestampMs = System.currentTimeMillis(),
+                isHuman = isHuman,
+            )
+        }
+    }
+
+    private fun getFreshLiveMaskSnapshot(maxAgeMs: Long = 3500L): LiveMaskSnapshot? {
+        val snap = lastGoodLiveSnapshot ?: return null
+        return if (System.currentTimeMillis() - snap.timestampMs <= maxAgeMs) snap else null
     }
 
     private fun buildKotlinFallbackLiveMask(
@@ -520,9 +570,10 @@ class PortraitBokehProcessor(
     ): PortraitStillResult {
         val fallbackMaskW = 64
         val fallbackMaskH = 64
-        return runCatching {
+        return try {
             onStage("Segmentation précision…")
-            val maxAnalysisDim = 1280
+            // 768px analysis is ~3x faster than 1280px on Snapdragon 730G with silky hair/edge accuracy
+            val maxAnalysisDim = 768
             val scale = minOf(
                 1f,
                 maxAnalysisDim.toFloat() / maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1),
@@ -541,14 +592,17 @@ class PortraitBokehProcessor(
             val aW = analysisBitmap.width
             val aH = analysisBitmap.height
             val lensProfile = PortraitOpticalLens.fromLensId(lensId)
-            val dofGain = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.60f, 1.48f)
+            val dofGain = (focusDistanceGain.coerceIn(0.75f, 1.32f) * lensProfile.bokehScale).coerceIn(0.72f, 1.55f)
 
-            val alphaMap = try {
+            try {
                 val faces = runCatching { awaitFaces(stillFaceDetector, analysisBitmap) }.getOrDefault(emptyList())
                 val eyeAnchor = extractDominantEyeFocusNorm(faces, aW, aH)
                 val userOverrodeFocus = kotlin.math.abs(focusNormX - 0.5f) > 0.08f || kotlin.math.abs(focusNormY - 0.45f) > 0.10f
                 val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
                 val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
+
+                val freshLive = getFreshLiveMaskSnapshot()
+                val effectiveAllowTap = allowTapObject || (freshLive != null)
 
                 val segData = segmentationEngine.segmentStillPortrait(
                     analysisBitmap = analysisBitmap,
@@ -556,28 +610,45 @@ class PortraitBokehProcessor(
                     focusNormY = effectiveFocusY,
                     focusGain = dofGain,
                     hasDetectedFaces = faces.isNotEmpty(),
-                    allowTapObject = allowTapObject,
+                    allowTapObject = effectiveAllowTap,
                 )
-                val rawBuffer = segData.alpha
+                var rawBuffer = segData.alpha
+                var rawW = segData.width
+                var rawH = segData.height
+                var engineUsed = segData.engineLabel
+                var hasHuman = faces.isNotEmpty() || segData.isHumanDetected
+
                 if (faces.isNotEmpty()) {
-                    reinforceFacesInMask(rawBuffer, segData.width, segData.height, faces, aW, aH, minAlpha = 0.96f)
-                }
-                if (faces.isNotEmpty() || segData.isHumanDetected) {
-                    // Fill interior holes on the compact low-res mask (~25x faster than 1280px)
-                    PortraitSegmentationEngine.fillInteriorSubjectHoles(rawBuffer, segData.width, segData.height)
+                    reinforceFacesInMask(rawBuffer, rawW, rawH, faces, aW, aH, minAlpha = 0.96f)
                 }
 
                 val analysisPixels = IntArray(aW * aH)
                 analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
 
-                val hasSubject = when {
-                    faces.isNotEmpty() || segData.isHumanDetected -> rawBuffer.any { it >= 0.42f }
-                    allowTapObject -> isValidTapObjectMask(rawBuffer, analysisPixels, aW, aH)
+                var hasSubject = when {
+                    hasHuman -> rawBuffer.any { it >= 0.40f }
+                    effectiveAllowTap -> rawBuffer.any { it >= 0.48f }
                     else -> false
                 }
 
+                // Guaranteed safety net: if still segmentation missed, reuse the exact live mask that worked on screen!
+                if (!hasSubject && freshLive != null) {
+                    Log.w("OpticaBokeh", "Still segmentation missed ($engineUsed); reusing fresh live mask ${freshLive.width}x${freshLive.height}")
+                    rawBuffer = freshLive.alpha.copyOf()
+                    rawW = freshLive.width
+                    rawH = freshLive.height
+                    hasHuman = freshLive.isHuman
+                    engineUsed = "LiveMaskReuse"
+                    if (faces.isNotEmpty()) {
+                        reinforceFacesInMask(rawBuffer, rawW, rawH, faces, aW, aH, minAlpha = 0.96f)
+                    }
+                    PortraitSegmentationEngine.fillInteriorSubjectHoles(rawBuffer, rawW, rawH)
+                    hasSubject = true
+                }
+
                 if (!hasSubject) {
-                    return@runCatching PortraitStillResult(
+                    Log.w("OpticaBokeh", "No subject detected in BOKEH still capture (engine=$engineUsed, faces=${faces.size}, allowTap=$effectiveAllowTap)")
+                    return PortraitStillResult(
                         renderedBitmap = fullResBitmap,
                         alphaMap = FloatArray(fallbackMaskW * fallbackMaskH),
                         maskWidth = fallbackMaskW,
@@ -591,13 +662,13 @@ class PortraitBokehProcessor(
                 }
 
                 val guideLuma = computeLumaArray(analysisPixels)
-                val coarseAnalysis = bilinearUpscaleMask(rawBuffer, segData.width, segData.height, aW, aH)
+                val coarseAnalysis = bilinearUpscaleMask(rawBuffer, rawW, rawH, aW, aH)
                 val fineAlpha = guidedFilter(
                     guide = guideLuma,
                     src = coarseAnalysis,
                     w = aW,
                     h = aH,
-                    radius = (min(aW, aH) / 56).coerceIn(5, 12),
+                    radius = (min(aW, aH) / 52).coerceIn(4, 10),
                     eps = 0.00070f,
                 )
                 val mattedAlpha = FloatArray(fineAlpha.size)
@@ -614,25 +685,15 @@ class PortraitBokehProcessor(
                     refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
                 }
 
-                // Dedicated hair-strand alpha refinement using MediaPipe MultiClass hair probabilities
-                // so wisps, curls, and fine clothing edges stay crisp and naturally semi-transparent.
+                // Hair-strand alpha refinement reusing fineAlpha (avoids redundant second guided filter!)
                 val rawHair = segData.hairAlpha
-                val hairPolished = if (rawHair != null && rawHair.size >= segData.width * segData.height) {
+                val hairPolished = if (engineUsed != "LiveMaskReuse" && rawHair != null && rawHair.size >= segData.width * segData.height) {
                     val coarseHair = bilinearUpscaleMask(rawHair, segData.width, segData.height, aW, aH)
-                    val fineHairMask = guidedFilter(
-                        guide = guideLuma,
-                        src = coarseAnalysis,
-                        w = aW,
-                        h = aH,
-                        radius = (min(aW, aH) / 140).coerceIn(2, 5),
-                        eps = 0.00022f,
-                    )
                     FloatArray(colorPolished.size) { i ->
                         val hProb = coarseHair[i]
                         if (hProb > 0.08f) {
                             val blend = smoothStep(0.08f, 0.48f, hProb)
-                            // Preserve wispy hair transparency without clipping into a hard helmet edge
-                            val strandAlpha = fineHairMask[i].coerceIn(0f, 1f)
+                            val strandAlpha = fineAlpha[i].coerceIn(0f, 1f)
                             val bodyPolished = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
                             bodyPolished * (1f - blend * 0.72f) + strandAlpha * (blend * 0.72f)
                         } else {
@@ -662,7 +723,7 @@ class PortraitBokehProcessor(
                     onStage = onStage,
                 )
 
-                return@runCatching PortraitStillResult(
+                PortraitStillResult(
                     renderedBitmap = rendered,
                     alphaMap = outAlpha,
                     maskWidth = aW,
@@ -671,16 +732,15 @@ class PortraitBokehProcessor(
                     focusNormY = effectiveFocusY,
                     apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
                     lensId = lensId,
-                    engineLabel = segData.engineLabel,
+                    engineLabel = engineUsed,
                 )
             } finally {
                 if (analysisBitmap !== fullResBitmap && !analysisBitmap.isRecycled) {
                     analysisBitmap.recycle()
                 }
             }
-            @Suppress("UNREACHABLE_CODE")
-            error("unreachable")
-        }.getOrElse {
+        } catch (t: Throwable) {
+            Log.w("OpticaBokeh", "processStillPortraitWithData failed: ${t.javaClass.simpleName}: ${t.message}")
             PortraitStillResult(
                 renderedBitmap = fullResBitmap,
                 alphaMap = FloatArray(fallbackMaskW * fallbackMaskH),
@@ -742,7 +802,7 @@ class PortraitBokehProcessor(
         // Native C++ fallback if headless/EGL unavailable
         onStage("Bokeh optique C++…")
         val fullLong = maxOf(sharpBitmap.width, sharpBitmap.height).coerceAtLeast(1)
-        val workScale = minOf(0.65f, 2200f / fullLong.toFloat())
+        val workScale = minOf(0.60f, 1920f / fullLong.toFloat())
         val workW = (sharpBitmap.width * workScale).roundToInt().coerceAtLeast(1)
         val workH = (sharpBitmap.height * workScale).roundToInt().coerceAtLeast(1)
         val workBmp = Bitmap.createScaledBitmap(sharpBitmap, workW, workH, true)
@@ -761,8 +821,8 @@ class PortraitBokehProcessor(
                 liveOverlayMode = false,
                 focusGain = dofGain,
             )
-            workBmp.recycle()
             if (ok) {
+                workBmp.recycle()
                 val bokehPix = IntArray(workW * workH)
                 bokehWorkBmp.getPixels(bokehPix, 0, workW, 0, 0, workW, workH)
                 bokehWorkBmp.recycle()
@@ -779,59 +839,59 @@ class PortraitBokehProcessor(
                 return composited
             }
             bokehWorkBmp.recycle()
-        } else {
-            val workPix = IntArray(workW * workH)
-            workBmp.getPixels(workPix, 0, workW, 0, 0, workW, workH)
-            workBmp.recycle()
-
-            val workAlpha = bilinearUpscaleMask(alphaMap, maskW, maskH, workW, workH)
-            val farRadius = (apertureToBlurRadius(clampedAperture, workW) * dofGain).coerceIn(2.0f, 34f)
-            val midRadius = (farRadius * 0.56f).coerceAtLeast(1.4f)
-            val nearRadius = (farRadius * 0.24f).coerceAtLeast(1.0f)
-
-            val nearPix = renderForegroundExcludedOpticalBokeh(
-                srcPixels = workPix,
-                fgAlpha = workAlpha,
-                w = workW,
-                h = workH,
-                radius = nearRadius,
-                offsets = liveDiscOffsets,
-                highlightBloom = false,
-            )
-            val midPix = renderForegroundExcludedOpticalBokeh(
-                srcPixels = workPix,
-                fgAlpha = workAlpha,
-                w = workW,
-                h = workH,
-                radius = midRadius,
-                offsets = studioDiscOffsets,
-                highlightBloom = clampedAperture <= 4.8f,
-            )
-            val farPix = renderForegroundExcludedOpticalBokeh(
-                srcPixels = workPix,
-                fgAlpha = workAlpha,
-                w = workW,
-                h = workH,
-                radius = farRadius,
-                offsets = studioDiscOffsets,
-                highlightBloom = clampedAperture <= 4.8f,
-            )
-            return compositeMultiDepthPortrait(
-                sharp = sharpBitmap,
-                nearPix = nearPix,
-                midPix = midPix,
-                farPix = farPix,
-                workW = workW,
-                workH = workH,
-                alphaMap = alphaMap,
-                depthMap = depthMap,
-                maskW = maskW,
-                maskH = maskH,
-                apertureFStop = clampedAperture,
-                dofGain = dofGain,
-            )
+            Log.w("OpticaBokeh", "Native renderOpticalPortrait returned false; falling back to Kotlin multi-depth disc bokeh")
         }
-        return sharpBitmap
+
+        val workPix = IntArray(workW * workH)
+        workBmp.getPixels(workPix, 0, workW, 0, 0, workW, workH)
+        workBmp.recycle()
+
+        val workAlpha = bilinearUpscaleMask(alphaMap, maskW, maskH, workW, workH)
+        val farRadius = (apertureToBlurRadius(clampedAperture, workW) * dofGain).coerceIn(3.5f, 40f)
+        val midRadius = (farRadius * 0.56f).coerceAtLeast(1.8f)
+        val nearRadius = (farRadius * 0.24f).coerceAtLeast(1.1f)
+
+        val nearPix = renderForegroundExcludedOpticalBokeh(
+            srcPixels = workPix,
+            fgAlpha = workAlpha,
+            w = workW,
+            h = workH,
+            radius = nearRadius,
+            offsets = liveDiscOffsets,
+            highlightBloom = false,
+        )
+        val midPix = renderForegroundExcludedOpticalBokeh(
+            srcPixels = workPix,
+            fgAlpha = workAlpha,
+            w = workW,
+            h = workH,
+            radius = midRadius,
+            offsets = studioDiscOffsets,
+            highlightBloom = clampedAperture <= 5.0f,
+        )
+        val farPix = renderForegroundExcludedOpticalBokeh(
+            srcPixels = workPix,
+            fgAlpha = workAlpha,
+            w = workW,
+            h = workH,
+            radius = farRadius,
+            offsets = studioDiscOffsets,
+            highlightBloom = clampedAperture <= 5.0f,
+        )
+        return compositeMultiDepthPortrait(
+            sharp = sharpBitmap,
+            nearPix = nearPix,
+            midPix = midPix,
+            farPix = farPix,
+            workW = workW,
+            workH = workH,
+            alphaMap = alphaMap,
+            depthMap = depthMap,
+            maskW = maskW,
+            maskH = maskH,
+            apertureFStop = clampedAperture,
+            dofGain = dofGain,
+        )
     }
 
     /**
@@ -999,6 +1059,7 @@ class PortraitBokehProcessor(
         prevFocusX = 0.5f
         prevFocusY = 0.45f
         prevWasHuman = false
+        lastGoodLiveSnapshot = null
     }
 
     fun close() {
@@ -1697,15 +1758,15 @@ class PortraitBokehProcessor(
 
     private fun apertureStrength(fStop: Float): Float {
         val norm = 1f - ((fStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
-        return (0.14f + 0.86f * (norm * norm * 0.50f + norm * 0.50f)).coerceIn(0.14f, 0.99f)
+        return (0.20f + 0.80f * (norm * norm * 0.35f + norm * 0.65f)).coerceIn(0.20f, 1.0f)
     }
 
     private fun apertureToBlurRadius(fStop: Float, imageWidth: Int): Float {
         val clamped = fStop.coerceIn(1.4f, 8.0f)
         val norm = 1f - ((clamped - 1.4f) / 6.6f)
-        val curved = norm * norm * 0.58f + norm * 0.42f
-        val baseFraction = 0.0020f + curved * 0.0175f
-        return (imageWidth * baseFraction).coerceIn(2.0f, 34f)
+        val curved = norm * norm * 0.45f + norm * 0.55f
+        val baseFraction = 0.0032f + curved * 0.0235f
+        return (imageWidth * baseFraction).coerceIn(3.0f, 40f)
     }
 
     private fun refineAlphaContoursColorBilateral(

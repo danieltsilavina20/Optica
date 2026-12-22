@@ -89,6 +89,9 @@ class PortraitSegmentationEngine(
     @Volatile
     private var gmsModuleInstallTriggered = false
 
+    @Volatile
+    private var gmsModuleAvailableCache: Boolean? = null
+
     private val mlkitStreamFallback: Segmenter by lazy {
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
@@ -194,107 +197,104 @@ class PortraitSegmentationEngine(
         val w = analysisBitmap.width
         val h = analysisBitmap.height
 
-        // 1) Optional GMS Subject Segmentation (skipped instantly in <1ms on de-Googled ROMs)
+        // 1) Optional GMS Subject Segmentation (cached after first probe so de-Googled ROMs pay 0ms)
         val gmsMask = tryGmsSubjectSegmentation(analysisBitmap)
 
         // 2) Standalone MediaPipe MultiClass (hair, body-skin, face-skin, clothes, others)
         val multiclass = runMediaPipeMulticlass(analysisBitmap)
 
         // 3) Standalone ONNX U2Net-P (salient foreground objects, arms, hands, held props, pets)
-        val u2netMask = if (hasDetectedFaces || multiclass?.humanDetected == true || allowTapObject) {
+        // Run when faces/human detected, tap-object armed, OR when multiclass missed (catches side views/back views/objects!)
+        val u2netMask = if (hasDetectedFaces || multiclass?.humanDetected == true || allowTapObject || multiclass == null) {
             runU2NetOnnx(analysisBitmap)
         } else {
             null
         }
 
-        val fusedAlpha: FloatArray
-        val fusedHair: FloatArray?
-        val engineLabel: String
-        val isHuman: Boolean
+        // Work at model resolution (<= 320px) for fusion & hole-filling — ~16x faster on Snapdragon 730G!
+        val fuseLong = max(w, h).coerceAtLeast(1)
+        val fuseScale = min(1f, 320f / fuseLong.toFloat())
+        val fw = (w * fuseScale).roundToInt().coerceIn(64, 320)
+        val fh = (h * fuseScale).roundToInt().coerceIn(64, 320)
+
+        var fusedAlpha: FloatArray
+        var fusedHair: FloatArray?
+        var engineLabel: String
+        var isHuman: Boolean
 
         if (gmsMask != null) {
-            val gmsResized = if (gmsMask.width != w || gmsMask.height != h) {
-                bilinearUpscale(gmsMask.alpha, gmsMask.width, gmsMask.height, w, h)
-            } else {
-                gmsMask.alpha
-            }
+            val gmsResized = bilinearUpscale(gmsMask.alpha, gmsMask.width, gmsMask.height, fw, fh)
             val hair = multiclass?.hairAlpha?.let {
-                if (multiclass.width != w || multiclass.height != h) {
-                    bilinearUpscale(it, multiclass.width, multiclass.height, w, h)
-                } else {
-                    it
-                }
+                bilinearUpscale(it, multiclass.width, multiclass.height, fw, fh)
             }
             val humanPresent = hasDetectedFaces || (multiclass?.humanDetected == true) || hasHumanPresence(gmsResized)
+            val hasSalient = allowTapObject && hasSalientSubjectPresence(gmsResized)
             isHuman = humanPresent
-            if (humanPresent || allowTapObject) {
-                fusedAlpha = FloatArray(w * h) { i ->
+            if (humanPresent || hasSalient) {
+                fusedAlpha = FloatArray(fw * fh) { i ->
                     val hVal = hair?.get(i) ?: 0f
                     maxOf(gmsResized[i], hVal * 0.90f).coerceIn(0f, 1f)
                 }
                 fusedHair = hair
                 engineLabel = "GMS Subject + Hair"
             } else {
-                fusedAlpha = FloatArray(w * h)
+                fusedAlpha = FloatArray(fw * fh)
                 fusedHair = null
                 engineLabel = "StandbySharp"
             }
         } else if (multiclass != null || u2netMask != null) {
             val multiFg = multiclass?.fgAlpha?.let {
-                if (multiclass.width != w || multiclass.height != h) {
-                    bilinearUpscale(it, multiclass.width, multiclass.height, w, h)
-                } else {
-                    it
-                }
+                bilinearUpscale(it, multiclass.width, multiclass.height, fw, fh)
             }
             val multiHair = multiclass?.hairAlpha?.let {
-                if (multiclass.width != w || multiclass.height != h) {
-                    bilinearUpscale(it, multiclass.width, multiclass.height, w, h)
-                } else {
-                    it
-                }
+                bilinearUpscale(it, multiclass.width, multiclass.height, fw, fh)
             }
             val u2Fg = u2netMask?.let {
-                if (it.width != w || it.height != h) {
-                    bilinearUpscale(it.alpha, it.width, it.height, w, h)
-                } else {
-                    it.alpha
-                }
+                bilinearUpscale(it.alpha, it.width, it.height, fw, fh)
             }
 
             val humanPresent = hasDetectedFaces ||
                 (multiclass?.humanDetected == true) ||
                 (multiFg != null && hasHumanPresence(multiFg))
+            val salientPresent = u2Fg != null && hasSalientSubjectPresence(u2Fg)
             isHuman = humanPresent
 
             fusedAlpha = when {
                 multiFg != null && u2Fg != null && humanPresent -> {
-                    // Combine semantic human classes (skin/clothes/hair) + salient object mask (arms/held objects)
-                    FloatArray(w * h) { i ->
+                    FloatArray(fw * fh) { i ->
                         val m = multiFg[i]
                         val u = u2Fg[i]
                         when {
-                            m >= 0.72f -> maxOf(m, u)
-                            m >= 0.30f -> maxOf(m * 0.85f + u * 0.25f, min(m, u) + 0.15f).coerceIn(0f, 1f)
-                            u >= 0.65f -> (u * 0.88f).coerceIn(0f, 1f)
+                            m >= 0.70f -> maxOf(m, u)
+                            m >= 0.28f -> maxOf(m * 0.85f + u * 0.25f, min(m, u) + 0.16f).coerceIn(0f, 1f)
+                            u >= 0.62f -> (u * 0.90f).coerceIn(0f, 1f)
                             else -> maxOf(m, u * 0.65f).coerceIn(0f, 1f)
                         }
                     }
                 }
                 humanPresent && multiFg != null -> multiFg
                 allowTapObject && u2Fg != null -> u2Fg
-                allowTapObject && multiFg != null -> multiFg
-                else -> FloatArray(w * h)
+                allowTapObject && multiFg != null && hasSalientSubjectPresence(multiFg) -> multiFg
+                salientPresent && u2Fg != null -> u2Fg
+                else -> FloatArray(fw * fh)
             }
             fusedHair = if (humanPresent) multiHair else null
             engineLabel = when {
-                !humanPresent && !allowTapObject -> "StandbySharp"
-                multiFg != null && u2Fg != null -> "MultiClass + U2Net ONNX"
-                u2Fg != null -> "U2Net ONNX"
-                else -> "MediaPipe MultiClass"
+                multiFg != null && u2Fg != null && humanPresent -> "MultiClass + U2Net ONNX"
+                humanPresent && multiFg != null -> "MediaPipe MultiClass"
+                u2Fg != null && (allowTapObject || salientPresent) -> "U2Net ONNX"
+                else -> "StandbySharp"
             }
         } else {
-            // Bundled ML Kit Selfie fallback if assets missing in test env
+            fusedAlpha = FloatArray(fw * fh)
+            fusedHair = null
+            isHuman = hasDetectedFaces
+            engineLabel = "StandbySharp"
+        }
+
+        // Guaranteed safety fallback: if primary models returned empty/no subject, always try bundled ML Kit Selfie!
+        var hasAnySubject = fusedAlpha.any { it >= 0.50f }
+        if (!hasAnySubject) {
             val mlMask = runCatching { awaitMlkitSelfie(mlkitStillFallback, analysisBitmap) }.getOrNull()
             if (mlMask != null) {
                 val raw = FloatArray(mlMask.width * mlMask.height)
@@ -302,29 +302,36 @@ class PortraitSegmentationEngine(
                 for (i in raw.indices) {
                     raw[i] = if (mlMask.buffer.hasRemaining()) mlMask.buffer.float.coerceIn(0f, 1f) else 0f
                 }
-                val valid = hasHumanPresence(raw)
-                fusedAlpha = if (valid || hasDetectedFaces) {
-                    bilinearUpscale(raw, mlMask.width, mlMask.height, w, h)
-                } else {
-                    FloatArray(w * h)
+                val valid = hasHumanPresence(raw) || hasSalientSubjectPresence(raw)
+                if (valid || hasDetectedFaces) {
+                    fusedAlpha = bilinearUpscale(raw, mlMask.width, mlMask.height, fw, fh)
+                    isHuman = true
+                    hasAnySubject = true
+                    engineLabel = "MLKit Selfie Fallback"
                 }
-                isHuman = valid || hasDetectedFaces
-            } else {
-                fusedAlpha = FloatArray(w * h)
-                isHuman = hasDetectedFaces
             }
-            fusedHair = null
-            engineLabel = if (isHuman) "Bundled Fallback" else "StandbySharp"
         }
 
-        // Seal interior holes/blotches inside foreground silhouettes (forearm, hand, ear, polo shirt)
-        val hasAnySubject = fusedAlpha.any { it >= 0.58f }
-        if (hasAnySubject && (isHuman || allowTapObject)) {
-            fillInteriorSubjectHoles(fusedAlpha, w, h)
-        } else if (!isHuman && allowTapObject) {
-            // Salient non-human fallback anchored cleanly on explicit user tap-to-focus point
-            val geoW = (w / 3).coerceIn(120, 320)
-            val geoH = ((geoW.toFloat() * h) / w.coerceAtLeast(1)).roundToInt().coerceIn(90, 320)
+        // Also run U2Net as last-resort object detector when user shot BOKEH mode with allowTapObject
+        if (!hasAnySubject && allowTapObject && u2netMask == null) {
+            val lateU2 = runU2NetOnnx(analysisBitmap)
+            if (lateU2 != null) {
+                val u2Scaled = bilinearUpscale(lateU2.alpha, lateU2.width, lateU2.height, fw, fh)
+                if (hasSalientSubjectPresence(u2Scaled)) {
+                    fusedAlpha = u2Scaled
+                    hasAnySubject = true
+                    engineLabel = "U2Net Object Fallback"
+                }
+            }
+        }
+
+        // Seal interior holes on the compact <= 320px mask (zero timeout risk!)
+        if (hasAnySubject) {
+            fillInteriorSubjectHoles(fusedAlpha, fw, fh)
+        } else if (allowTapObject) {
+            // Salient non-human fallback anchored cleanly on explicit focus point
+            val geoW = fw.coerceIn(120, 256)
+            val geoH = fh.coerceIn(90, 256)
             val geoBmp = Bitmap.createScaledBitmap(analysisBitmap, geoW, geoH, true)
             val geoPix = IntArray(geoW * geoH)
             geoBmp.getPixels(geoPix, 0, geoW, 0, 0, geoW, geoH)
@@ -337,15 +344,15 @@ class PortraitSegmentationEngine(
                 focusNormY = focusNormY,
                 focusGain = focusGain,
             )
-            val upscaled = bilinearUpscale(geoMask, geoW, geoH, w, h)
-            upscaled.copyInto(fusedAlpha)
-            fillInteriorSubjectHoles(fusedAlpha, w, h)
+            fusedAlpha = bilinearUpscale(geoMask, geoW, geoH, fw, fh)
+            fillInteriorSubjectHoles(fusedAlpha, fw, fh)
+            engineLabel = "Geodesic Focus"
         }
 
         SegmentationMaskData(
             alpha = fusedAlpha,
-            width = w,
-            height = h,
+            width = fw,
+            height = fh,
             hairAlpha = fusedHair,
             engineLabel = engineLabel,
             isHumanDetected = isHuman,
@@ -556,34 +563,45 @@ class PortraitSegmentationEngine(
     }
 
     private suspend fun tryGmsSubjectSegmentation(bitmap: Bitmap): FloatMask2D? {
+        val cached = gmsModuleAvailableCache
+        if (cached == false) return null
         val ctx = context ?: return null
         val gmsReady = runCatching {
             GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ctx) == ConnectionResult.SUCCESS
         }.getOrDefault(false)
-        if (!gmsReady) return null
+        if (!gmsReady) {
+            gmsModuleAvailableCache = false
+            return null
+        }
 
-        val moduleReady = withTimeoutOrNull(350L) {
-            suspendCancellableCoroutine { cont ->
-                runCatching {
-                    val installClient = ModuleInstall.getClient(ctx)
-                    installClient.areModulesAvailable(gmsSubjectSegmenter)
-                        .addOnSuccessListener { resp ->
-                            if (!resp.areModulesAvailable() && !gmsModuleInstallTriggered) {
-                                gmsModuleInstallTriggered = true
-                                runCatching {
-                                    installClient.deferredInstall(gmsSubjectSegmenter)
+        val moduleReady = if (cached == true) {
+            true
+        } else {
+            val probed = withTimeoutOrNull(300L) {
+                suspendCancellableCoroutine { cont ->
+                    runCatching {
+                        val installClient = ModuleInstall.getClient(ctx)
+                        installClient.areModulesAvailable(gmsSubjectSegmenter)
+                            .addOnSuccessListener { resp ->
+                                if (!resp.areModulesAvailable() && !gmsModuleInstallTriggered) {
+                                    gmsModuleInstallTriggered = true
+                                    runCatching {
+                                        installClient.deferredInstall(gmsSubjectSegmenter)
+                                    }
                                 }
+                                if (cont.isActive) cont.resume(resp.areModulesAvailable())
                             }
-                            if (cont.isActive) cont.resume(resp.areModulesAvailable())
-                        }
-                        .addOnFailureListener {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                }.onFailure {
-                    if (cont.isActive) cont.resume(false)
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(false)
+                    }
                 }
-            }
-        } ?: false
+            } ?: false
+            gmsModuleAvailableCache = probed
+            probed
+        }
         if (!moduleReady) return null
 
         return withTimeoutOrNull(1800L) {
@@ -645,14 +663,27 @@ class PortraitSegmentationEngine(
         var hits = 0
         var strong = 0
         for (v in mask) {
-            if (v >= 0.52f) hits++
-            if (v >= 0.84f) strong++
+            if (v >= 0.50f) hits++
+            if (v >= 0.80f) strong++
         }
         val n = mask.size.coerceAtLeast(1)
         val cov = hits.toFloat() / n
         val core = strong.toFloat() / n
         val purity = strong.toFloat() / hits.coerceAtLeast(1)
-        return cov in 0.035f..0.88f && core >= 0.018f && purity >= 0.30f
+        return cov in 0.025f..0.90f && core >= 0.012f && purity >= 0.24f
+    }
+
+    private fun hasSalientSubjectPresence(mask: FloatArray): Boolean {
+        var hits = 0
+        var strong = 0
+        for (v in mask) {
+            if (v >= 0.52f) hits++
+            if (v >= 0.82f) strong++
+        }
+        val n = mask.size.coerceAtLeast(1)
+        val cov = hits.toFloat() / n
+        val core = strong.toFloat() / n
+        return cov in 0.035f..0.86f && core >= 0.015f
     }
 
     fun close() {

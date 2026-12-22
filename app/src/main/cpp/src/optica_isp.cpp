@@ -109,17 +109,20 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
         0.32f
     );
 
-    // Precompute linear-light filmic tone LUT (4097 entries)
+    // Precompute normalized linear-light filmic tone LUT (4097 entries)
+    // Dividing by filmic_curve(1.04) restores bright sparkling whites instead of dulling highlights at 0.778!
+    const float white_point = std::max(0.10f, filmic_curve(1.04f, adapt_hi));
+    const float inv_wp = 1.0f / white_point;
     std::vector<float> tone_lut(4097);
     for (int i = 0; i <= 4096; ++i) {
         const float x = static_cast<float>(i) / 4096.0f;
         // Shadow toe recovery without lifting pure black noise floor
-        const float lifted = x + adapt_shadow * x * std::pow(1.0f - x, 2.2f) * 2.6f;
-        // Filmic highlight shoulder
-        const float mapped = filmic_curve(lifted * 1.04f, adapt_hi);
-        // Gentle S-curve midtone snap
+        const float lifted = x + adapt_shadow * x * std::pow(1.0f - x, 2.0f) * 2.4f;
+        // White-point-normalized filmic shoulder (preserves bright skies & crisp highlights)
+        const float mapped = optica::clamp01(filmic_curve(lifted * 1.04f, adapt_hi) * inv_wp);
+        // Gentle S-curve midtone snap for Leica/GCam dimensional depth
         const float s = mapped * mapped * (3.0f - 2.0f * mapped);
-        const float sw = 0.16f * optica::clamp01((mapped - 0.10f) / 0.38f);
+        const float sw = 0.18f * optica::clamp01((mapped - 0.08f) / 0.36f);
         tone_lut[i] = optica::clamp01(mapped * (1.0f - sw) + s * sw);
     }
 
