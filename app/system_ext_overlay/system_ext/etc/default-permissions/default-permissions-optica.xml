@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Pre-grants runtime camera and audio permissions for Optica Halcyon.
+    fixed="false" lets the user revoke them later in Android Settings if desired.
+-->
+<exceptions>
+    <exception package="org.lineageos.aperture">
+        <permission name="android.permission.CAMERA" fixed="false" />
+        <permission name="android.permission.RECORD_AUDIO" fixed="false" />
+    </exception>
+</exceptions>

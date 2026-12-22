@@ -245,11 +245,19 @@ class TucanaCameraController(
     }
 
     fun discoverCameras(): Pair<List<CameraNodeInfo>, List<SessionLogEntry>> {
+        TucanaProfileManager.init(context)
         val (primary, primaryLogs) = discoverPrimaryCameras()
         val (extra, extraLogs) = discoverRemainingCameras(primary.map { it.id }.toSet())
         val all = (primary + extra).sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
-        probeHalCapabilities(all)
-        return all to (primaryLogs + extraLogs)
+        val caps = probeHalCapabilities(all)
+        val hasSysCam = TucanaHalBridge.hasSystemCameraPermission(context)
+        val runtimeLog = logEntry(
+            "-",
+            LogLevel.INFO,
+            "Optica System: isSystem=${caps.isSystemApp}, SYSTEM_CAMERA=$hasSysCam, " +
+                "libs=${OpticaNativeEngine.loadedLibs.size}/10 (${OpticaNativeEngine.loadedLibs.joinToString(",")})",
+        )
+        return all to (listOf(runtimeLog) + primaryLogs + extraLogs)
     }
 
     fun probeHalCapabilities(allCameras: List<CameraNodeInfo>): TucanaHalCapabilities {
@@ -1895,6 +1903,8 @@ class TucanaCameraController(
                                     source = baseProcessed,
                                     isFront = grab.isFront,
                                     applyVignette = false,
+                                    lensId = grab.nodeId,
+                                    sensorProfile = TucanaProfileManager.profileForLens(grab.nodeId),
                                 )
                                 if (mastered !== baseProcessed) {
                                     baseProcessed.recycle()
@@ -1918,6 +1928,8 @@ class TucanaCameraController(
                                 val gcamRes = GcamPortraitPostProcessor.process(
                                     source = baseProcessed,
                                     isFront = grab.isFront,
+                                    lensId = grab.nodeId,
+                                    sensorProfile = TucanaProfileManager.profileForLens(grab.nodeId),
                                 )
                                 if (gcamRes !== baseProcessed) baseProcessed.recycle()
                                 gcamRes
@@ -2599,6 +2611,8 @@ class TucanaCameraController(
                         source = hdrBitmap,
                         isFront = node.facing == CameraFacingKind.FRONT,
                         applyVignette = false,
+                        lensId = node.id,
+                        sensorProfile = TucanaProfileManager.profileForLens(node.id),
                     )
                     if (masteredHdr !== hdrBitmap) {
                         hdrBitmap.recycle()
@@ -2625,6 +2639,8 @@ class TucanaCameraController(
                     val gcamBmp = GcamPortraitPostProcessor.process(
                         source = hdrBitmap,
                         isFront = node.facing == CameraFacingKind.FRONT,
+                        lensId = node.id,
+                        sensorProfile = TucanaProfileManager.profileForLens(node.id),
                     )
                     if (gcamBmp !== hdrBitmap) {
                         hdrBitmap.recycle()

@@ -71,3 +71,43 @@ target_link_libraries(optica_flow PRIVATE
     ${LOG_LIB}
     ${JNIGRAPHICS_LIB}
 )
+
+# 7. Linear-light Mini-ISP mastering engine (per-sensor Tucana calibration + NEON)
+add_library(optica_isp SHARED
+    src/optica_isp.cpp
+)
+target_link_libraries(optica_isp PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 8. 33x33x33 3D LUT trilinear color grading engine (10 editorial looks + zero banding)
+add_library(optica_lut3d SHARED
+    src/optica_lut3d.cpp
+)
+target_link_libraries(optica_lut3d PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 9. Ghost-rejected linear-light multi-frame HDR+ fusion engine
+add_library(optica_hdr SHARED
+    src/optica_hdr.cpp
+)
+target_link_libraries(optica_hdr PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 10. Edge-preserving YCbCr bilateral chroma/luma denoise engine
+add_library(optica_denoise SHARED
+    src/optica_denoise.cpp
+)
+target_link_libraries(optica_denoise PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)

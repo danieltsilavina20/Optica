@@ -3,13 +3,17 @@ package com.example.camera
 import android.graphics.Bitmap
 
 /**
- * JNI bridge to the 6 modular C++20 / ARM64 NEON computational photography libraries:
- * - liboptica_core.so   : NEON linear LUTs, parallel worker pool, guided filter
- * - liboptica_detail.so : Edge-directed deconvolution & chromatic aberration suppression
- * - liboptica_bokeh.so  : Foreground-excluded optical CoC bokeh (zero halo / zero fog)
- * - liboptica_mfsr.so   : Multi-frame sub-pixel super-resolution (108 MP)
- * - liboptica_night.so  : Pyramidal tile alignment + frequency-weighted Night fusion
- * - liboptica_flow.so   : Real-time inter-lens optical alignment & photometric matching
+ * JNI bridge to the 10 modular C++20 / ARM64 NEON computational photography libraries:
+ * - liboptica_core.so    : NEON linear LUTs, parallel worker pool, guided filter
+ * - liboptica_detail.so  : Edge-directed deconvolution & chromatic aberration suppression
+ * - liboptica_bokeh.so   : Foreground-excluded optical CoC bokeh (zero halo / zero fog)
+ * - liboptica_mfsr.so    : Multi-frame sub-pixel super-resolution (108 MP)
+ * - liboptica_night.so   : Pyramidal tile alignment + frequency-weighted Night fusion
+ * - liboptica_flow.so    : Real-time inter-lens optical alignment & photometric matching
+ * - liboptica_isp.so     : Per-sensor calibrated linear-light mini-ISP mastering
+ * - liboptica_lut3d.so   : 33x33x33 trilinear 3D LUT editorial photo effects
+ * - liboptica_hdr.so     : Linear-light multi-frame ghost-rejected HDR+ fusion
+ * - liboptica_denoise.so : Edge-preserving YCbCr chroma + shadow-gated luma denoise
  *
  * Gracefully reports availability so JVM unit tests and non-NDK builds never crash.
  */
@@ -22,6 +26,10 @@ object OpticaNativeEngine {
         "optica_mfsr",
         "optica_night",
         "optica_flow",
+        "optica_isp",
+        "optica_lut3d",
+        "optica_hdr",
+        "optica_denoise",
     )
 
     val loadedLibs: List<String>
@@ -31,6 +39,10 @@ object OpticaNativeEngine {
     val isMfsrLoaded: Boolean
     val isNightLoaded: Boolean
     val isFlowLoaded: Boolean
+    val isIspLoaded: Boolean
+    val isLut3dLoaded: Boolean
+    val isHdrProLoaded: Boolean
+    val isDenoiseLoaded: Boolean
 
     init {
         val loaded = mutableListOf<String>()
@@ -52,6 +64,10 @@ object OpticaNativeEngine {
         isMfsrLoaded = loaded.contains("optica_mfsr")
         isNightLoaded = loaded.contains("optica_night")
         isFlowLoaded = loaded.contains("optica_flow")
+        isIspLoaded = loaded.contains("optica_isp")
+        isLut3dLoaded = loaded.contains("optica_lut3d")
+        isHdrProLoaded = loaded.contains("optica_hdr")
+        isDenoiseLoaded = loaded.contains("optica_denoise")
     }
 
     fun enhanceDetail(
@@ -311,6 +327,89 @@ object OpticaNativeEngine {
         }.getOrDefault(false)
     }
 
+    fun getIspVersion(): Int = if (isIspLoaded) {
+        runCatching { nativeGetIspVersion() }.getOrDefault(0)
+    } else {
+        0
+    }
+
+    fun applyIspMastering(
+        bitmap: Bitmap,
+        shadowLiftParam: Float,
+        highlightRecoverParam: Float,
+        sharpenParam: Float,
+        warmthParam: Float,
+        saturationParam: Float,
+        isFront: Boolean,
+        applyVignette: Boolean,
+    ): Boolean {
+        if (!isIspLoaded) return false
+        return runCatching {
+            nativeProcessIspMastering(
+                bitmap,
+                shadowLiftParam,
+                highlightRecoverParam,
+                sharpenParam,
+                warmthParam,
+                saturationParam,
+                isFront,
+                applyVignette,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun getLut3dVersion(): Int = if (isLut3dLoaded) {
+        runCatching { nativeGetLut3dVersion() }.getOrDefault(0)
+    } else {
+        0
+    }
+
+    fun applyPhotoEffectLut3d(bitmap: Bitmap, effectOrdinal: Int): Boolean {
+        if (!isLut3dLoaded || effectOrdinal <= 0) return false
+        return runCatching {
+            nativeApplyPhotoEffectLut3d(bitmap, effectOrdinal)
+        }.getOrDefault(false)
+    }
+
+    fun createHdrProSession(): Long = if (isHdrProLoaded) {
+        runCatching { nativeCreateHdrProSession() }.getOrDefault(-1L)
+    } else {
+        -1L
+    }
+
+    fun pushHdrProFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean {
+        if (!isHdrProLoaded || handle <= 0L) return false
+        return runCatching { nativePushHdrProFrame(handle, bitmap, evOffset) }.getOrDefault(false)
+    }
+
+    fun executeHdrProMerge(handle: Long, outBitmap: Bitmap): Boolean {
+        if (!isHdrProLoaded || handle <= 0L) return false
+        return runCatching { nativeExecuteHdrProMerge(handle, outBitmap) }.getOrDefault(false)
+    }
+
+    fun releaseHdrProSession(handle: Long) {
+        if (isHdrProLoaded && handle > 0L) {
+            runCatching { nativeReleaseHdrProSession(handle) }
+        }
+    }
+
+    fun getDenoiseVersion(): Int = if (isDenoiseLoaded) {
+        runCatching { nativeGetDenoiseVersion() }.getOrDefault(0)
+    } else {
+        0
+    }
+
+    fun applyChromaLumaDenoise(
+        bitmap: Bitmap,
+        chromaStrength: Float = 0.56f,
+        lumaStrength: Float = 0.14f,
+    ): Boolean {
+        if (!isDenoiseLoaded) return false
+        return runCatching {
+            nativeApplyChromaLumaDenoise(bitmap, chromaStrength, lumaStrength)
+        }.getOrDefault(false)
+    }
+
     private external fun nativeGetCoreVersion(): Int
 
     private external fun nativeEnhanceDetailBitmap(
@@ -404,5 +503,32 @@ object OpticaNativeEngine {
         prevBitmap: Bitmap,
         nextBitmap: Bitmap,
         outParams: FloatArray,
+    ): Boolean
+
+    private external fun nativeGetIspVersion(): Int
+    private external fun nativeProcessIspMastering(
+        bitmap: Bitmap,
+        shadowLiftParam: Float,
+        highlightRecoverParam: Float,
+        sharpenParam: Float,
+        warmthParam: Float,
+        saturationParam: Float,
+        isFront: Boolean,
+        applyVignette: Boolean,
+    ): Boolean
+
+    private external fun nativeGetLut3dVersion(): Int
+    private external fun nativeApplyPhotoEffectLut3d(bitmap: Bitmap, effectOrdinal: Int): Boolean
+
+    private external fun nativeCreateHdrProSession(): Long
+    private external fun nativePushHdrProFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean
+    private external fun nativeExecuteHdrProMerge(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeReleaseHdrProSession(handle: Long)
+
+    private external fun nativeGetDenoiseVersion(): Int
+    private external fun nativeApplyChromaLumaDenoise(
+        bitmap: Bitmap,
+        chromaStrength: Float,
+        lumaStrength: Float,
     ): Boolean
 }

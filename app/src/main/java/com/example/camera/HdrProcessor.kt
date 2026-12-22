@@ -104,6 +104,37 @@ object HdrProcessor {
             return applySingleFrameHdr(single)
         }
 
+        if (OpticaNativeEngine.isHdrProLoaded) {
+            val proHandle = OpticaNativeEngine.createHdrProSession()
+            if (proHandle > 0L) {
+                try {
+                    var pushed = 0
+                    for ((bmp, ev) in valid) {
+                        val rgbaBmp = if (bmp.config == Bitmap.Config.ARGB_8888) {
+                            bmp
+                        } else {
+                            bmp.copy(Bitmap.Config.ARGB_8888, false)
+                        }
+                        if (rgbaBmp != null) {
+                            if (OpticaNativeEngine.pushHdrProFrame(proHandle, rgbaBmp, ev)) {
+                                pushed++
+                            }
+                            if (rgbaBmp !== bmp) rgbaBmp.recycle()
+                        }
+                    }
+                    if (pushed > 0) {
+                        val outBmp = Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888)
+                        if (OpticaNativeEngine.executeHdrProMerge(proHandle, outBmp)) {
+                            return outBmp
+                        }
+                        outBmp.recycle()
+                    }
+                } finally {
+                    OpticaNativeEngine.releaseHdrProSession(proHandle)
+                }
+            }
+        }
+
         if (OpticaNativeEngine.isDetailLoaded) {
             val handle = OpticaNativeEngine.createHdrSession()
             if (handle > 0L) {

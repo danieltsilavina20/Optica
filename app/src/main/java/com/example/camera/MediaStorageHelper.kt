@@ -37,14 +37,14 @@ object MediaStorageHelper {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
             val extra = if (suffix.isNullOrBlank()) "" else "_$suffix"
-            val fileName = "OPTICA_ID${cameraId}_${safeBadge}${extra}_$timestamp.jpg"
+            val fileName = "IMG_${timestamp}_OPTICA_ID${cameraId}_${safeBadge}${extra}.jpg"
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Optica")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/OPTICA")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -64,11 +64,11 @@ object MediaStorageHelper {
                     throw t
                 }
             } else {
-                val picturesDir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                    "Optica",
+                val dcimDir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_DCIM),
+                    "OPTICA",
                 ).apply { mkdirs() }
-                val targetFile = File(picturesDir, fileName)
+                val targetFile = File(dcimDir, fileName)
                 targetFile.writeBytes(jpegBytes)
                 FileProvider.getUriForFile(
                     context,
@@ -91,7 +91,7 @@ object MediaStorageHelper {
         runCatching {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
-            val fileName = "OPTICA_ID${cameraId}_${safeBadge}_$timestamp.dng"
+            val fileName = "RAW_${timestamp}_OPTICA_ID${cameraId}_${safeBadge}.dng"
 
             val exifOrientation = when (((orientationDegrees % 360) + 360) % 360) {
                 90 -> android.media.ExifInterface.ORIENTATION_ROTATE_90
@@ -105,7 +105,7 @@ object MediaStorageHelper {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Optica")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/OPTICA")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -128,11 +128,11 @@ object MediaStorageHelper {
                     throw t
                 }
             } else {
-                val picturesDir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                    "Optica",
+                val dcimDir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_DCIM),
+                    "OPTICA",
                 ).apply { mkdirs() }
-                val targetFile = File(picturesDir, fileName)
+                val targetFile = File(dcimDir, fileName)
                 targetFile.outputStream().use { out ->
                     DngCreator(characteristics, captureResult).use { dngCreator ->
                         dngCreator.setOrientation(exifOrientation)
@@ -151,7 +151,7 @@ object MediaStorageHelper {
     fun createTempVideoFile(context: Context, cameraId: String): File {
         val dir = File(context.cacheDir, "videos").apply { mkdirs() }
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        return File(dir, "OPTICA_VID_ID${cameraId}_$timestamp.mp4")
+        return File(dir, "VID_${timestamp}_OPTICA_ID${cameraId}.mp4")
     }
 
     suspend fun publishVideoToGallery(
@@ -166,7 +166,7 @@ object MediaStorageHelper {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Optica")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/OPTICA")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -189,11 +189,11 @@ object MediaStorageHelper {
                     throw t
                 }
             } else {
-                val moviesDir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-                    "Optica",
+                val dcimDir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_DCIM),
+                    "OPTICA",
                 ).apply { mkdirs() }
-                val dest = File(moviesDir, fileName)
+                val dest = File(dcimDir, fileName)
                 tempFile.copyTo(dest, overwrite = true)
                 tempFile.delete()
                 MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)

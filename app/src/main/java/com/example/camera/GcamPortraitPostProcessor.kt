@@ -23,9 +23,41 @@ object GcamPortraitPostProcessor {
         source: Bitmap,
         isFront: Boolean = false,
         applyVignette: Boolean = true,
+        lensId: String = if (isFront) "1" else "0",
+        sensorProfile: TucanaSensorProfile? = null,
     ): Bitmap {
         if (source.isRecycled || source.width < 16 || source.height < 16) return source
         return try {
+            val profile = sensorProfile ?: TucanaProfileManager.profileForLens(lensId)
+            if (OpticaNativeEngine.isIspLoaded) {
+                val work = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
+                    source
+                } else {
+                    source.copy(Bitmap.Config.ARGB_8888, true) ?: source
+                }
+                val ispOk = OpticaNativeEngine.applyIspMastering(
+                    bitmap = work,
+                    shadowLiftParam = profile.shadowLift,
+                    highlightRecoverParam = profile.highlightRecover,
+                    sharpenParam = profile.sharpenAmount,
+                    warmthParam = profile.warmth,
+                    saturationParam = profile.saturation,
+                    isFront = isFront,
+                    applyVignette = applyVignette,
+                )
+                if (ispOk) {
+                    if (OpticaNativeEngine.isDenoiseLoaded) {
+                        OpticaNativeEngine.applyChromaLumaDenoise(
+                            bitmap = work,
+                            chromaStrength = (profile.denoiseChroma * 0.62f).coerceIn(0.28f, 0.48f),
+                            lumaStrength = (profile.denoiseLuma * 0.30f).coerceIn(0.06f, 0.14f),
+                        )
+                    }
+                    return work
+                }
+                if (work !== source) work.recycle()
+            }
+
             val w = source.width
             val h = source.height
             val pixels = IntArray(w * h)

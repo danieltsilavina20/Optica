@@ -360,6 +360,12 @@ object PhotoEffects {
             source.copy(Bitmap.Config.ARGB_8888, true)
         }
 
+        if (OpticaNativeEngine.isLut3dLoaded &&
+            OpticaNativeEngine.applyPhotoEffectLut3d(work, effect.ordinal)
+        ) {
+            return work
+        }
+
         val cm = colorMatrixFor(effect) ?: return work
         val m = cm.array
 

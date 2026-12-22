@@ -1,0 +1,20 @@
+# À ajouter à la fin de config/system_ext_fs_config.txt dans MIO Kitchen
+# Format : <chemin> <uid> <gid> <mode>
+system_ext/priv-app/OpticaCamera 0 0 0755
+system_ext/priv-app/OpticaCamera/OpticaCamera.apk 0 0 0644
+system_ext/priv-app/OpticaCamera/lib 0 0 0755
+system_ext/priv-app/OpticaCamera/lib/arm64 0 0 0755
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_core.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_detail.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_bokeh.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_mfsr.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_night.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_flow.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_isp.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_lut3d.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_hdr.so 0 0 0644
+system_ext/priv-app/OpticaCamera/lib/arm64/liboptica_denoise.so 0 0 0644
+system_ext/etc/permissions/privapp-permissions-optica.xml 0 0 0644
+system_ext/etc/default-permissions/default-permissions-optica.xml 0 0 0644
+system_ext/etc/sysconfig/optica-hiddenapi-package-whitelist.xml 0 0 0644
+system_ext/etc/preferred-apps/optica-camera.xml 0 0 0644

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Optica Halcyon (package: org.lineageos.aperture)
+    Strict 1:1 priv-app permission allowlist — matches AndroidManifest.xml exactly
+    to prevent enforcing-mode bootloops (ro.control_privapp_permissions=enforce).
+-->
+<permissions>
+    <privapp-permissions package="org.lineageos.aperture">
+        <permission name="android.permission.SYSTEM_CAMERA" />
+    </privapp-permissions>
+</permissions>

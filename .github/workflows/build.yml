@@ -1,4 +1,4 @@
-name: Build Optica Standalone APK & Guide PDF
+name: Build Optica System ROM APK, Native Libs & MIO Kitchen Overlay
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Build Standalone APK & Reproduction PDF
+    name: Build Optica APK (10 ARM64 NEON Libs) & MIO Kitchen Kit
     runs-on: ubuntu-latest
 
     steps:
@@ -58,7 +58,10 @@ jobs:
           fi
 
           if [ ! -d "$SDK_DIR/ndk" ] || [ -z "$(ls -A "$SDK_DIR/ndk" 2>/dev/null)" ]; then
-            NDK_PKG=$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+            NDK_PKG=$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -oE 'ndk;27\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+            if [ -z "$NDK_PKG" ]; then
+              NDK_PKG=$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+            fi
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "${NDK_PKG:-ndk;27.0.12077973}"
           fi
 
@@ -97,14 +100,103 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Build Standalone APK with Native C++20/NEON Libraries
+      - name: Build Optica APK with all 10 Native C++20/NEON Libraries
         run: |
           ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Verify Native Libs & Assemble Ready-to-Paste MIO Kitchen Overlay
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_PATH"
+
+          EXPECTED_LIBS=(
+            "liboptica_core.so"
+            "liboptica_detail.so"
+            "liboptica_bokeh.so"
+            "liboptica_mfsr.so"
+            "liboptica_night.so"
+            "liboptica_flow.so"
+            "liboptica_isp.so"
+            "liboptica_lut3d.so"
+            "liboptica_hdr.so"
+            "liboptica_denoise.so"
+          )
+
+          STAGE_DIR="dist/Optica-MIO-Kitchen-Overlay"
+          LIB_OUT="$STAGE_DIR/system_ext/priv-app/OpticaCamera/lib/arm64"
+          rm -rf "$STAGE_DIR" dist/Optica-MIO-Kitchen-Overlay.zip
+          mkdir -p "$LIB_OUT"
+
+          # Copy XML metadata, fs_config, file_contexts and guide
+          cp -r app/system_ext_overlay/* "$STAGE_DIR/"
+          cp app/README_SYSTEM_ROM.md "$STAGE_DIR/README_SYSTEM_ROM.md"
+          rm -f "$STAGE_DIR/system_ext/priv-app/OpticaCamera/README_PLACE_APK_HERE.txt"
+
+          # Copy APK as OpticaCamera.apk
+          cp "$APK_PATH" "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
+
+          # Extract all 10 ARM64 native libraries from the APK
+          TMP_UNZIP="$(mktemp -d)"
+          trap 'rm -rf "$TMP_UNZIP"' EXIT
+          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" -d "$TMP_UNZIP"
+
+          test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
+
+          MISSING=0
+          {
+            echo "## Optica Halcyon 2.0 — Build Summary"
+            echo ""
+            echo "- **Package système** : \`org.lineageos.aperture\` (\`SYSTEM_CAMERA\`)"
+            echo "- **Sortie médias** : \`DCIM/OPTICA\`"
+            echo "- **APK size** : $(du -h "$APK_PATH" | cut -f1)"
+            echo ""
+            echo "### Bibliothèques natives C++20/ARM64 NEON vérifiées"
+            echo ""
+            echo "| Bibliothèque | Taille |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for lib in "${EXPECTED_LIBS[@]}"; do
+            SRC_SO="$TMP_UNZIP/lib/arm64-v8a/$lib"
+            if [ ! -s "$SRC_SO" ]; then
+              echo "ERROR: Missing native library inside APK: lib/arm64-v8a/$lib" >&2
+              MISSING=1
+            else
+              cp "$SRC_SO" "$LIB_OUT/$lib"
+              chmod 0644 "$LIB_OUT/$lib"
+              echo "| \`$lib\` | $(du -h "$LIB_OUT/$lib" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          if [ "$MISSING" -ne 0 ]; then
+            echo "Available .so files in APK:" >&2
+            ls -la "$TMP_UNZIP/lib/arm64-v8a" || true
+            exit 1
+          fi
+
+          chmod 0644 "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
+          (cd dist && zip -qr Optica-MIO-Kitchen-Overlay.zip Optica-MIO-Kitchen-Overlay)
+
+          {
+            echo ""
+            echo "### Artefacts publiés"
+            echo "- **Optica-MIO-Kitchen-Overlay** : ZIP prêt à copier-coller dans \`system_ext/\` (+ \`fs_config_optica.txt\`, \`file_contexts_optica.txt\`, \`README_SYSTEM_ROM.md\`)"
+            echo "- **Optica-Standalone-APK** : \`app-debug.apk\`"
+            echo "- **Optica-Guide-Reproduction-PDF** : \`OPTICA_GUIDE_REPRODUCTION.pdf\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate Reproduction Guide PDF
         run: |
           python3 scripts/generate_guide_pdf.py
           test -s docs/OPTICA_GUIDE_REPRODUCTION.pdf
+
+      - name: Upload MIO Kitchen System ROM Overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: Optica-MIO-Kitchen-Overlay
+          path: dist/Optica-MIO-Kitchen-Overlay.zip
+          if-no-files-found: error
 
       - name: Upload Standalone APK
         uses: actions/upload-artifact@v4

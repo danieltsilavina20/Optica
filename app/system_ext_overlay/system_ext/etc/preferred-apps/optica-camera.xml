@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Sets Optica Halcyon (org.lineageos.aperture/com.example.MainActivity) as the
+    default handler for camera & secure lockscreen camera intents.
+-->
+<preferred-activities>
+    <item name="org.lineageos.aperture/com.example.MainActivity">
+        <filter>
+            <action name="android.media.action.IMAGE_CAPTURE" />
+            <category name="android.intent.category.DEFAULT" />
+        </filter>
+    </item>
+    <item name="org.lineageos.aperture/com.example.MainActivity">
+        <filter>
+            <action name="android.media.action.STILL_IMAGE_CAMERA" />
+            <category name="android.intent.category.DEFAULT" />
+        </filter>
+    </item>
+    <item name="org.lineageos.aperture/com.example.MainActivity">
+        <filter>
+            <action name="android.media.action.STILL_IMAGE_CAMERA_SECURE" />
+            <category name="android.intent.category.DEFAULT" />
+        </filter>
+    </item>
+    <item name="org.lineageos.aperture/com.example.MainActivity">
+        <filter>
+            <action name="android.media.action.VIDEO_CAMERA" />
+            <category name="android.intent.category.DEFAULT" />
+        </filter>
+    </item>
+    <item name="org.lineageos.aperture/com.example.MainActivity">
+        <filter>
+            <action name="android.media.action.VIDEO_CAPTURE" />
+            <category name="android.intent.category.DEFAULT" />
+        </filter>
+    </item>
+</preferred-activities>

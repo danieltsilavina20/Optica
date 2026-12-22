@@ -1,0 +1,96 @@
+{
+  "device": "tucana",
+  "codename": "Xiaomi Mi Note 10 / CC9 Pro",
+  "soc": "Qualcomm Snapdragon 730G (SM7150-AB / Adreno 618)",
+  "outputFolder": "DCIM/OPTICA",
+  "systemPackage": "org.lineageos.aperture",
+  "version": "2.0-halcyon",
+  "sensors": {
+    "0": {
+      "label": "Wide 108MP (Samsung S5KHMX)",
+      "focalEquivMm": 25,
+      "shadowLift": 0.14,
+      "highlightRecover": 0.18,
+      "denoiseLuma": 0.30,
+      "denoiseChroma": 0.58,
+      "sharpenAmount": 0.38,
+      "warmth": 1.01,
+      "saturation": 1.03,
+      "bokehGain": 1.00
+    },
+    "1": {
+      "label": "Front 32MP (Samsung S5KGD1)",
+      "focalEquivMm": 24,
+      "shadowLift": 0.16,
+      "highlightRecover": 0.16,
+      "denoiseLuma": 0.38,
+      "denoiseChroma": 0.64,
+      "sharpenAmount": 0.28,
+      "warmth": 1.015,
+      "saturation": 1.00,
+      "bokehGain": 0.92
+    },
+    "2": {
+      "label": "Tele 2x 12MP (Samsung S5K2L7)",
+      "focalEquivMm": 50,
+      "shadowLift": 0.13,
+      "highlightRecover": 0.16,
+      "denoiseLuma": 0.32,
+      "denoiseChroma": 0.56,
+      "sharpenAmount": 0.42,
+      "warmth": 1.008,
+      "saturation": 1.04,
+      "bokehGain": 1.18
+    },
+    "3": {
+      "label": "UltraWide 20MP (Sony IMX350)",
+      "focalEquivMm": 16,
+      "shadowLift": 0.15,
+      "highlightRecover": 0.19,
+      "denoiseLuma": 0.36,
+      "denoiseChroma": 0.66,
+      "sharpenAmount": 0.40,
+      "warmth": 0.995,
+      "saturation": 1.05,
+      "bokehGain": 0.80
+    },
+    "4": {
+      "label": "Macro 2MP (GC02M1)",
+      "focalEquivMm": 28,
+      "shadowLift": 0.18,
+      "highlightRecover": 0.14,
+      "denoiseLuma": 0.42,
+      "denoiseChroma": 0.72,
+      "sharpenAmount": 0.46,
+      "warmth": 1.00,
+      "saturation": 1.06,
+      "bokehGain": 1.05
+    },
+    "5": {
+      "label": "Tele 5x 5MP OIS (OV08A10)",
+      "focalEquivMm": 94,
+      "shadowLift": 0.14,
+      "highlightRecover": 0.17,
+      "denoiseLuma": 0.38,
+      "denoiseChroma": 0.68,
+      "sharpenAmount": 0.44,
+      "warmth": 1.004,
+      "saturation": 1.02,
+      "bokehGain": 1.24
+    }
+  },
+  "vendorHalHints": {
+    "satLogicalIds": ["6", "8", "10", "11"],
+    "dualBokehLogicalIds": ["7", "9"],
+    "preferredVendorPrefixes": [
+      "org.codeaurora.qcamera3",
+      "org.quic.camera",
+      "com.xiaomi",
+      "xiaomi.ai",
+      "xiaomi.smoothTransition",
+      "xiaomi.bokeh",
+      "xiaomi.hdr",
+      "xiaomi.supernight"
+    ]
+  }
+}

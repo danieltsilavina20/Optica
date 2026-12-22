@@ -34,6 +34,13 @@ object NightStackProcessor {
                     if (pushed > 0) {
                         val outBmp = Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888)
                         if (OpticaNativeEngine.executeNightMerge(handle, outBmp)) {
+                            if (OpticaNativeEngine.isDenoiseLoaded) {
+                                OpticaNativeEngine.applyChromaLumaDenoise(
+                                    bitmap = outBmp,
+                                    chromaStrength = 0.58f,
+                                    lumaStrength = 0.16f,
+                                )
+                            }
                             return outBmp
                         }
                         outBmp.recycle()
@@ -133,6 +140,13 @@ object NightStackProcessor {
 
         return Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888).apply {
             setPixels(tonedAndCrisp, 0, refW, 0, 0, refW, refH)
+            if (OpticaNativeEngine.isDenoiseLoaded) {
+                OpticaNativeEngine.applyChromaLumaDenoise(
+                    bitmap = this,
+                    chromaStrength = 0.58f,
+                    lumaStrength = 0.16f,
+                )
+            }
         }
     }
 

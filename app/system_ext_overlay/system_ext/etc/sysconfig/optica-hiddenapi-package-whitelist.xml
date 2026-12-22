@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Optica Halcyon system configuration:
+    - Power-save exemption so background photo saving/HDR+/Bokeh mastering never gets killed
+    - Hidden API exemption for consistent vendor Camera2 metadata discovery
+-->
+<config>
+    <allow-in-power-save package="org.lineageos.aperture" />
+    <hidden-api-whitelisted-app package="org.lineageos.aperture" />
+</config>

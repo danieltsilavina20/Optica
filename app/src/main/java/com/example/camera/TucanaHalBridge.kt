@@ -35,6 +35,11 @@ object TucanaHalBridge {
             (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
     }.getOrDefault(false)
 
+    fun hasSystemCameraPermission(context: Context): Boolean = runCatching {
+        context.checkSelfPermission("android.permission.SYSTEM_CAMERA") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
     fun classifyLogicalRole(node: CameraNodeInfo): LogicalHalRole? {
         if (!node.isLogicalMultiCamera && node.xiaomiCameraRole == null && (node.id.toIntOrNull() ?: 0) < 6) {
             return null

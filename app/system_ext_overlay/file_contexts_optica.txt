@@ -1,0 +1,7 @@
+# À ajouter à la fin de config/system_ext_file_contexts.txt dans MIO Kitchen
+# Format : <regex_chemin> <contexte_SELinux>
+/system_ext/priv-app/OpticaCamera(/.*)? u:object_r:system_file:s0
+/system_ext/etc/permissions/privapp-permissions-optica\.xml u:object_r:system_file:s0
+/system_ext/etc/default-permissions/default-permissions-optica\.xml u:object_r:system_file:s0
+/system_ext/etc/sysconfig/optica-hiddenapi-package-whitelist\.xml u:object_r:system_file:s0
+/system_ext/etc/preferred-apps/optica-camera\.xml u:object_r:system_file:s0
