@@ -253,8 +253,9 @@ void build_local_luma_map_ds4(
 // Natural Filmic S-curve: slope 1.0 near zero preserves true blacks, smooth shoulder compresses extended HDR highlights
 inline float hdr_filmic_tonemap(float x) {
     if (x <= 0.0f) return 0.0f;
-    const float num = x * (2.15f * x + 0.42f);
-    const float den = x * (2.15f * x + 0.64f) + 0.42f;
+    // Asymptotic filmic shoulder: luminous white at 1.0 (0.864) with monotonic HDR headroom through 4.0+ (0.983)
+    const float num = x * (2.85f * x + 0.46f);
+    const float den = x * (2.85f * x + 0.56f) + 0.42f;
     return optica::clamp01(num / den);
 }
 
@@ -279,8 +280,8 @@ void tone_map_linear_hdr_rgba(
     build_local_luma_map_ds4(lin_luma.data(), width, height, local_luma);
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    const float shadow_lift_gain = is_multi_frame ? 0.30f : 0.22f;
-    const float highlight_pull_gain = is_multi_frame ? 0.26f : 0.16f;
+    const float shadow_lift_gain = is_multi_frame ? 0.24f : 0.18f;
+    const float highlight_pull_gain = is_multi_frame ? 0.26f : 0.18f;
 
     optica::parallel_for(0, height, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
@@ -296,9 +297,9 @@ void tone_map_linear_hdr_rgba(
                 const float lum = lin_luma[i];
                 const float loc = local_luma[i];
 
-                // Rich-black anchored gentle shadow recovery (preserves deep contrast without muddy grey haze)
-                const float shadow_zone = (1.0f - optica::smoothstep(0.025f, 0.22f, loc)) *
-                    optica::smoothstep(0.012f, 0.055f, lum);
+                // Rich-black anchored shadow recovery (preserves deep contrast & suppresses noise amplification)
+                const float shadow_zone = (1.0f - optica::smoothstep(0.03f, 0.22f, loc)) *
+                    optica::smoothstep(0.02f, 0.08f, lum);
                 const float shadow_mult = 1.0f + shadow_zone * shadow_lift_gain;
 
                 // Natural highlight shoulder pull when local illumination is intense
@@ -306,22 +307,24 @@ void tone_map_linear_hdr_rgba(
                 const float hi_mult = 1.0f - hi_zone * highlight_pull_gain;
 
                 // Subtle organic tonal micro-contrast around guided local luminance
-                const float detail_ratio = std::clamp((lum + 0.06f) / (loc + 0.06f), 0.86f, 1.18f);
-                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * 0.11f;
+                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.88f, 1.15f);
+                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * 0.09f;
 
                 const float exposure_gain = shadow_mult * hi_mult * local_contrast;
                 const float adapted_lum = std::max(1e-5f, lum * exposure_gain);
                 const float mapped_lum = is_multi_frame
                     ? hdr_filmic_tonemap(adapted_lum)
-                    : optica::clamp01((adapted_lum * (1.65f * adapted_lum + 0.56f)) / (adapted_lum * (1.65f * adapted_lum + 0.68f) + 0.56f));
+                    : optica::clamp01((adapted_lum * (2.35f * adapted_lum + 0.52f)) / (adapted_lum * (2.35f * adapted_lum + 0.60f) + 0.46f));
 
                 const float lum_scale = mapped_lum / std::max(1e-5f, lum);
                 float out_r = r * lum_scale;
                 float out_g = g * lum_scale;
                 float out_b = b * lum_scale;
 
-                // Photographic color fidelity with natural highlight desaturation roll-off
-                const float sat_gain = (is_multi_frame ? 1.04f : 1.03f) * (1.0f - 0.22f * optica::smoothstep(0.66f, 1.0f, mapped_lum));
+                // Photographic color fidelity: natural linear-light saturation with shadow & highlight roll-off
+                const float hi_desat = 1.0f - 0.28f * optica::smoothstep(0.62f, 1.0f, mapped_lum);
+                const float sh_desat = 0.86f + 0.14f * optica::smoothstep(0.02f, 0.22f, mapped_lum);
+                const float sat_gain = (is_multi_frame ? 0.93f : 0.94f) * hi_desat * sh_desat;
                 out_r = optica::clamp01(mapped_lum + (out_r - mapped_lum) * sat_gain);
                 out_g = optica::clamp01(mapped_lum + (out_g - mapped_lum) * sat_gain);
                 out_b = optica::clamp01(mapped_lum + (out_b - mapped_lum) * sat_gain);
@@ -433,8 +436,10 @@ void optica_detail_enhance_rgba(
 
                 const float high_freq = l_center - l_blur;
                 const float abs_hf = std::abs(high_freq);
-                if (amount > 0.01f && abs_hf > 2.8f) {
-                    const float edge_mask = std::clamp((abs_hf - 2.8f) / 14.0f, 0.0f, 1.0f);
+                // Shadow-adaptive noise coring: crisp edges in light, zero grain amplification in darks
+                const float coring = (l_center < 42.0f) ? 5.2f : ((l_center < 96.0f) ? 3.5f : 2.6f);
+                if (amount > 0.01f && abs_hf > coring) {
+                    const float edge_mask = std::clamp((abs_hf - coring) / 14.0f, 0.0f, 1.0f);
                     const float delta = std::clamp(high_freq * amount * edge_mask, -22.0f, 22.0f);
                     r = static_cast<int>(std::lround(r + delta));
                     g = static_cast<int>(std::lround(g + delta));

@@ -136,6 +136,8 @@ fun CameraPreviewSurface(
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>? = null,
     trackedSubjectBox: SubjectBoxNorm? = null,
     subjectTrackingEnabled: Boolean = true,
+    detectedFaceBoxes: List<SubjectBoxNorm> = emptyList(),
+    faceDetectionEnabled: Boolean = false,
     portraitApertureFStop: Float = 2.8f,
     liveFocusDistanceNorm: Float = 0.5f,
     liveAfFocused: Boolean = true,
@@ -682,6 +684,14 @@ fun CameraPreviewSurface(
                 )
             }
 
+            if (faceDetectionEnabled && detectedFaceBoxes.isNotEmpty()) {
+                MultiFaceOverlay(
+                    faces = detectedFaceBoxes,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             AnimatedVisibility(
                 visible = flashVisible,
                 enter = fadeIn(),
@@ -907,6 +917,67 @@ private fun computeSubjectBoxFraction(mask: LivePortraitMaskFrame?): Pair<Float,
     val fracW = ((maxC - minC).toFloat() / cols.coerceAtLeast(1).toFloat()).coerceIn(0.28f, 0.72f)
     val fracH = ((maxR - minR).toFloat() / rows.coerceAtLeast(1).toFloat()).coerceIn(0.24f, 0.62f)
     return fracW to fracH
+}
+
+@Composable
+private fun MultiFaceOverlay(
+    faces: List<SubjectBoxNorm>,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val lineColor = Color(0xFFF3EFE8).copy(alpha = 0.86f)
+    val shadowColor = Color.Black.copy(alpha = 0.28f)
+    Canvas(modifier = modifier) {
+        val cw = size.width
+        val ch = size.height
+        if (cw <= 1f || ch <= 1f) return@Canvas
+        val strokeMain = 1.35.dp.toPx()
+        val strokeShadow = 2.6.dp.toPx()
+        val minBoxPx = 28.dp.toPx()
+
+        for (i in faces.indices) {
+            val f = faces[i]
+            val rawL = (f.left * cw).coerceIn(0f, cw)
+            val rawT = (f.top * ch).coerceIn(0f, ch)
+            val rawR = (f.right * cw).coerceIn(0f, cw)
+            val rawB = (f.bottom * ch).coerceIn(0f, ch)
+            val w = (rawR - rawL).coerceAtLeast(minBoxPx)
+            val h = (rawB - rawT).coerceAtLeast(minBoxPx)
+            val cx = (rawL + rawR) * 0.5f
+            val cy = (rawT + rawB) * 0.5f
+            val left = (cx - w * 0.5f).coerceIn(2f, (cw - w - 2f).coerceAtLeast(2f))
+            val top = (cy - h * 0.5f).coerceIn(2f, (ch - h - 2f).coerceAtLeast(2f))
+            val right = (left + w).coerceAtMost(cw - 2f)
+            val bottom = (top + h).coerceAtMost(ch - 2f)
+            val drawW = (right - left).coerceAtLeast(12f)
+            val drawH = (bottom - top).coerceAtLeast(12f)
+            val cornerR = (minOf(drawW, drawH) * 0.16f).coerceIn(6.dp.toPx(), 16.dp.toPx())
+            val arm = (minOf(drawW, drawH) * 0.22f).coerceIn(9.dp.toPx(), 24.dp.toPx())
+            val tint = if (i == 0 && faces.size > 1) accentColor.copy(alpha = 0.88f) else lineColor
+            val arcSize = Size(cornerR * 2f, cornerR * 2f)
+
+            fun drawCorner(startAngle: Float, ax: Float, ay: Float, l1s: Offset, l1e: Offset, l2s: Offset, l2e: Offset) {
+                drawArc(shadowColor, startAngle, 90f, false, Offset(ax, ay), arcSize, style = Stroke(strokeShadow, cap = StrokeCap.Round))
+                drawLine(shadowColor, l1s, l1e, strokeWidth = strokeShadow, cap = StrokeCap.Round)
+                drawLine(shadowColor, l2s, l2e, strokeWidth = strokeShadow, cap = StrokeCap.Round)
+                drawArc(tint, startAngle, 90f, false, Offset(ax, ay), arcSize, style = Stroke(strokeMain, cap = StrokeCap.Round))
+                drawLine(tint, l1s, l1e, strokeWidth = strokeMain, cap = StrokeCap.Round)
+                drawLine(tint, l2s, l2e, strokeWidth = strokeMain, cap = StrokeCap.Round)
+            }
+
+            // Whisper-soft interior wash + delicate corner brackets
+            drawRoundRect(
+                color = tint.copy(alpha = 0.03f),
+                topLeft = Offset(left, top),
+                size = Size(drawW, drawH),
+                cornerRadius = CornerRadius(cornerR, cornerR),
+            )
+            drawCorner(180f, left, top, Offset(left + cornerR, top), Offset(left + cornerR + arm, top), Offset(left, top + cornerR), Offset(left, top + cornerR + arm))
+            drawCorner(270f, right - cornerR * 2f, top, Offset(right - cornerR - arm, top), Offset(right - cornerR, top), Offset(right, top + cornerR), Offset(right, top + cornerR + arm))
+            drawCorner(90f, left, bottom - cornerR * 2f, Offset(left + cornerR, bottom), Offset(left + cornerR + arm, bottom), Offset(left, bottom - cornerR - arm), Offset(left, bottom - cornerR))
+            drawCorner(0f, right - cornerR * 2f, bottom - cornerR * 2f, Offset(right - cornerR - arm, bottom), Offset(right - cornerR, bottom), Offset(right, bottom - cornerR - arm), Offset(right, bottom - cornerR))
+        }
+    }
 }
 
 @Composable

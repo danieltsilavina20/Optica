@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
+import com.example.camera.model.SubjectBoxNorm
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -205,6 +206,35 @@ class AiCamAnalyzer {
             currentStable
         }
         return stabilize(raw)
+    }
+
+    /**
+     * Lightweight ML Kit multi-face fallback returning ALL detected faces (no count cap)
+     * in normalized upright coordinates [0..1] when hardware STATISTICS_FACES is unavailable.
+     */
+    suspend fun detectAllFaceBoxes(bitmap: Bitmap): List<SubjectBoxNorm> {
+        if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return emptyList()
+        val detector = getFaceDetector() ?: return emptyList()
+        return try {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val faces = awaitFaces(detector, image)
+            val w = bitmap.width.toFloat().coerceAtLeast(1f)
+            val h = bitmap.height.toFloat().coerceAtLeast(1f)
+            faces.mapNotNull { face ->
+                val b = face.boundingBox
+                val l = (b.left / w).coerceIn(0f, 1f)
+                val t = (b.top / h).coerceIn(0f, 1f)
+                val r = (b.right / w).coerceIn(0f, 1f)
+                val bot = (b.bottom / h).coerceIn(0f, 1f)
+                if (r - l >= 0.025f && bot - t >= 0.025f) {
+                    SubjectBoxNorm(left = l, top = t, right = r, bottom = bot, isFace = true)
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     private fun computePixelMetrics(bitmap: Bitmap): AiScenePixelMetrics {
@@ -560,6 +590,13 @@ class AiCamAnalyzer {
             val pixelLandscapeDetected = pixelMetrics != null &&
                 ((pixelMetrics.skyBlueRatio >= 0.24f || pixelMetrics.greenFoliageRatio >= 0.28f) && landscapeConf >= 0.35f ||
                     (pixelMetrics.skyBlueRatio >= 0.36f && pixelMetrics.greenFoliageRatio >= 0.16f && (focusDiopters ?: 0f) < 1.2f))
+            val pixelBacklitDynamicRange = pixelMetrics != null &&
+                pixelMetrics.dynamicRangeSpan >= 0.72f &&
+                (pixelMetrics.skyBlueRatio >= 0.18f || pixelMetrics.warmSunsetScore >= 0.28f)
+            val pixelDetailArch = pixelMetrics != null &&
+                archConf >= 0.42f &&
+                pixelMetrics.centerFocusSharpness >= 0.56f &&
+                pixelMetrics.dynamicRangeSpan >= 0.42f
 
             val (scene, sceneConf) = when {
                 hasHumanPresence && isLowLight ->
@@ -578,10 +615,10 @@ class AiCamAnalyzer {
                     AiCamScene.FOOD to foodConf
                 isLowLight ->
                     AiCamScene.NIGHT to maxOf(0.82f, nightLabelConf)
-                archConf >= 0.54f && archConf >= landscapeConf ->
-                    AiCamScene.ARCHITECTURE to archConf
-                landscapeConf >= 0.52f || pixelLandscapeDetected ->
-                    AiCamScene.LANDSCAPE to maxOf(landscapeConf, if (pixelLandscapeDetected) 0.78f else 0f)
+                (archConf >= 0.54f && archConf >= landscapeConf) || pixelDetailArch ->
+                    AiCamScene.ARCHITECTURE to maxOf(archConf, if (pixelDetailArch) 0.76f else 0f)
+                landscapeConf >= 0.52f || pixelLandscapeDetected || pixelBacklitDynamicRange ->
+                    AiCamScene.LANDSCAPE to maxOf(landscapeConf, if (pixelLandscapeDetected) 0.78f else if (pixelBacklitDynamicRange) 0.75f else 0f)
                 else -> {
                     val proConf = if (pixelMetrics != null) {
                         (0.70f + pixelMetrics.centerFocusSharpness * 0.12f + pixelMetrics.dynamicRangeSpan * 0.08f).coerceIn(0.68f, 0.90f)

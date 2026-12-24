@@ -489,7 +489,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture(uSharpTex, vUv).rgb;
             float fg0 = texture(uMaskTex, vUv).r;
-            float bgW0 = 1.0 - smoothstep(0.22, 0.68, fg0);
+            float bgW0 = 1.0 - smoothstep(0.14, 0.58, fg0);
             if (bgW0 >= 0.96) {
                 fragColor = vec4(c0, 1.0);
                 return;
@@ -500,19 +500,19 @@ object StillBokehGLRenderer {
                 float ang = float(i) * 0.78539816;
                 vec2 dir = vec2(cos(ang), sin(ang));
                 vec2 uv1 = clamp(vUv + dir * uTexelStep * 2.5, vec2(0.001), vec2(0.999));
-                float w1 = 1.0 - smoothstep(0.22, 0.68, texture(uMaskTex, uv1).r);
+                float w1 = 1.0 - smoothstep(0.14, 0.58, texture(uMaskTex, uv1).r);
                 if (w1 > 0.02) {
                     sumLin += toLinear(texture(uSharpTex, uv1).rgb) * w1;
                     sumW += w1;
                 }
                 vec2 uv2 = clamp(vUv + dir * uTexelStep * 7.0, vec2(0.001), vec2(0.999));
-                float w2 = (1.0 - smoothstep(0.22, 0.68, texture(uMaskTex, uv2).r)) * 0.72;
+                float w2 = (1.0 - smoothstep(0.14, 0.58, texture(uMaskTex, uv2).r)) * 0.72;
                 if (w2 > 0.02) {
                     sumLin += toLinear(texture(uSharpTex, uv2).rgb) * w2;
                     sumW += w2;
                 }
                 vec2 uv3 = clamp(vUv + dir * uTexelStep * 16.0, vec2(0.001), vec2(0.999));
-                float w3 = (1.0 - smoothstep(0.22, 0.68, texture(uMaskTex, uv3).r)) * 0.40;
+                float w3 = (1.0 - smoothstep(0.14, 0.58, texture(uMaskTex, uv3).r)) * 0.40;
                 if (w3 > 0.02) {
                     sumLin += toLinear(texture(uSharpTex, uv3).rgb) * w3;
                     sumW += w3;
@@ -539,7 +539,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture2D(uSharpTex, vUv).rgb;
             float fg0 = texture2D(uMaskTex, vUv).r;
-            float bgW0 = 1.0 - smoothstep(0.22, 0.68, fg0);
+            float bgW0 = 1.0 - smoothstep(0.14, 0.58, fg0);
             if (bgW0 >= 0.96) {
                 gl_FragColor = vec4(c0, 1.0);
                 return;
@@ -550,19 +550,19 @@ object StillBokehGLRenderer {
                 float ang = float(i) * 0.78539816;
                 vec2 dir = vec2(cos(ang), sin(ang));
                 vec2 uv1 = clamp(vUv + dir * uTexelStep * 2.5, vec2(0.001), vec2(0.999));
-                float w1 = 1.0 - smoothstep(0.22, 0.68, texture2D(uMaskTex, uv1).r);
+                float w1 = 1.0 - smoothstep(0.14, 0.58, texture2D(uMaskTex, uv1).r);
                 if (w1 > 0.02) {
                     sumLin += toLinear(texture2D(uSharpTex, uv1).rgb) * w1;
                     sumW += w1;
                 }
                 vec2 uv2 = clamp(vUv + dir * uTexelStep * 7.0, vec2(0.001), vec2(0.999));
-                float w2 = (1.0 - smoothstep(0.22, 0.68, texture2D(uMaskTex, uv2).r)) * 0.72;
+                float w2 = (1.0 - smoothstep(0.14, 0.58, texture2D(uMaskTex, uv2).r)) * 0.72;
                 if (w2 > 0.02) {
                     sumLin += toLinear(texture2D(uSharpTex, uv2).rgb) * w2;
                     sumW += w2;
                 }
                 vec2 uv3 = clamp(vUv + dir * uTexelStep * 16.0, vec2(0.001), vec2(0.999));
-                float w3 = (1.0 - smoothstep(0.22, 0.68, texture2D(uMaskTex, uv3).r)) * 0.40;
+                float w3 = (1.0 - smoothstep(0.14, 0.58, texture2D(uMaskTex, uv3).r)) * 0.40;
                 if (w3 > 0.02) {
                     sumLin += toLinear(texture2D(uSharpTex, uv3).rgb) * w3;
                     sumW += w3;

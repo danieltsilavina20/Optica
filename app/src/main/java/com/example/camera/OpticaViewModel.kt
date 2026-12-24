@@ -327,6 +327,9 @@ class OpticaViewModel(
     private val _trackedSubjectBox = MutableStateFlow<SubjectBoxNorm?>(null)
     val trackedSubjectBox: StateFlow<SubjectBoxNorm?> = _trackedSubjectBox.asStateFlow()
 
+    private val _detectedFaceBoxes = MutableStateFlow<List<SubjectBoxNorm>>(emptyList())
+    val detectedFaceBoxes: StateFlow<List<SubjectBoxNorm>> = _detectedFaceBoxes.asStateFlow()
+
     private var currentSurfaceHandle: PreviewSurfaceHandle? = null
     private var currentDisplayRotation: Int = Surface.ROTATION_0
     private var isForegroundResumed: Boolean = true
@@ -366,6 +369,7 @@ class OpticaViewModel(
                 }
                 controller.updatePortraitAperture(loaded.portraitApertureFStop)
                 controller.updateSubjectTrackingEnabled(loaded.subjectTrackingEnabled)
+                controller.updateFaceDetectionEnabled(loaded.faceDetectionEnabled)
                 controller.updateMirrorSelfie(loaded.mirrorSelfie)
                 if (!loaded.effectsEnabled) {
                     controller.updatePhotoEffect(OpticaPhotoEffect.ORIGINAL)
@@ -1067,6 +1071,7 @@ class OpticaViewModel(
             initialZoomRatio = pendingInitialSensorZoom,
             portraitApertureFStop = stateSnapshot.userSettings.portraitApertureFStop,
             subjectTrackingEnabled = stateSnapshot.userSettings.subjectTrackingEnabled,
+            faceDetectionEnabled = stateSnapshot.userSettings.faceDetectionEnabled,
         )
 
         openJob?.cancel()
@@ -1082,6 +1087,7 @@ class OpticaViewModel(
             }
             closingBadgeJob?.cancel()
             _livePortraitMask.value = null
+            _detectedFaceBoxes.value = emptyList()
             _aiCamDetection.value = AiCamDetectionState()
             _uiState.update {
                 it.copy(
@@ -1121,6 +1127,13 @@ class OpticaViewModel(
                             _trackedSubjectBox.value = box
                         } else if (_trackedSubjectBox.value != null) {
                             _trackedSubjectBox.value = null
+                        }
+                    },
+                    onDetectedFaceBoxes = { faces ->
+                        if (_uiState.value.userSettings.faceDetectionEnabled) {
+                            _detectedFaceBoxes.value = faces
+                        } else if (_detectedFaceBoxes.value.isNotEmpty()) {
+                            _detectedFaceBoxes.value = emptyList()
                         }
                     },
                     onTelemetry = { telemetry ->
@@ -1671,6 +1684,19 @@ class OpticaViewModel(
         }
         viewModelScope.launch {
             userPrefsRepo.setSubjectTrackingEnabled(enabled)
+        }
+    }
+
+    fun setFaceDetectionEnabled(enabled: Boolean) {
+        if (!enabled) {
+            _detectedFaceBoxes.value = emptyList()
+        }
+        controller.updateFaceDetectionEnabled(enabled)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(faceDetectionEnabled = enabled))
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setFaceDetectionEnabled(enabled)
         }
     }
 

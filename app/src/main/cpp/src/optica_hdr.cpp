@@ -24,8 +24,9 @@ struct HdrProSession {
 
 inline float hdr_filmic(float x) {
     if (x <= 0.0f) return 0.0f;
-    const float num = x * (2.18f * x + 0.44f);
-    const float den = x * (2.18f * x + 0.66f) + 0.44f;
+    // Asymptotic filmic shoulder: crisp luminous whites and monotonic HDR headroom past 4.0 EV
+    const float num = x * (2.85f * x + 0.46f);
+    const float den = x * (2.85f * x + 0.56f) + 0.42f;
     return optica::clamp01(num / den);
 }
 
@@ -342,13 +343,15 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
 
                 const int i = y * w + x;
                 const float lum = lin_luma[i];
-                const float sh_z = (1.0f - optica::smoothstep(0.025f, 0.22f, loc)) * optica::smoothstep(0.012f, 0.055f, lum);
+                const float sh_z = (1.0f - optica::smoothstep(0.03f, 0.22f, loc)) * optica::smoothstep(0.02f, 0.08f, lum);
                 const float hi_z = optica::smoothstep(0.55f, 1.45f, loc);
-                const float detail = std::clamp((lum + 0.06f) / (loc + 0.06f), 0.86f, 1.18f);
-                const float adapted = std::max(1e-5f, lum * (1.0f + sh_z * 0.34f) * (1.0f - hi_z * 0.28f) * (1.0f + (detail - 1.0f) * 0.13f));
+                const float detail = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.88f, 1.15f);
+                const float adapted = std::max(1e-5f, lum * (1.0f + sh_z * 0.24f) * (1.0f - hi_z * 0.26f) * (1.0f + (detail - 1.0f) * 0.09f));
                 const float mapped = hdr_filmic(adapted);
                 const float ls = mapped / std::max(1e-5f, lum);
-                const float sat = 1.04f * (1.0f - 0.24f * optica::smoothstep(0.66f, 1.0f, mapped));
+                const float hi_desat = 1.0f - 0.28f * optica::smoothstep(0.62f, 1.0f, mapped);
+                const float sh_desat = 0.86f + 0.14f * optica::smoothstep(0.02f, 0.22f, mapped);
+                const float sat = 0.93f * hi_desat * sh_desat;
 
                 const float rr = optica::clamp01(mapped + (acc_r[i] * ls - mapped) * sat);
                 const float gg = optica::clamp01(mapped + (acc_g[i] * ls - mapped) * sat);

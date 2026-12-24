@@ -697,12 +697,12 @@ class PortraitBokehProcessor(
                             val bodyPolished = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
                             bodyPolished * (1f - blend * 0.72f) + strandAlpha * (blend * 0.72f)
                         } else {
-                            smoothStep(0.12f, 0.88f, colorPolished[i])
+                            smoothStep(0.08f, 0.84f, colorPolished[i])
                         }
                     }
                 } else {
                     FloatArray(colorPolished.size) { i ->
-                        smoothStep(0.12f, 0.88f, colorPolished[i])
+                        smoothStep(0.08f, 0.84f, colorPolished[i])
                     }
                 }
                 val outAlpha = hairPolished

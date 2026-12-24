@@ -367,10 +367,10 @@ inline float mfsr_filmic_curve(float x, int scene_profile) {
         const float s = optica::clamp01((x - 0.015f) * 1.08f);
         return s * 0.72f + (s * s * (3.0f - 2.0f * s)) * 0.28f;
     }
-    // Gentle pro S-curve (preserves shadow depth and prevents clipped skies)
-    const float k = (scene_profile == 5) ? 1.72f : 1.52f;
-    const float num = x * (k * x + 0.52f);
-    const float den = x * (k * x + 0.62f) + 0.52f;
+    // Monotonic asymptotic S-curve (luminous whites, zero hard highlight clipping)
+    const float k = (scene_profile == 5) ? 2.85f : 2.35f;
+    const float num = x * (k * x + 0.50f);
+    const float den = x * (k * x + 0.58f) + 0.44f;
     return optica::clamp01(num / den);
 }
 
@@ -410,8 +410,8 @@ inline void grade_mfsr_pixel(
     float og_ = lg * scale;
     float ob_ = lb * scale;
 
-    const float sat_base = (scene_profile == 4 || scene_profile == 5 || scene_profile == 6) ? 1.05f : 1.025f;
-    const float sat = sat_base * (1.0f - 0.18f * optica::smoothstep(0.68f, 1.0f, mapped_lum));
+    const float sat_base = (scene_profile == 4 || scene_profile == 5 || scene_profile == 6) ? 0.96f : 0.94f;
+    const float sat = sat_base * (1.0f - 0.24f * optica::smoothstep(0.64f, 1.0f, mapped_lum));
     or_ = optica::clamp01(mapped_lum + (or_ - mapped_lum) * sat);
     og_ = optica::clamp01(mapped_lum + (og_ - mapped_lum) * sat);
     ob_ = optica::clamp01(mapped_lum + (ob_ - mapped_lum) * sat);
@@ -477,8 +477,8 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
     }
     const RgbFrame* ref = valid[ref_idx];
 
-    // Precompute local tile sub-pixel alignment grids for alternate frames
-    constexpr int kTileSize = 96;
+    // Precompute tighter local tile sub-pixel alignment grids for sharper micro-detail registration
+    constexpr int kTileSize = 64;
     const int grid_w = (src_w + kTileSize - 1) / kTileSize;
     const int grid_h = (src_h + kTileSize - 1) / kTileSize;
 
@@ -496,7 +496,8 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
 
     const float scale_x = static_cast<float>(src_w) / static_cast<float>(dst_w);
     const float scale_y = static_cast<float>(src_h) / static_cast<float>(dst_h);
-    const float sharp_gain = (scene_profile == 9 || scene_profile == 6) ? 0.68f : 0.58f;
+    const float fine_gain = (scene_profile == 9 || scene_profile == 6) ? 0.86f : 0.72f;
+    const float med_gain = (scene_profile == 9 || scene_profile == 6) ? 0.42f : 0.34f;
     const float* s2l = optica_srgb_to_linear_lut();
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
@@ -563,7 +564,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
             }
         });
 
-        // Pass 2: High-res edge-directed micro-sharpening + optional AI scene grading directly on strip
+        // Pass 2: Dual-scale edge-directed deconvolution (1px fine + 2px medium) + optional AI scene grading
         optica::parallel_for(y_base, y_end, [&](int oy0, int oy1) {
             for (int oy = oy0; oy < oy1; ++oy) {
                 const int ly = oy - strip_y0;
@@ -571,6 +572,8 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                 const uint8_t* r_cur = strip_rgb.data() + static_cast<size_t>(ly) * dst_w * 3;
                 const uint8_t* r_up = strip_rgb.data() + static_cast<size_t>(std::max(0, ly - 1)) * dst_w * 3;
                 const uint8_t* r_dn = strip_rgb.data() + static_cast<size_t>(std::min(sh - 1, ly + 1)) * dst_w * 3;
+                const uint8_t* r_up2 = strip_rgb.data() + static_cast<size_t>(std::max(0, ly - 2)) * dst_w * 3;
+                const uint8_t* r_dn2 = strip_rgb.data() + static_cast<size_t>(std::min(sh - 1, ly + 2)) * dst_w * 3;
 
                 if (out_info.format == ANDROID_BITMAP_FORMAT_RGBA_8888) {
                     uint8_t* dst_row = dst_base + static_cast<size_t>(oy) * out_info.stride;
@@ -578,22 +581,33 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         const int p = ox * 3;
                         const int pl = std::max(0, ox - 1) * 3;
                         const int pr = std::min(dst_w - 1, ox + 1) * 3;
+                        const int pl2 = std::max(0, ox - 2) * 3;
+                        const int pr2 = std::min(dst_w - 1, ox + 2) * 3;
 
                         int r = r_cur[p];
                         int g = r_cur[p + 1];
                         int b = r_cur[p + 2];
 
-                        const float avg_l = (
+                        const float avg_l1 = (
                             (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) +
                             (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) +
                             (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) +
                             (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2])
                         ) / (4.0f * 256.0f);
+                        const float avg_l2 = (
+                            (77 * r_cur[pl2] + 150 * r_cur[pl2 + 1] + 29 * r_cur[pl2 + 2]) +
+                            (77 * r_cur[pr2] + 150 * r_cur[pr2 + 1] + 29 * r_cur[pr2 + 2]) +
+                            (77 * r_up2[p] + 150 * r_up2[p + 1] + 29 * r_up2[p + 2]) +
+                            (77 * r_dn2[p] + 150 * r_dn2[p + 1] + 29 * r_dn2[p + 2])
+                        ) / (4.0f * 256.0f);
                         const float cur_l = (77 * r + 150 * g + 29 * b) / 256.0f;
-                        const float hf = cur_l - avg_l;
-                        if (std::abs(hf) > 2.2f) {
-                            const float mask = std::clamp((std::abs(hf) - 2.2f) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp(hf * sharp_gain * mask, -24.0f, 24.0f);
+                        const float coring = (cur_l < 44.0f) ? 4.4f : 2.1f;
+                        const float hf1 = cur_l - avg_l1;
+                        const float hf2 = cur_l - avg_l2;
+                        const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
+                        if (edge_e > coring) {
+                            const float mask = std::clamp((edge_e - coring) / 10.0f, 0.0f, 1.0f);
+                            const float boost = std::clamp((hf1 * fine_gain + hf2 * med_gain) * mask, -26.0f, 26.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));
@@ -616,22 +630,33 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         const int p = ox * 3;
                         const int pl = std::max(0, ox - 1) * 3;
                         const int pr = std::min(dst_w - 1, ox + 1) * 3;
+                        const int pl2 = std::max(0, ox - 2) * 3;
+                        const int pr2 = std::min(dst_w - 1, ox + 2) * 3;
 
                         int r = r_cur[p];
                         int g = r_cur[p + 1];
                         int b = r_cur[p + 2];
 
-                        const float avg_l = (
+                        const float avg_l1 = (
                             (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) +
                             (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) +
                             (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) +
                             (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2])
                         ) / (4.0f * 256.0f);
+                        const float avg_l2 = (
+                            (77 * r_cur[pl2] + 150 * r_cur[pl2 + 1] + 29 * r_cur[pl2 + 2]) +
+                            (77 * r_cur[pr2] + 150 * r_cur[pr2 + 1] + 29 * r_cur[pr2 + 2]) +
+                            (77 * r_up2[p] + 150 * r_up2[p + 1] + 29 * r_up2[p + 2]) +
+                            (77 * r_dn2[p] + 150 * r_dn2[p + 1] + 29 * r_dn2[p + 2])
+                        ) / (4.0f * 256.0f);
                         const float cur_l = (77 * r + 150 * g + 29 * b) / 256.0f;
-                        const float hf = cur_l - avg_l;
-                        if (std::abs(hf) > 2.2f) {
-                            const float mask = std::clamp((std::abs(hf) - 2.2f) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp(hf * sharp_gain * mask, -24.0f, 24.0f);
+                        const float coring = (cur_l < 44.0f) ? 4.4f : 2.1f;
+                        const float hf1 = cur_l - avg_l1;
+                        const float hf2 = cur_l - avg_l2;
+                        const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
+                        if (edge_e > coring) {
+                            const float mask = std::clamp((edge_e - coring) / 10.0f, 0.0f, 1.0f);
+                            const float boost = std::clamp((hf1 * fine_gain + hf2 * med_gain) * mask, -26.0f, 26.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));

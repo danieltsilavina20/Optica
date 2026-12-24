@@ -267,6 +267,7 @@ class PortraitSegmentationEngine(
                         when {
                             m >= 0.70f -> maxOf(m, u)
                             m >= 0.28f -> maxOf(m * 0.85f + u * 0.25f, min(m, u) + 0.16f).coerceIn(0f, 1f)
+                            m >= 0.16f && u >= 0.45f -> maxOf(m, u * 0.92f).coerceIn(0f, 1f)
                             u >= 0.62f -> (u * 0.90f).coerceIn(0f, 1f)
                             else -> maxOf(m, u * 0.65f).coerceIn(0f, 1f)
                         }
@@ -325,8 +326,9 @@ class PortraitSegmentationEngine(
             }
         }
 
-        // Seal interior holes on the compact <= 320px mask (zero timeout risk!)
+        // Preserve connected extremities (hands, fingers, elbows) then seal interior holes on the compact <= 320px mask
         if (hasAnySubject) {
+            preserveConnectedExtremities(fusedAlpha, fw, fh)
             fillInteriorSubjectHoles(fusedAlpha, fw, fh)
         } else if (allowTapObject) {
             // Salient non-human fallback anchored cleanly on explicit focus point
@@ -799,6 +801,61 @@ class PortraitSegmentationEngine(
             for (i in 0 until n) {
                 if (!isExteriorBg[i] && mask[i] < 0.96f) {
                     mask[i] = maxOf(mask[i], 0.98f)
+                }
+            }
+        }
+
+        /**
+         * 8-connected hysteresis region-growing from high-confidence foreground core (>= 0.78)
+         * through connected medium-confidence limb pixels (>= 0.24) so protruding hands, fingers,
+         * elbows, and ears stay crisp instead of getting swallowed by bokeh blur, while detached
+         * background noise remains completely untouched.
+         */
+        fun preserveConnectedExtremities(
+            mask: FloatArray,
+            w: Int,
+            h: Int,
+        ) {
+            val n = w * h
+            if (w < 8 || h < 8 || mask.size < n) return
+            val visited = BooleanArray(n)
+            val queue = IntArray(n)
+            var head = 0
+            var tail = 0
+            for (i in 0 until n) {
+                if (mask[i] >= 0.78f) {
+                    visited[i] = true
+                    queue[tail++] = i
+                }
+            }
+            if (tail == 0) return
+
+            val dx = intArrayOf(-1, 0, 1, -1, 1, -1, 0, 1)
+            val dy = intArrayOf(-1, -1, -1, 0, 0, 1, 1, 1)
+            while (head < tail) {
+                val cur = queue[head++]
+                val x = cur % w
+                val y = cur / w
+                for (k in 0 until 8) {
+                    val nx = x + dx[k]
+                    val ny = y + dy[k]
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue
+                    val nIdx = ny * w + nx
+                    if (visited[nIdx]) continue
+                    val v = mask[nIdx]
+                    if (v >= 0.24f) {
+                        visited[nIdx] = true
+                        queue[tail++] = nIdx
+                    }
+                }
+            }
+
+            // Gently promote connected limb/finger pixels so they hold firm against bokeh bleeding
+            for (i in 0 until n) {
+                val v = mask[i]
+                if (visited[i] && v in 0.24f..0.88f) {
+                    val lifted = (0.58f + v * 0.44f).coerceAtMost(0.92f)
+                    if (lifted > v) mask[i] = lifted
                 }
             }
         }

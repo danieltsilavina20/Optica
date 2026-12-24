@@ -122,6 +122,7 @@ data class OpticaUserSettings(
     val subjectTrackingEnabled: Boolean = true,
     val mirrorSelfie: Boolean = true,
     val effectsEnabled: Boolean = false,
+    val faceDetectionEnabled: Boolean = false,
 )
 
 data class SubjectBoxNorm(

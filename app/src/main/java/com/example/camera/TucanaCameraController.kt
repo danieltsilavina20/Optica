@@ -96,6 +96,7 @@ data class CameraSessionOptions(
     val initialZoomRatio: Float = 1.0f,
     val portraitApertureFStop: Float = 2.8f,
     val subjectTrackingEnabled: Boolean = true,
+    val faceDetectionEnabled: Boolean = false,
 )
 
 class TucanaCameraController(
@@ -141,6 +142,7 @@ class TucanaCameraController(
     private var activePortraitMaskCallback: ((LivePortraitMaskFrame?) -> Unit)? = null
     private var activeAiDetectionCallback: ((AiCamDetectionState) -> Unit)? = null
     private var activeTrackedSubjectCallback: ((SubjectBoxNorm?) -> Unit)? = null
+    private var activeDetectedFacesCallback: ((List<SubjectBoxNorm>) -> Unit)? = null
     private var activeDisplayRotation: Int = Surface.ROTATION_0
     private var activeSessionOptions: CameraSessionOptions = CameraSessionOptions()
 
@@ -208,6 +210,9 @@ class TucanaCameraController(
     private var activeSubjectTrackingEnabled: Boolean = true
 
     @Volatile
+    private var activeFaceDetectionEnabled: Boolean = false
+
+    @Volatile
     private var activeMirrorSelfie: Boolean = true
 
     @Volatile
@@ -218,6 +223,12 @@ class TucanaCameraController(
 
     @Volatile
     private var lastTrackedEmitMs: Long = 0L
+
+    @Volatile
+    private var lastMultiFaceEmitMs: Long = 0L
+
+    @Volatile
+    private var lastHardwareMultiFaceMs: Long = 0L
 
     @Volatile
     private var lastBokehTrackEmitMs: Long = 0L
@@ -545,6 +556,7 @@ class TucanaCameraController(
         onPortraitLiveMask: (LivePortraitMaskFrame?) -> Unit = {},
         onAiCamDetection: (AiCamDetectionState) -> Unit = {},
         onTrackedSubjectBox: (SubjectBoxNorm?) -> Unit = {},
+        onDetectedFaceBoxes: (List<SubjectBoxNorm>) -> Unit = {},
         onTelemetry: (LiveTelemetry) -> Unit,
         onSessionState: (SessionVisualState) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
@@ -556,8 +568,11 @@ class TucanaCameraController(
 
         activeSessionOptions = options
         activeSubjectTrackingEnabled = options.subjectTrackingEnabled
+        activeFaceDetectionEnabled = options.faceDetectionEnabled
         lastFaceDetectedMs = 0L
         lastTrackedEmitMs = 0L
+        lastMultiFaceEmitMs = 0L
+        lastHardwareMultiFaceMs = 0L
         lastBokehTrackEmitMs = 0L
         smoothedTrackedBox = null
         lastValidTrackedBoxMs = 0L
@@ -743,6 +758,7 @@ class TucanaCameraController(
             activePortraitMaskCallback = onPortraitLiveMask
             activeAiDetectionCallback = onAiCamDetection
             activeTrackedSubjectCallback = onTrackedSubjectBox
+            activeDetectedFacesCallback = onDetectedFaceBoxes
             activeDisplayRotation = displayRotation
             isPortraitCapturePaused = false
 
@@ -831,8 +847,10 @@ class TucanaCameraController(
             // Live analysis reader (Bokeh segmentation at 320x240 <=15fps OR AI Cam scene recognition)
             // Pure-optical PORTRAIT mode uses ZERO live analysis stream for peak fluidity and zero overhead.
             var portraitAnalysisReader: ImageReader? = null
+            val maxHwFaces = chars.get(CameraCharacteristics.STATISTICS_INFO_MAX_FACE_COUNT) ?: 0
             val needsLiveAnalysis = options.cameraMode == OpticaCameraMode.BOKEH ||
-                options.cameraMode == OpticaCameraMode.AI_CAM
+                options.cameraMode == OpticaCameraMode.AI_CAM ||
+                (options.faceDetectionEnabled && maxHwFaces <= 0 && options.cameraMode != OpticaCameraMode.VIDEO)
             if (needsLiveAnalysis && tele5xProfile == null && !yuvOnlyPreview) {
                 val analysisTargetWidth = if (options.cameraMode == OpticaCameraMode.BOKEH) 320 else 480
                 val analysisDefaultSize = if (options.cameraMode == OpticaCameraMode.BOKEH) {
@@ -855,7 +873,8 @@ class TucanaCameraController(
                             try {
                                 val modeNow = activeSessionOptions.cameraMode
                                 val isAnalysisActive = modeNow == OpticaCameraMode.BOKEH ||
-                                    modeNow == OpticaCameraMode.AI_CAM
+                                    modeNow == OpticaCameraMode.AI_CAM ||
+                                    (activeFaceDetectionEnabled && maxHwFaces <= 0 && modeNow != OpticaCameraMode.VIDEO)
                                 if (generation.get() != currentGen ||
                                     !isAnalysisActive ||
                                     pendingCaptureDeferred != null ||
@@ -987,6 +1006,16 @@ class TucanaCameraController(
                                                             activeSessionOptions.cameraMode == OpticaCameraMode.AI_CAM
                                                         ) {
                                                             activeAiDetectionCallback?.invoke(det)
+                                                        }
+                                                    }
+                                                    // ML Kit multi-face fallback when enabled and hardware ISP doesn't emit faces
+                                                    if (activeFaceDetectionEnabled &&
+                                                        generation.get() == currentGen &&
+                                                        (SystemClock.elapsedRealtime() - lastHardwareMultiFaceMs > 700L)
+                                                    ) {
+                                                        val mlBoxes = aiCamAnalyzer.detectAllFaceBoxes(analysisBmp)
+                                                        if (generation.get() == currentGen) {
+                                                            activeDetectedFacesCallback?.invoke(mlBoxes)
                                                         }
                                                     }
                                                 }
@@ -1214,37 +1243,60 @@ class TucanaCameraController(
                     )
                     activeFocusDistanceNorm = distNorm
                     activeFocusDofGain = dofGain
-                    if (activeSubjectTrackingEnabled) {
+                    if (activeFaceDetectionEnabled || activeSubjectTrackingEnabled) {
                         val nowTrack = SystemClock.elapsedRealtime()
-                        val inBokehWithLiveTracker = activeSessionOptions.cameraMode == OpticaCameraMode.BOKEH &&
-                            (nowTrack - lastBokehTrackEmitMs < 650L)
-                        if (nowTrack - lastTrackedEmitMs >= 55L && !inBokehWithLiveTracker) {
-                            val faces = result.get(CaptureResult.STATISTICS_FACES)
-                            val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                            val bestFace = faces?.maxByOrNull { f ->
-                                val b = f.bounds
-                                b.width().toLong() * b.height().toLong()
-                            }
-                            if (bestFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
-                                val box = mapSensorRectToDisplayNorm(
-                                    rect = bestFace.bounds,
-                                    activeArray = activeArray,
-                                    zoomRatio = activeZoomRatio,
-                                    sensorOrientation = node.sensorOrientation,
-                                    displayRotation = activeDisplayRotation,
-                                    isFront = node.facing == CameraFacingKind.FRONT,
-                                )
-                                if (box != null) {
-                                    lastFaceDetectedMs = nowTrack
-                                    lastTrackedEmitMs = nowTrack
-                                    emitSmoothedTrackedBox(box, nowTrack)
+                        val faces = result.get(CaptureResult.STATISTICS_FACES)
+                        val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+
+                        if (activeFaceDetectionEnabled && nowTrack - lastMultiFaceEmitMs >= 50L) {
+                            lastMultiFaceEmitMs = nowTrack
+                            if (faces != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
+                                val mappedFaces = faces.mapNotNull { f ->
+                                    mapSensorRectToDisplayNorm(
+                                        rect = f.bounds,
+                                        activeArray = activeArray,
+                                        zoomRatio = activeZoomRatio,
+                                        sensorOrientation = node.sensorOrientation,
+                                        displayRotation = activeDisplayRotation,
+                                        isFront = node.facing == CameraFacingKind.FRONT,
+                                    )
                                 }
-                            } else if (nowTrack - maxOf(lastFaceDetectedMs, lastBokehTrackEmitMs) > 900L &&
-                                smoothedTrackedBox != null
-                            ) {
-                                lastTrackedEmitMs = nowTrack
-                                smoothedTrackedBox = null
-                                activeTrackedSubjectCallback?.invoke(null)
+                                if (mappedFaces.isNotEmpty()) {
+                                    lastHardwareMultiFaceMs = nowTrack
+                                }
+                                activeDetectedFacesCallback?.invoke(mappedFaces)
+                            }
+                        }
+
+                        if (activeSubjectTrackingEnabled) {
+                            val inBokehWithLiveTracker = activeSessionOptions.cameraMode == OpticaCameraMode.BOKEH &&
+                                (nowTrack - lastBokehTrackEmitMs < 650L)
+                            if (nowTrack - lastTrackedEmitMs >= 55L && !inBokehWithLiveTracker) {
+                                val bestFace = faces?.maxByOrNull { f ->
+                                    val b = f.bounds
+                                    b.width().toLong() * b.height().toLong()
+                                }
+                                if (bestFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
+                                    val box = mapSensorRectToDisplayNorm(
+                                        rect = bestFace.bounds,
+                                        activeArray = activeArray,
+                                        zoomRatio = activeZoomRatio,
+                                        sensorOrientation = node.sensorOrientation,
+                                        displayRotation = activeDisplayRotation,
+                                        isFront = node.facing == CameraFacingKind.FRONT,
+                                    )
+                                    if (box != null) {
+                                        lastFaceDetectedMs = nowTrack
+                                        lastTrackedEmitMs = nowTrack
+                                        emitSmoothedTrackedBox(box, nowTrack)
+                                    }
+                                } else if (nowTrack - maxOf(lastFaceDetectedMs, lastBokehTrackEmitMs) > 900L &&
+                                    smoothedTrackedBox != null
+                                ) {
+                                    lastTrackedEmitMs = nowTrack
+                                    smoothedTrackedBox = null
+                                    activeTrackedSubjectCallback?.invoke(null)
+                                }
                             }
                         }
                     }
@@ -1382,6 +1434,18 @@ class TucanaCameraController(
             smoothedTrackedBox = null
             lastValidTrackedBoxMs = 0L
             activeTrackedSubjectCallback?.invoke(null)
+        }
+        cameraHandler.post {
+            applyLiveRepeatingSettingsLocked()
+        }
+    }
+
+    fun updateFaceDetectionEnabled(enabled: Boolean) {
+        activeFaceDetectionEnabled = enabled
+        if (!enabled) {
+            lastHardwareMultiFaceMs = 0L
+            lastMultiFaceEmitMs = 0L
+            activeDetectedFacesCallback?.invoke(emptyList())
         }
         cameraHandler.post {
             applyLiveRepeatingSettingsLocked()
@@ -2335,8 +2399,12 @@ class TucanaCameraController(
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
                 else -> {
-                    OpticaNativeEngine.applyAiSceneGrading(hdrBmp, det.scene.ordinal)
-                    hdrBmp
+                    val nativeGraded = OpticaNativeEngine.applyAiSceneGrading(hdrBmp, det.scene.ordinal)
+                    AiCamPostProcessor.applySmartScenePolish(
+                        bitmap = hdrBmp,
+                        sceneOrdinal = det.scene.ordinal,
+                        nativeAlreadyApplied = nativeGraded,
+                    )
                 }
             }
 
@@ -2703,7 +2771,12 @@ class TucanaCameraController(
                     }
                 }
                 aiSceneOrdinal != null -> {
-                    OpticaNativeEngine.applyAiSceneGrading(hdrBitmap, aiSceneOrdinal)
+                    val nativeGraded = OpticaNativeEngine.applyAiSceneGrading(hdrBitmap, aiSceneOrdinal)
+                    AiCamPostProcessor.applySmartScenePolish(
+                        bitmap = hdrBitmap,
+                        sceneOrdinal = aiSceneOrdinal,
+                        nativeAlreadyApplied = nativeGraded,
+                    )
                 }
             }
 
@@ -3980,12 +4053,14 @@ class TucanaCameraController(
             if (requestKeySet.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE.name)) {
                 builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CaptureRequest.STATISTICS_FACE_DETECT_MODE_OFF)
             }
-        } else if (activeSubjectTrackingEnabled &&
+        } else if ((activeSubjectTrackingEnabled || activeFaceDetectionEnabled) &&
             requestKeySet.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE.name)
         ) {
             val availableFaceModes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
             if (availableFaceModes?.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true) {
                 builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE)
+            } else if (availableFaceModes?.contains(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL) == true) {
+                builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL)
             }
         }
 

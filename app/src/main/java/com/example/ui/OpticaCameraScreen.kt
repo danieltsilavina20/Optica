@@ -157,6 +157,7 @@ fun OpticaCameraScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val aiCamDetection by viewModel.aiCamDetection.collectAsStateWithLifecycle()
     val trackedSubjectBox by viewModel.trackedSubjectBox.collectAsStateWithLifecycle()
+    val detectedFaceBoxes by viewModel.detectedFaceBoxes.collectAsStateWithLifecycle()
     var permissionPromptCompleted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -257,6 +258,7 @@ fun OpticaCameraScreen(
                 aiCamDetection = aiCamDetection,
                 livePortraitMaskFlow = viewModel.livePortraitMask,
                 trackedSubjectBox = trackedSubjectBox,
+                detectedFaceBoxes = detectedFaceBoxes,
                 isDarkTheme = isDarkTheme,
                 onSurfaceAvailable = viewModel::attachSurface,
                 onSurfaceDestroyed = viewModel::detachSurface,
@@ -338,6 +340,7 @@ fun OpticaCameraScreen(
                 onSelectVideoResolution = viewModel::setVideoResolution,
                 onToggleGrid = viewModel::toggleGrid,
                 onToggleSubjectTracking = viewModel::setSubjectTrackingEnabled,
+                onToggleFaceDetection = viewModel::setFaceDetectionEnabled,
                 onToggleMirrorSelfie = viewModel::setMirrorSelfie,
                 onToggleEffectsEnabled = viewModel::setEffectsEnabled,
                 onToggleEnabledMode = viewModel::toggleEnabledMode,
@@ -401,6 +404,7 @@ private fun OpticaViewfinderWorkspace(
     aiCamDetection: AiCamDetectionState,
     livePortraitMaskFlow: StateFlow<LivePortraitMaskFrame?>,
     trackedSubjectBox: SubjectBoxNorm?,
+    detectedFaceBoxes: List<SubjectBoxNorm>,
     isDarkTheme: Boolean,
     onSurfaceAvailable: (PreviewSurfaceHandle) -> Unit,
     onSurfaceDestroyed: (Long) -> Unit,
@@ -483,6 +487,8 @@ private fun OpticaViewfinderWorkspace(
             livePortraitMaskFlow = livePortraitMaskFlow,
             trackedSubjectBox = trackedSubjectBox,
             subjectTrackingEnabled = uiState.userSettings.subjectTrackingEnabled,
+            detectedFaceBoxes = detectedFaceBoxes,
+            faceDetectionEnabled = uiState.userSettings.faceDetectionEnabled,
             portraitApertureFStop = uiState.portraitApertureFStop,
             liveFocusDistanceNorm = uiState.liveFocusDistanceNorm,
             liveAfFocused = uiState.liveAfFocused,
@@ -1078,76 +1084,97 @@ private fun PhotoEffectsStrip(
     onSelectEffect: (OpticaPhotoEffect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = Color(0xFF101012).copy(alpha = 0.62f),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f)),
+    val activeAccent = MaterialTheme.colorScheme.primary
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag("effects_picker_strip"),
     ) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
-            items(OpticaPhotoEffect.entries, key = { it.name }) { effect ->
-                val isSelected = effect == selectedEffect
-                val swatchBrush = remember(effect) {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(effect.swatchStartHex),
-                            Color(effect.swatchEndHex),
-                        ),
-                    )
-                }
+        items(OpticaPhotoEffect.entries, key = { it.name }) { effect ->
+            val isSelected = effect == selectedEffect
+            val previewBrush = remember(effect) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(effect.swatchStartHex),
+                        Color(effect.swatchEndHex),
+                    ),
+                )
+            }
+            val cardShape = RoundedCornerShape(14.dp)
+            Surface(
+                shape = cardShape,
+                color = if (isSelected) {
+                    Color(0xFF1A1A1D).copy(alpha = 0.88f)
+                } else {
+                    Color(0xFF111114).copy(alpha = 0.68f)
+                },
+                shadowElevation = if (isSelected) 8.dp else 4.dp,
+                tonalElevation = if (isSelected) 4.dp else 1.dp,
+                border = BorderStroke(
+                    width = if (isSelected) 1.4.dp else 0.6.dp,
+                    color = if (isSelected) {
+                        activeAccent
+                    } else {
+                        Color.White.copy(alpha = 0.16f)
+                    },
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .width(74.dp)
+                    .clip(cardShape)
+                    .clickable { onSelectEffect(effect) }
+                    .testTag("effect_chip_${effect.name}"),
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectEffect(effect) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .testTag("effect_chip_${effect.name}"),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(swatchBrush)
-                            .border(
-                                width = if (isSelected) 2.dp else 0.8.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.30f)
-                                },
-                                shape = CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .background(previewBrush),
+                        contentAlignment = Alignment.TopEnd,
                     ) {
                         if (isSelected) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .padding(5.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(Color.White),
                             )
+                        } else if (effect.isOpticalRender) {
+                            // Tiny subtle optical dot distinguishing rendering styles without clutter
+                            Box(
+                                modifier = Modifier
+                                    .padding(5.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.62f)),
+                            )
                         }
                     }
-                    Text(
-                        text = effect.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color.White.copy(alpha = 0.82f)
-                        },
-                        maxLines = 1,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = effect.label,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isSelected) {
+                                activeAccent
+                            } else {
+                                Color.White.copy(alpha = 0.90f)
+                            },
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

@@ -79,6 +79,7 @@ object HdrProcessor {
                 }
 
                 toneMapLinearHdrIntoPixels(linRgb, w, h, isMultiFrame = false, outPixels = pixels)
+                applyCoredDetailAndCaPolish(pixels, w, h, detailStrength = 0.28f)
                 work.setPixels(pixels, 0, w, 0, 0, w, h)
                 work
             }
@@ -350,8 +351,9 @@ object HdrProcessor {
 
     fun toneMapFilmic(x: Float): Float {
         if (x <= 0f) return 0f
-        val num = x * (2.15f * x + 0.42f)
-        val den = x * (2.15f * x + 0.64f) + 0.42f
+        // Asymptotic filmic shoulder: luminous white at 1.0 (0.864) with monotonic HDR headroom through 4.0+ (0.983)
+        val num = x * (2.85f * x + 0.46f)
+        val den = x * (2.85f * x + 0.56f) + 0.42f
         return (num / den).coerceIn(0f, 1f)
     }
 
@@ -413,9 +415,10 @@ object HdrProcessor {
 
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
-        val shadowGain = if (isMultiFrame) 0.30f else 0.22f
-        val hiGain = if (isMultiFrame) 0.26f else 0.16f
-        val satBase = if (isMultiFrame) 1.04f else 1.03f
+        val shadowGain = if (isMultiFrame) 0.24f else 0.18f
+        val hiGain = if (isMultiFrame) 0.26f else 0.18f
+        // Natural linear-light saturation (prevents cheap/over-colored neon HDR look!)
+        val satBase = if (isMultiFrame) 0.93f else 0.94f
 
         for (y in 0 until h) {
             val fyFull = y * syScale
@@ -441,22 +444,27 @@ object HdrProcessor {
                 val b = linRgb[p3 + 2]
                 val lum = linLuma[i]
 
-                val shadowZone = (1f - smoothStep(0.025f, 0.22f, loc)) * smoothStep(0.012f, 0.055f, lum)
+                // Lift shadows gently while anchoring deep blacks so grain is never amplified
+                val shadowZone = (1f - smoothStep(0.03f, 0.22f, loc)) * smoothStep(0.02f, 0.08f, lum)
                 val shadowMult = 1f + shadowZone * shadowGain
                 val hiZone = smoothStep(0.55f, 1.45f, loc)
                 val hiMult = 1f - hiZone * hiGain
-                val detailRatio = ((lum + 0.06f) / (loc + 0.06f)).coerceIn(0.86f, 1.18f)
-                val localContrast = 1f + (detailRatio - 1f) * 0.11f
+                // Crisp natural local contrast only above noise floor
+                val detailRatio = ((lum + 0.08f) / (loc + 0.08f)).coerceIn(0.88f, 1.15f)
+                val localContrast = 1f + (detailRatio - 1f) * 0.09f
 
                 val adaptedLum = max(1e-5f, lum * shadowMult * hiMult * localContrast)
                 val mappedLum = if (isMultiFrame) {
                     toneMapFilmic(adaptedLum)
                 } else {
-                    ((adaptedLum * (1.65f * adaptedLum + 0.56f)) / (adaptedLum * (1.65f * adaptedLum + 0.68f) + 0.56f)).coerceIn(0f, 1f)
+                    ((adaptedLum * (2.35f * adaptedLum + 0.52f)) / (adaptedLum * (2.35f * adaptedLum + 0.60f) + 0.46f)).coerceIn(0f, 1f)
                 }
 
                 val lumScale = mappedLum / max(1e-5f, lum)
-                val satGain = satBase * (1f - 0.22f * smoothStep(0.66f, 1.0f, mappedLum))
+                // Smooth highlight & deep-shadow desaturation for Leica/GCam tonal realism
+                val hiDesat = 1f - 0.28f * smoothStep(0.62f, 1.0f, mappedLum)
+                val shDesat = 0.86f + 0.14f * smoothStep(0.02f, 0.22f, mappedLum)
+                val satGain = satBase * hiDesat * shDesat
                 val outR = (mappedLum + (r * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
                 val outG = (mappedLum + (g * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
                 val outB = (mappedLum + (b * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
@@ -467,6 +475,46 @@ object HdrProcessor {
                 outPixels[i] = (0xFF shl 24) or (sr shl 16) or (sg shl 8) or sb
             }
         }
+    }
+
+    /**
+     * Edge-aware luminance detail sharpening with shadow-noise coring so zoomed HDR photos
+     * look crisp, natural, and grain-free without ringing halos.
+     */
+    private fun applyCoredDetailAndCaPolish(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        detailStrength: Float,
+    ) {
+        if (w < 8 || h < 8 || pixels.size < w * h) return
+        val luma = extractLuma(pixels)
+        val out = pixels.copyOf()
+        val amount = detailStrength.coerceIn(0f, 0.65f)
+        for (y in 1 until h - 1) {
+            val row = y * w
+            val up = (y - 1) * w
+            val dn = (y + 1) * w
+            for (x in 1 until w - 1) {
+                val i = row + x
+                val lc = luma[i]
+                // Higher noise coring threshold in deep shadows so lifted dark areas stay spotless
+                val coring = if (lc < 42f) 5.2f else if (lc < 96f) 3.4f else 2.5f
+                val lAvg = (luma[i - 1] + luma[i + 1] + luma[up + x] + luma[dn + x]) * 0.25f
+                val hf = lc - lAvg
+                val absHf = abs(hf)
+                if (absHf > coring) {
+                    val edgeMask = ((absHf - coring) / 14f).coerceIn(0f, 1f)
+                    val delta = (hf * amount * edgeMask).coerceIn(-18f, 18f).roundToInt()
+                    val c = pixels[i]
+                    val r = (((c shr 16) and 0xFF) + delta).coerceIn(0, 255)
+                    val g = (((c shr 8) and 0xFF) + delta).coerceIn(0, 255)
+                    val b = ((c and 0xFF) + delta).coerceIn(0, 255)
+                    out[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+        }
+        System.arraycopy(out, 0, pixels, 0, w * h)
     }
 
     private fun guidedSelfFilter(src: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {

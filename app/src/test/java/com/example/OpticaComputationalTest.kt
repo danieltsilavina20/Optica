@@ -1,9 +1,11 @@
 package com.example
 
 import com.example.camera.AiCamAnalyzer
+import com.example.camera.AiCamPostProcessor
 import com.example.camera.GcamPortraitPostProcessor
 import com.example.camera.HdrProcessor
 import com.example.camera.AiScenePixelMetrics
+import com.example.camera.OpticaPhotoEffect
 import com.example.camera.OpticaPreferencesRepository
 import com.example.camera.OpticaUiState
 import com.example.camera.PortraitBokehProcessor
@@ -669,5 +671,53 @@ class OpticaComputationalTest {
         val solid = IntArray(16 * 16) { 0xFF808080.toInt() }
         GcamPortraitPostProcessor.processPixelsInPlace(solid, 16, 16, isFront = true)
         assertEquals(0xFF, (solid[0] ushr 24) and 0xFF)
+    }
+
+    @Test
+    fun `preserveConnectedExtremities lifts connected hand pixels without touching detached background`() {
+        val w = 24
+        val h = 16
+        val mask = FloatArray(w * h) { 0.0f }
+
+        // Strong torso core on left
+        for (y in 4..11) {
+            for (x in 3..8) {
+                mask[y * w + x] = 0.95f
+            }
+        }
+        // Thin outstretched arm/finger bridge connected to torso core at medium confidence
+        for (x in 9..16) {
+            mask[7 * w + x] = 0.34f
+            mask[8 * w + x] = 0.30f
+        }
+        // Detached background island with same medium confidence (must NOT be promoted!)
+        mask[2 * w + 20] = 0.34f
+        mask[2 * w + 21] = 0.32f
+
+        PortraitSegmentationEngine.preserveConnectedExtremities(mask, w, h)
+
+        assertTrue("Expected connected fingertip promoted, got ${mask[7 * w + 16]}", mask[7 * w + 16] >= 0.70f)
+        assertEquals("Detached background noise must stay untouched", 0.34f, mask[2 * w + 20], 0.001f)
+        assertEquals(0.0f, mask[14 * w + 22], 0.001f)
+    }
+
+    @Test
+    fun `optical photo effects occupy ordinals above 10 and include spatial rendering styles`() {
+        val effects = OpticaPhotoEffect.entries
+        assertEquals(18, effects.size)
+        val optical = effects.filter { it.isOpticalRender }
+        assertTrue("Expected at least 7 optical rendering effects", optical.size >= 7)
+        assertTrue("Optical styles must skip 3D LUT ordinals 1..10", optical.all { it.ordinal >= 11 })
+    }
+
+    @Test
+    fun `AiCamPostProcessor provides tuned profiles for every scene`() {
+        val docTune = AiCamPostProcessor.tuneFor(AiCamScene.DOCUMENT)
+        val archTune = AiCamPostProcessor.tuneFor(AiCamScene.ARCHITECTURE)
+        val nightTune = AiCamPostProcessor.tuneFor(AiCamScene.NIGHT)
+        assertTrue(docTune.contrastS > archTune.contrastS)
+        assertTrue(archTune.clarityStrength > nightTune.clarityStrength)
+        assertTrue(nightTune.shadowCoring > archTune.shadowCoring)
+        assertTrue(AiCamScene.entries.all { AiCamPostProcessor.tuneFor(it).clarityStrength >= 0f })
     }
 }

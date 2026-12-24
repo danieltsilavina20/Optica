@@ -309,7 +309,7 @@ object MediaStorageHelper {
     ): Bitmap? {
         if (burstJpegs.isEmpty()) return null
 
-        val safeBurst = if (burstJpegs.size > 2) burstJpegs.take(2) else burstJpegs
+        val safeBurst = if (burstJpegs.size > 3) burstJpegs.take(3) else burstJpegs
 
         if (OpticaNativeEngine.isMfsrLoaded && safeBurst.size >= 2) {
             val handle = runCatching { OpticaNativeEngine.createMfsrSession() }.getOrDefault(0L)
@@ -428,8 +428,86 @@ object MediaStorageHelper {
         if (processed !== single) {
             single.recycle()
         }
+        applyAdaptiveHighResPolish(processed)
         return processed
     }
+
+    /**
+     * Heap-safe sliding-window dual-scale acutance polish with shadow-noise coring so
+     * upscaled 108 MP fallback images resolve genuine micro-detail without grain or halos.
+     */
+    private fun applyAdaptiveHighResPolish(bitmap: Bitmap) {
+        if (bitmap.isRecycled || bitmap.config != Bitmap.Config.ARGB_8888 || !bitmap.isMutable) return
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 16 || h < 16) return
+        if (OpticaNativeEngine.isDetailLoaded &&
+            OpticaNativeEngine.enhanceDetail(bitmap, 0.44f, 0.55f)
+        ) {
+            return
+        }
+        try {
+            var r0 = IntArray(w)
+            var r1 = IntArray(w)
+            var r2 = IntArray(w)
+            var r3 = IntArray(w)
+            var r4 = IntArray(w)
+            val out = IntArray(w)
+            bitmap.getPixels(r0, 0, w, 0, 0, w, 1)
+            bitmap.getPixels(r1, 0, w, 0, 1, w, 1)
+            bitmap.getPixels(r2, 0, w, 0, 2, w, 1)
+            bitmap.getPixels(r3, 0, w, 0, 3, w, 1)
+            for (y in 2 until h - 2) {
+                bitmap.getPixels(r4, 0, w, 0, y + 2, w, 1)
+                out[0] = r2[0]
+                out[1] = r2[1]
+                out[w - 2] = r2[w - 2]
+                out[w - 1] = r2[w - 1]
+                for (x in 2 until w - 2) {
+                    val c = r2[x]
+                    val a = c and -0x1000000
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    val lc = (77 * r + 150 * g + 29 * b) / 256f
+                    val avg1 = (
+                        pixelLuma(r2[x - 1]) + pixelLuma(r2[x + 1]) +
+                            pixelLuma(r1[x]) + pixelLuma(r3[x])
+                        ) * 0.25f
+                    val avg2 = (
+                        pixelLuma(r2[x - 2]) + pixelLuma(r2[x + 2]) +
+                            pixelLuma(r0[x]) + pixelLuma(r4[x])
+                        ) * 0.25f
+                    val hf1 = lc - avg1
+                    val hf2 = lc - avg2
+                    val edgeE = maxOf(kotlin.math.abs(hf1), kotlin.math.abs(hf2))
+                    val coring = if (lc < 42f) 4.8f else 2.2f
+                    if (edgeE > coring) {
+                        val mask = ((edgeE - coring) / 11f).coerceIn(0f, 1f)
+                        val delta = ((hf1 * 0.54f + hf2 * 0.26f) * mask).coerceIn(-22f, 22f).roundToInt()
+                        val rr = (r + delta).coerceIn(0, 255)
+                        val gg = (g + delta).coerceIn(0, 255)
+                        val bb = (b + delta).coerceIn(0, 255)
+                        out[x] = a or (rr shl 16) or (gg shl 8) or bb
+                    } else {
+                        out[x] = c
+                    }
+                }
+                bitmap.setPixels(out, 0, w, 0, y, w, 1)
+                val tmp = r0
+                r0 = r1
+                r1 = r2
+                r2 = r3
+                r3 = r4
+                r4 = tmp
+            }
+        } catch (_: Throwable) {
+            // Preserve bitmap untouched if memory is tight
+        }
+    }
+
+    private fun pixelLuma(p: Int): Float =
+        (77 * ((p ushr 16) and 0xFF) + 150 * ((p ushr 8) and 0xFF) + 29 * (p and 0xFF)) / 256f
 
     private fun tryScaleBitmapWithCanvas(
         src: Bitmap,

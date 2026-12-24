@@ -66,6 +66,7 @@ fun OpticaSettingsScreen(
     onSelectVideoResolution: (OpticaVideoResolution) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleSubjectTracking: (Boolean) -> Unit,
+    onToggleFaceDetection: (Boolean) -> Unit,
     onToggleMirrorSelfie: (Boolean) -> Unit,
     onToggleEffectsEnabled: (Boolean) -> Unit,
     onToggleEnabledMode: (OpticaCameraMode) -> Unit,
@@ -311,6 +312,37 @@ fun OpticaSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { onToggleFaceDetection(!settings.faceDetectionEnabled) }
+                                .padding(vertical = 12.dp)
+                                .testTag("settings_face_detection_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            ) {
+                                Text(
+                                    text = "Détection de visages",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = "Encadre tous les visages présents dans le cadre sans limite de nombre",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = settings.faceDetectionEnabled,
+                                onCheckedChange = onToggleFaceDetection,
+                                colors = leicaSwitchColors(),
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
                                 .clickable { onToggleMirrorSelfie(!settings.mirrorSelfie) }
                                 .padding(vertical = 12.dp)
                                 .testTag("settings_mirror_selfie_toggle"),
@@ -358,7 +390,7 @@ fun OpticaSettingsScreen(
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
                                 Text(
-                                    text = "Affiche le bouton de retouche en haut avec 10 styles éditoriaux",
+                                    text = "Affiche le bouton de retouche en haut avec 17 styles & rendus optiques",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

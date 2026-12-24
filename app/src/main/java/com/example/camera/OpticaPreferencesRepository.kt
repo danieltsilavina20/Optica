@@ -48,6 +48,7 @@ class OpticaPreferencesRepository(private val context: Context) {
                 subjectTrackingEnabled = prefs[KEY_SUBJECT_TRACKING] ?: true,
                 mirrorSelfie = prefs[KEY_MIRROR_SELFIE] ?: true,
                 effectsEnabled = prefs[KEY_EFFECTS_ENABLED] ?: false,
+                faceDetectionEnabled = prefs[KEY_FACE_DETECTION] ?: false,
             )
         }
 
@@ -103,6 +104,10 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_EFFECTS_ENABLED] = enabled }
     }
 
+    suspend fun setFaceDetectionEnabled(enabled: Boolean) {
+        context.opticaDataStore.edit { it[KEY_FACE_DETECTION] = enabled }
+    }
+
     private fun decodeModeOrder(raw: String?): List<OpticaCameraMode> {
         if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MODE_ORDER
         return raw.split(",")
@@ -134,6 +139,7 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_SUBJECT_TRACKING = booleanPreferencesKey("subject_tracking_enabled")
         private val KEY_MIRROR_SELFIE = booleanPreferencesKey("mirror_selfie_enabled")
         private val KEY_EFFECTS_ENABLED = booleanPreferencesKey("photo_effects_enabled")
+        private val KEY_FACE_DETECTION = booleanPreferencesKey("face_detection_enabled")
 
         fun sanitizeModeOrderAndEnabled(
             order: List<OpticaCameraMode>,
