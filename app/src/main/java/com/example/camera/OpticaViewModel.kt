@@ -24,6 +24,7 @@ import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
 import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.OpticaVideoResolution
+import com.example.camera.model.OpticaWatermarkStyle
 import com.example.camera.model.PortraitSubjectMode
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
@@ -93,6 +94,7 @@ data class OpticaUiState(
     val showSettingsSheet: Boolean = false,
     val showInspectorSheet: Boolean = false,
     val lastCapturedPhoto: CapturedPhoto? = null,
+    val quickThumbnailBitmap: Bitmap? = null,
     val statusBannerMessage: String? = null,
     val captureFlashTick: Long = 0L,
     val focusReticle: FocusReticleState? = null,
@@ -371,6 +373,11 @@ class OpticaViewModel(
                 controller.updateSubjectTrackingEnabled(loaded.subjectTrackingEnabled)
                 controller.updateFaceDetectionEnabled(loaded.faceDetectionEnabled)
                 controller.updateMirrorSelfie(loaded.mirrorSelfie)
+                controller.updateWatermarkSettings(
+                    enabled = loaded.watermarkEnabled,
+                    style = loaded.watermarkStyle,
+                    customText = loaded.watermarkCustomText,
+                )
                 if (!loaded.effectsEnabled) {
                     controller.updatePhotoEffect(OpticaPhotoEffect.ORIGINAL)
                 }
@@ -664,7 +671,7 @@ class OpticaViewModel(
             // Reset settle-debounce while sweeping fast across lenses so we land directly on target sensor
             lensSwitchDebounceJob?.cancel()
             lensSwitchDebounceJob = viewModelScope.launch {
-                delay(115L)
+                delay(85L)
                 val latest = _uiState.value
                 if (latest.sessionState is SessionVisualState.Recording) return@launch
                 val (settledLensId, settledSensorZoom) = resolveLensAndSensorZoom(
@@ -1467,7 +1474,7 @@ class OpticaViewModel(
 
             try {
                 val result = withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(28_000L) {
+                    withTimeoutOrNull(18_000L) {
                         controller.captureStillPhoto(
                             displayRotation = displayRotation,
                             cameraMode = stateSnapshot.cameraMode,
@@ -1485,6 +1492,11 @@ class OpticaViewModel(
                                     }
                                 }
                             },
+                            onQuickThumbnail = { bmp ->
+                                if (bmp != null) {
+                                    _uiState.update { st -> st.copy(quickThumbnailBitmap = bmp) }
+                                }
+                            },
                             onSensorReleased = {
                                 restoreStreamingIfStillCapturing()
                             },
@@ -1499,6 +1511,7 @@ class OpticaViewModel(
                     _uiState.update { state ->
                         state.copy(
                             lastCapturedPhoto = photo,
+                            quickThumbnailBitmap = null,
                             cameras = state.cameras.map { cam ->
                                 if (cam.id == selected.id) {
                                     cam.copy(
@@ -1516,6 +1529,7 @@ class OpticaViewModel(
                         showTemporaryBanner("+ RAW DNG")
                     }
                 }.onFailure { err ->
+                    _uiState.update { it.copy(quickThumbnailBitmap = null) }
                     showTemporaryBanner("Échec : ${err.message}")
                 }
             } finally {
@@ -1643,7 +1657,8 @@ class OpticaViewModel(
         val next = when (_uiState.value.hdrMode) {
             OpticaHdrMode.OFF -> OpticaHdrMode.HDR
             OpticaHdrMode.HDR -> OpticaHdrMode.HDR_PLUS
-            OpticaHdrMode.HDR_PLUS -> OpticaHdrMode.OFF
+            OpticaHdrMode.HDR_PLUS -> OpticaHdrMode.ENHANCED_HDR
+            OpticaHdrMode.ENHANCED_HDR -> OpticaHdrMode.OFF
         }
         viewModelScope.launch {
             userPrefsRepo.setHdrMode(next)
@@ -1707,6 +1722,40 @@ class OpticaViewModel(
         }
         viewModelScope.launch {
             userPrefsRepo.setMirrorSelfie(enabled)
+        }
+    }
+
+    fun setWatermarkEnabled(enabled: Boolean) {
+        val cur = _uiState.value.userSettings
+        controller.updateWatermarkSettings(enabled, cur.watermarkStyle, cur.watermarkCustomText)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(watermarkEnabled = enabled))
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setWatermarkEnabled(enabled)
+        }
+    }
+
+    fun setWatermarkStyle(style: OpticaWatermarkStyle) {
+        val cur = _uiState.value.userSettings
+        controller.updateWatermarkSettings(cur.watermarkEnabled, style, cur.watermarkCustomText)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(watermarkStyle = style))
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setWatermarkStyle(style)
+        }
+    }
+
+    fun setWatermarkCustomText(text: String) {
+        val trimmed = text.take(40)
+        val cur = _uiState.value.userSettings
+        controller.updateWatermarkSettings(cur.watermarkEnabled, cur.watermarkStyle, trimmed)
+        _uiState.update {
+            it.copy(userSettings = it.userSettings.copy(watermarkCustomText = trimmed))
+        }
+        viewModelScope.launch {
+            userPrefsRepo.setWatermarkCustomText(trimmed)
         }
     }
 

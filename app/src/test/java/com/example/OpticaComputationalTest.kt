@@ -13,6 +13,8 @@ import com.example.camera.PortraitMetadataHelper
 import com.example.camera.PortraitOpticalLens
 import com.example.camera.PortraitSegmentationEngine
 import com.example.camera.PortraitXmpMetadata
+import com.example.camera.WatermarkMetadata
+import com.example.camera.WatermarkProcessor
 import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
@@ -23,6 +25,7 @@ import com.example.camera.model.LiveTelemetry
 import com.example.camera.model.OpticaCameraMode
 import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaUserSettings
+import com.example.camera.model.OpticaWatermarkStyle
 import com.example.camera.model.SessionVisualState
 import com.example.camera.model.TucanaHalCapabilities
 import org.junit.Assert.assertEquals
@@ -118,12 +121,21 @@ class OpticaComputationalTest {
         val settings = OpticaUserSettings()
         assertEquals(OpticaHdrMode.HDR, settings.hdrMode)
 
-        val stateScanning = OpticaUiState(
-            userSettings = settings.copy(hdrMode = OpticaHdrMode.HDR_PLUS),
+        val stateEnhanced = OpticaUiState(
+            userSettings = settings.copy(hdrMode = OpticaHdrMode.ENHANCED_HDR),
             telemetry = LiveTelemetry(afState = "SCAN", focusDistanceDiopters = 2.0f),
         )
-        assertEquals(OpticaHdrMode.HDR_PLUS, stateScanning.hdrMode)
-        assertFalse(stateScanning.liveAfFocused)
+        assertEquals(OpticaHdrMode.ENHANCED_HDR, stateEnhanced.hdrMode)
+        assertFalse(stateEnhanced.liveAfFocused)
+
+        val offSteps = HdrProcessor.computeBracketEvSteps(-6, 6, 1f / 3f, OpticaHdrMode.OFF)
+        val hdrSteps = HdrProcessor.computeBracketEvSteps(-6, 6, 1f / 3f, OpticaHdrMode.HDR)
+        val hdrPlusSteps = HdrProcessor.computeBracketEvSteps(-6, 6, 1f / 3f, OpticaHdrMode.HDR_PLUS)
+        val enhancedSteps = HdrProcessor.computeBracketEvSteps(-8, 8, 1f / 3f, OpticaHdrMode.ENHANCED_HDR)
+        assertTrue(offSteps.isEmpty())
+        assertEquals(3, hdrSteps.size)
+        assertEquals(4, hdrPlusSteps.size)
+        assertEquals(5, enhancedSteps.size)
     }
 
     @Test
@@ -704,12 +716,37 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `optical photo effects occupy ordinals above 10 and include spatial rendering styles`() {
+    fun `optical photo effects include 16 native 3D LUT looks and 7 spatial rendering styles`() {
         val effects = OpticaPhotoEffect.entries
-        assertEquals(18, effects.size)
+        assertEquals(24, effects.size)
+        assertEquals(OpticaPhotoEffect.ORIGINAL, effects[0])
+        val lutLooks = effects.filter { !it.isOpticalRender && it.ordinal > 0 }
+        assertEquals(16, lutLooks.size)
+        assertTrue("3D LUT looks must occupy ordinals 1..16", lutLooks.all { it.ordinal in 1..16 })
         val optical = effects.filter { it.isOpticalRender }
-        assertTrue("Expected at least 7 optical rendering effects", optical.size >= 7)
-        assertTrue("Optical styles must skip 3D LUT ordinals 1..10", optical.all { it.ordinal >= 11 })
+        assertEquals(7, optical.size)
+        assertTrue("Optical styles must skip 3D LUT ordinals 1..16", optical.all { it.ordinal >= 17 })
+    }
+
+    @Test
+    fun `watermark processor resolves all 4 styles and builds clean optical telemetry`() {
+        assertEquals("Xiaomi Note 10 Pro", WatermarkProcessor.resolveTitle(OpticaWatermarkStyle.XIAOMI_NOTE_10_PRO, "X"))
+        assertEquals("Mi CC9 Pro", WatermarkProcessor.resolveTitle(OpticaWatermarkStyle.MI_CC9_PRO, "X"))
+        assertEquals("OPTICA", WatermarkProcessor.resolveTitle(OpticaWatermarkStyle.OPTICA, "X"))
+        assertEquals("Studio Tucana", WatermarkProcessor.resolveTitle(OpticaWatermarkStyle.CUSTOM, "  Studio Tucana  "))
+        assertEquals("Optica", WatermarkProcessor.resolveTitle(OpticaWatermarkStyle.CUSTOM, "   "))
+
+        val meta = WatermarkMetadata(
+            focalLengthMm = 26.8f,
+            aperture = 1.69f,
+            exposureTimeNs = 2_000_000L,
+            iso = 100,
+        )
+        val telemetry = meta.buildTelemetryLine()
+        assertTrue(telemetry.contains("27mm"))
+        assertTrue(telemetry.contains("f/1.69"))
+        assertTrue(telemetry.contains("1/500s"))
+        assertTrue(telemetry.contains("ISO100"))
     }
 
     @Test

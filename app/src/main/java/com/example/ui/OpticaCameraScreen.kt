@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,10 +72,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.FlashAuto
-import androidx.compose.material.icons.rounded.FlashOff
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,8 +97,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -343,6 +344,9 @@ fun OpticaCameraScreen(
                 onToggleFaceDetection = viewModel::setFaceDetectionEnabled,
                 onToggleMirrorSelfie = viewModel::setMirrorSelfie,
                 onToggleEffectsEnabled = viewModel::setEffectsEnabled,
+                onToggleWatermark = viewModel::setWatermarkEnabled,
+                onSelectWatermarkStyle = viewModel::setWatermarkStyle,
+                onChangeWatermarkCustomText = viewModel::setWatermarkCustomText,
                 onToggleEnabledMode = viewModel::toggleEnabledMode,
                 onMoveModeUp = viewModel::moveModeUp,
                 onMoveModeDown = viewModel::moveModeDown,
@@ -744,6 +748,7 @@ private fun OpticaViewfinderWorkspace(
                 isMacroSelected = uiState.selectedCameraId == "4",
                 showGrid = uiState.showGrid,
                 lastCapturedPhoto = uiState.lastCapturedPhoto,
+                quickThumbnailBitmap = uiState.quickThumbnailBitmap,
                 isProcessingGallery = uiState.isBackgroundProcessing,
                 processingProgress = uiState.processingProgress,
                 canUseShutter = uiState.canUseShutter,
@@ -879,20 +884,14 @@ private fun MiuiTranslucentTopBar(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .testTag("flash_button"),
                 ) {
-                    val flashIcon = when {
-                        !hasFlash || flashMode == OpticaFlashMode.OFF -> Icons.Rounded.FlashOff
-                        flashMode == OpticaFlashMode.AUTO -> Icons.Rounded.FlashAuto
-                        flashMode == OpticaFlashMode.ON -> Icons.Rounded.FlashOn
-                        else -> Icons.Rounded.FlashlightOn
-                    }
                     val flashActive = hasFlash && flashMode != OpticaFlashMode.OFF
-                    Icon(
-                        imageVector = flashIcon,
-                        contentDescription = stringResource(R.string.flash_mode_cd),
+                    LeicaFlashIcon(
+                        flashMode = flashMode,
+                        hasFlash = hasFlash,
                         tint = when {
                             !hasFlash -> Color.White.copy(alpha = 0.36f)
                             flashActive -> MaterialTheme.colorScheme.primary
-                            else -> Color.White.copy(alpha = 0.92f)
+                            else -> Color.White.copy(alpha = 0.94f)
                         },
                         modifier = Modifier.size(21.dp),
                     )
@@ -903,7 +902,7 @@ private fun MiuiTranslucentTopBar(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             style = TextStyle(shadow = iconShadow),
-                            modifier = Modifier.padding(start = 4.dp),
+                            modifier = Modifier.padding(start = 5.dp),
                         )
                     }
                 }
@@ -947,73 +946,64 @@ private fun MiuiTranslucentTopBar(
                     }
                 } else {
                     if (showHdrControl) {
-                        val hdrBg = when (hdrMode) {
-                            OpticaHdrMode.OFF -> Color.Black.copy(alpha = 0.28f)
-                            OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.18f)
-                            OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                        }
-                        val hdrBorder = when (hdrMode) {
-                            OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.20f)
-                            OpticaHdrMode.HDR -> Color.White.copy(alpha = 0.65f)
-                            OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
-                        }
                         val hdrTint = when (hdrMode) {
-                            OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.50f)
+                            OpticaHdrMode.OFF -> Color.White.copy(alpha = 0.56f)
                             OpticaHdrMode.HDR -> Color.White
                             OpticaHdrMode.HDR_PLUS -> MaterialTheme.colorScheme.primary
+                            OpticaHdrMode.ENHANCED_HDR -> MaterialTheme.colorScheme.primary
                         }
-                        Surface(
-                            color = hdrBg,
-                            shape = CircleShape,
-                            border = BorderStroke(0.9.dp, hdrBorder),
+                        val hdrText = when (hdrMode) {
+                            OpticaHdrMode.OFF -> "OFF"
+                            OpticaHdrMode.HDR -> "HDR"
+                            OpticaHdrMode.HDR_PLUS -> "HDR+"
+                            OpticaHdrMode.ENHANCED_HDR -> "HDR++"
+                        }
+                        // 100% transparent Leica-style floating HDR indicator (zero background pill or border)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .clickable(enabled = !isRecording && !isCapturing) { onCycleHdr() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("hdr_button"),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.HdrStrong,
-                                    contentDescription = stringResource(R.string.hdr_mode_cd),
-                                    tint = hdrTint,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = when (hdrMode) {
-                                        OpticaHdrMode.OFF -> "OFF"
-                                        OpticaHdrMode.HDR -> "HDR"
-                                        OpticaHdrMode.HDR_PLUS -> "HDR+"
-                                    },
-                                    color = hdrTint,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.HdrStrong,
+                                contentDescription = stringResource(R.string.hdr_mode_cd),
+                                tint = hdrTint,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = hdrText,
+                                color = hdrTint,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (hdrMode == OpticaHdrMode.ENHANCED_HDR) FontWeight.ExtraBold else FontWeight.Bold,
+                                letterSpacing = 0.4.sp,
+                                style = TextStyle(shadow = iconShadow),
+                            )
                         }
                     }
 
                     if (!isVideoMode) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.34f),
-                            shape = CircleShape,
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                        // 100% transparent floating aspect ratio control
+                        Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .clickable(enabled = !isRecording) { onCycleRatio() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("ratio_button"),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = aspectRatio.label,
                                 color = Color.White,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                letterSpacing = 0.4.sp,
+                                style = TextStyle(shadow = iconShadow),
                             )
                         }
                     } else if (!showHdrControl) {
@@ -1074,6 +1064,83 @@ private fun MiuiTranslucentTopBar(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Custom Leica-style precision flash icon drawn via Canvas:
+ * razor-sharp italic bolt with refined diagonal strike (OFF), subtle "A" dot badge (AUTO),
+ * or balanced continuous rays (TORCH).
+ */
+@Composable
+private fun LeicaFlashIcon(
+    flashMode: OpticaFlashMode,
+    hasFlash: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val shadowColor = Color.Black.copy(alpha = 0.55f)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val bolt = Path().apply {
+            moveTo(w * 0.58f, h * 0.10f)
+            lineTo(w * 0.25f, h * 0.54f)
+            lineTo(w * 0.50f, h * 0.54f)
+            lineTo(w * 0.42f, h * 0.90f)
+            lineTo(w * 0.76f, h * 0.44f)
+            lineTo(w * 0.51f, h * 0.44f)
+            close()
+        }
+        val strokeW = (w * 0.068f).coerceAtLeast(1.2f)
+        val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Subtle dark drop silhouette for legibility against bright highlights
+        drawPath(
+            path = bolt,
+            color = shadowColor,
+            style = Stroke(width = strokeW + 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+
+        val isFilled = hasFlash && (flashMode == OpticaFlashMode.ON || flashMode == OpticaFlashMode.TORCH)
+        if (isFilled) {
+            drawPath(path = bolt, color = tint)
+        } else {
+            drawPath(path = bolt, color = tint, style = strokeStyle)
+        }
+
+        if (!hasFlash || flashMode == OpticaFlashMode.OFF) {
+            // Precision diagonal strike-through
+            val start = Offset(w * 0.16f, h * 0.18f)
+            val end = Offset(w * 0.84f, h * 0.82f)
+            drawLine(color = shadowColor, start = start, end = end, strokeWidth = strokeW + 1.6f, cap = StrokeCap.Round)
+            drawLine(color = tint, start = start, end = end, strokeWidth = strokeW, cap = StrokeCap.Round)
+        } else if (flashMode == OpticaFlashMode.AUTO) {
+            // Minimal geometric "A" indicator in bottom-right corner
+            val ax = w * 0.78f
+            val ayTop = h * 0.62f
+            val ayBot = h * 0.90f
+            val leg = w * 0.11f
+            val aStroke = strokeW * 0.85f
+            val aPath = Path().apply {
+                moveTo(ax - leg, ayBot)
+                lineTo(ax, ayTop)
+                lineTo(ax + leg, ayBot)
+                moveTo(ax - leg * 0.55f, (ayTop + ayBot) * 0.58f)
+                lineTo(ax + leg * 0.55f, (ayTop + ayBot) * 0.58f)
+            }
+            drawPath(aPath, color = shadowColor, style = Stroke(width = aStroke + 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(aPath, color = tint, style = Stroke(width = aStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        } else if (flashMode == OpticaFlashMode.TORCH) {
+            // Fine symmetrical beam rays indicating continuous illumination
+            val rayW = strokeW * 0.82f
+            val r1s = Offset(w * 0.76f, h * 0.22f)
+            val r1e = Offset(w * 0.90f, h * 0.14f)
+            val r2s = Offset(w * 0.82f, h * 0.36f)
+            val r2e = Offset(w * 0.94f, h * 0.36f)
+            drawLine(color = tint, start = r1s, end = r1e, strokeWidth = rayW, cap = StrokeCap.Round)
+            drawLine(color = tint, start = r2s, end = r2e, strokeWidth = rayW, cap = StrokeCap.Round)
         }
     }
 }
@@ -1193,6 +1260,7 @@ private fun LeicaUnifiedBottomDeck(
     isMacroSelected: Boolean,
     showGrid: Boolean,
     lastCapturedPhoto: CapturedPhoto?,
+    quickThumbnailBitmap: Bitmap?,
     isProcessingGallery: Boolean,
     processingProgress: Float?,
     canUseShutter: Boolean,
@@ -1547,6 +1615,7 @@ private fun LeicaUnifiedBottomDeck(
         ) {
             GalleryThumbnailButton(
                 lastCapturedPhoto = lastCapturedPhoto,
+                quickThumbnailBitmap = quickThumbnailBitmap,
                 isProcessing = isProcessingGallery,
                 processingProgress = processingProgress,
                 onClick = onOpenGallery,
@@ -1614,14 +1683,15 @@ private fun RecordingTimerPill(
 @Composable
 private fun GalleryThumbnailButton(
     lastCapturedPhoto: CapturedPhoto?,
+    quickThumbnailBitmap: Bitmap?,
     isProcessing: Boolean,
     processingProgress: Float?,
     onClick: () -> Unit,
 ) {
-    val thumb = lastCapturedPhoto?.thumbnail
+    val thumb = quickThumbnailBitmap ?: lastCapturedPhoto?.thumbnail
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (isProcessing) 0.68f else 1f,
-        animationSpec = tween(180),
+        targetValue = if (isProcessing) 0.78f else 1f,
+        animationSpec = tween(160),
         label = "gallery_processing_alpha",
     )
 
@@ -1655,7 +1725,7 @@ private fun GalleryThumbnailButton(
                             .fillMaxSize()
                             .graphicsLayer { alpha = thumbAlpha },
                     )
-                    if (lastCapturedPhoto.isVideo) {
+                    if (quickThumbnailBitmap == null && lastCapturedPhoto?.isVideo == true) {
                         Box(
                             modifier = Modifier
                                 .size(22.dp)

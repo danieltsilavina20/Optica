@@ -48,6 +48,7 @@ import com.example.camera.model.OpticaHdrMode
 import com.example.camera.model.OpticaOutputFormat
 import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaVideoResolution
+import com.example.camera.model.OpticaWatermarkStyle
 import com.example.camera.model.SessionLogEntry
 import com.example.camera.model.SessionVisualState
 import com.example.camera.model.SubjectBoxNorm
@@ -217,6 +218,23 @@ class TucanaCameraController(
 
     @Volatile
     private var activePhotoEffect: OpticaPhotoEffect = OpticaPhotoEffect.ORIGINAL
+
+    @Volatile
+    private var activeWatermarkEnabled: Boolean = false
+
+    @Volatile
+    private var activeWatermarkStyle: OpticaWatermarkStyle = OpticaWatermarkStyle.XIAOMI_NOTE_10_PRO
+
+    @Volatile
+    private var activeWatermarkCustomText: String = ""
+
+    private data class TrackedFaceEntry(
+        val box: SubjectBoxNorm,
+        val lastSeenMs: Long,
+    )
+
+    private val multiFaceLock = Any()
+    private var trackedMultiFaces: List<TrackedFaceEntry> = emptyList()
 
     @Volatile
     private var lastFaceDetectedMs: Long = 0L
@@ -1015,7 +1033,7 @@ class TucanaCameraController(
                                                     ) {
                                                         val mlBoxes = aiCamAnalyzer.detectAllFaceBoxes(analysisBmp)
                                                         if (generation.get() == currentGen) {
-                                                            activeDetectedFacesCallback?.invoke(mlBoxes)
+                                                            emitStabilizedMultiFaces(mlBoxes, SystemClock.elapsedRealtime())
                                                         }
                                                     }
                                                 }
@@ -1078,7 +1096,7 @@ class TucanaCameraController(
                     chars = chars,
                     targets = emptyList(),
                     tele5xProfile = tele5xProfile,
-                    zoomRatio = if (tele5xProfile != null) 1.0f else activeZoomRatio,
+                    zoomRatio = activeZoomRatio,
                     flashMode = activeFlashMode,
                     cameraMode = options.cameraMode,
                 ).build()
@@ -1187,7 +1205,7 @@ class TucanaCameraController(
                 chars = chars,
                 targets = repeatingTargets,
                 tele5xProfile = tele5xProfile,
-                zoomRatio = if (tele5xProfile != null) 1.0f else liveOpenZoom,
+                zoomRatio = liveOpenZoom,
                 flashMode = activeFlashMode,
                 cameraMode = options.cameraMode,
             )
@@ -1248,7 +1266,7 @@ class TucanaCameraController(
                         val faces = result.get(CaptureResult.STATISTICS_FACES)
                         val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
 
-                        if (activeFaceDetectionEnabled && nowTrack - lastMultiFaceEmitMs >= 50L) {
+                        if (activeFaceDetectionEnabled && nowTrack - lastMultiFaceEmitMs >= 45L) {
                             lastMultiFaceEmitMs = nowTrack
                             if (faces != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
                                 val mappedFaces = faces.mapNotNull { f ->
@@ -1264,7 +1282,7 @@ class TucanaCameraController(
                                 if (mappedFaces.isNotEmpty()) {
                                     lastHardwareMultiFaceMs = nowTrack
                                 }
-                                activeDetectedFacesCallback?.invoke(mappedFaces)
+                                emitStabilizedMultiFaces(mappedFaces, nowTrack)
                             }
                         }
 
@@ -1445,6 +1463,9 @@ class TucanaCameraController(
         if (!enabled) {
             lastHardwareMultiFaceMs = 0L
             lastMultiFaceEmitMs = 0L
+            synchronized(multiFaceLock) {
+                trackedMultiFaces = emptyList()
+            }
             activeDetectedFacesCallback?.invoke(emptyList())
         }
         cameraHandler.post {
@@ -1460,17 +1481,94 @@ class TucanaCameraController(
         activePhotoEffect = effect
     }
 
+    fun updateWatermarkSettings(
+        enabled: Boolean,
+        style: OpticaWatermarkStyle,
+        customText: String,
+    ) {
+        activeWatermarkEnabled = enabled
+        activeWatermarkStyle = style
+        activeWatermarkCustomText = customText
+    }
+
+    private fun emitStabilizedMultiFaces(rawFaces: List<SubjectBoxNorm>, nowMs: Long) {
+        val holdWindowMs = 820L
+        val nextBoxes = synchronized(multiFaceLock) {
+            val usedPrev = BooleanArray(trackedMultiFaces.size)
+            val updated = ArrayList<TrackedFaceEntry>(maxOf(rawFaces.size, trackedMultiFaces.size))
+
+            for (incoming in rawFaces) {
+                val icx = (incoming.left + incoming.right) * 0.5f
+                val icy = (incoming.top + incoming.bottom) * 0.5f
+                var bestIdx = -1
+                var bestDist = 0.22f
+                for (i in trackedMultiFaces.indices) {
+                    if (usedPrev[i]) continue
+                    val prev = trackedMultiFaces[i].box
+                    val pcx = (prev.left + prev.right) * 0.5f
+                    val pcy = (prev.top + prev.bottom) * 0.5f
+                    val dx = icx - pcx
+                    val dy = icy - pcy
+                    val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestIdx = i
+                    }
+                }
+                if (bestIdx >= 0) {
+                    usedPrev[bestIdx] = true
+                    val prev = trackedMultiFaces[bestIdx].box
+                    val dl = kotlin.math.abs(incoming.left - prev.left)
+                    val dt = kotlin.math.abs(incoming.top - prev.top)
+                    val dr = kotlin.math.abs(incoming.right - prev.right)
+                    val db = kotlin.math.abs(incoming.bottom - prev.bottom)
+                    val maxDelta = maxOf(dl, dt, dr, db)
+                    val smoothed = if (maxDelta < 0.008f) {
+                        prev
+                    } else {
+                        val gain = when {
+                            maxDelta > 0.14f -> 0.52f
+                            maxDelta > 0.05f -> 0.36f
+                            else -> 0.24f
+                        }
+                        SubjectBoxNorm(
+                            left = prev.left + (incoming.left - prev.left) * gain,
+                            top = prev.top + (incoming.top - prev.top) * gain,
+                            right = prev.right + (incoming.right - prev.right) * gain,
+                            bottom = prev.bottom + (incoming.bottom - prev.bottom) * gain,
+                            isFace = true,
+                        )
+                    }
+                    updated.add(TrackedFaceEntry(smoothed, nowMs))
+                } else {
+                    updated.add(TrackedFaceEntry(incoming, nowMs))
+                }
+            }
+
+            // Retain recently seen faces across momentary HAL/ML drops so boxes never blink
+            for (i in trackedMultiFaces.indices) {
+                if (!usedPrev[i] && nowMs - trackedMultiFaces[i].lastSeenMs <= holdWindowMs) {
+                    updated.add(trackedMultiFaces[i])
+                }
+            }
+
+            trackedMultiFaces = updated
+            updated.map { it.box }
+        }
+        activeDetectedFacesCallback?.invoke(nextBoxes)
+    }
+
     /**
-     * Applies per-sensor calibrated ISP mastering (when not already run),
-     * the active editorial color effect (if any), and horizontal selfie mirror
-     * (when shooting with the front camera and mirror selfie is enabled), recycling
-     * intermediate bitmaps cleanly.
+     * Applies per-sensor calibrated ISP mastering (when explicitly requested),
+     * active film/optical effect, horizontal selfie mirror, and optional watermark,
+     * recycling intermediate bitmaps cleanly.
      */
     private fun applyFinalPhotoFinishing(
         source: Bitmap,
         isFront: Boolean,
         lensId: String = if (isFront) "1" else "0",
         applyIspMastering: Boolean = false,
+        watermarkMeta: WatermarkMetadata? = null,
     ): Bitmap {
         var current = source
         if (applyIspMastering) {
@@ -1511,6 +1609,24 @@ class TucanaCameraController(
             if (mirrored !== current) {
                 current.recycle()
                 current = mirrored
+            }
+        }
+        if (activeWatermarkEnabled) {
+            val meta = watermarkMeta ?: WatermarkMetadata(
+                focalLengthMm = activeNode?.focalLengthsMm?.firstOrNull(),
+                aperture = activeNode?.apertures?.firstOrNull(),
+                exposureTimeNs = activeExposureTimeNs,
+                iso = activeIso,
+            )
+            val stamped = WatermarkProcessor.applyWatermark(
+                source = current,
+                style = activeWatermarkStyle,
+                customText = activeWatermarkCustomText,
+                metadata = meta,
+            )
+            if (stamped !== current) {
+                current.recycle()
+                current = stamped
             }
         }
         return current
@@ -1584,6 +1700,7 @@ class TucanaCameraController(
         onHdrStage: (String) -> Unit = {},
         onAiStage: (String) -> Unit = {},
         onSensorReleased: () -> Unit = {},
+        onQuickThumbnail: (Bitmap?) -> Unit = {},
         onLog: (SessionLogEntry) -> Unit,
     ): Result<CapturedPhoto> {
         val grabResult = cameraMutex.withLock {
@@ -1655,7 +1772,10 @@ class TucanaCameraController(
                 return@withLock res to null
             }
 
-            if (hdrMode == OpticaHdrMode.HDR_PLUS &&
+            val wantsMultiFrameHdr = (hdrMode == OpticaHdrMode.HDR ||
+                hdrMode == OpticaHdrMode.HDR_PLUS ||
+                hdrMode == OpticaHdrMode.ENHANCED_HDR)
+            if (wantsMultiFrameHdr &&
                 (cameraMode == OpticaCameraMode.PHOTO || cameraMode == OpticaCameraMode.BOKEH || cameraMode == OpticaCameraMode.PORTRAIT) &&
                 outputFormat == OpticaOutputFormat.JPEG &&
                 activeTeleProfile?.yuvOnlyPreview != true &&
@@ -1664,7 +1784,7 @@ class TucanaCameraController(
                 val aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                 val aeStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: (1f / 3f)
                 val bracketSteps = if (aeRange != null) {
-                    HdrProcessor.computeBracketEvSteps(aeRange.lower, aeRange.upper, aeStep)
+                    HdrProcessor.computeBracketEvSteps(aeRange.lower, aeRange.upper, aeStep, hdrMode)
                 } else {
                     emptyList()
                 }
@@ -1681,6 +1801,7 @@ class TucanaCameraController(
                         screenAspectPortrait = screenAspectPortrait,
                         portraitApertureFStop = portraitApertureFStop,
                         bracketSteps = bracketSteps,
+                        hdrMode = hdrMode,
                         onHdrStage = onHdrStage,
                         onPortraitStage = onPortraitStage,
                         onLog = onLog,
@@ -1826,19 +1947,31 @@ class TucanaCameraController(
                 }
 
                 lastSavedDngUri = null
-                val targetsPrimary = buildList {
-                    add(reader.surface)
-                    if (wantsRaw && rawReader != null) add(rawReader.surface)
+                // On tucana ID 5 (tele5xProfile), use TEMPLATE_PREVIEW with preview+YUV reader
+                // so the captured frame matches the exact live 5x optical stream & crop.
+                val useTeleLiveMatchCapture = activeTeleProfile != null &&
+                    activeTeleProfile?.yuvOnlyPreview != true &&
+                    reader.imageFormat == ImageFormat.YUV_420_888
+                val targetsPrimary = if (useTeleLiveMatchCapture) {
+                    listOfNotNull(activePreviewSurface, reader.surface).distinct()
+                } else {
+                    buildList {
+                        add(reader.surface)
+                        if (wantsRaw && rawReader != null) add(rawReader.surface)
+                    }
+                }
+                if (useTeleLiveMatchCapture) {
+                    runCatching { reader.acquireLatestImage()?.close() }
                 }
 
                 val (rawJpegBytes, _) = try {
                     val primaryTimeout = if (reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile != null) {
-                        2500L
+                        2200L
                     } else {
-                        5500L
+                        5000L
                     }
                     runCaptureAttempt(
-                        template = CameraDevice.TEMPLATE_STILL_CAPTURE,
+                        template = if (useTeleLiveMatchCapture) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE,
                         targets = targetsPrimary,
                         timeoutMs = primaryTimeout,
                     )
@@ -1849,16 +1982,16 @@ class TucanaCameraController(
                             runCaptureAttempt(
                                 template = CameraDevice.TEMPLATE_STILL_CAPTURE,
                                 targets = listOf(reader.surface),
-                                timeoutMs = 4500L,
+                                timeoutMs = 4200L,
                             )
                         }
                         reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile?.yuvOnlyPreview != true -> {
-                            onLog(logEntry(node.id, LogLevel.WARN, "Capture STILL fallback -> TEMPLATE_PREVIEW (${primaryErr.message})"))
+                            onLog(logEntry(node.id, LogLevel.WARN, "Capture fallback -> TEMPLATE_STILL_CAPTURE (${primaryErr.message})"))
                             val fallbackTargets = listOfNotNull(activePreviewSurface, reader.surface).distinct()
                             runCaptureAttempt(
-                                template = CameraDevice.TEMPLATE_PREVIEW,
+                                template = if (useTeleLiveMatchCapture) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW,
                                 targets = fallbackTargets,
-                                timeoutMs = 3500L,
+                                timeoutMs = 3200L,
                             )
                         }
                         else -> throw primaryErr
@@ -1906,20 +2039,30 @@ class TucanaCameraController(
         // Camera2 sensor & mutex are now free — immediately release viewfinder / shutter like GCam!
         onSensorReleased()
 
+        // Emit instant low-cost thumbnail right away so the bottom-left gallery button responds immediately
+        val instantThumb = decodeThumbnailBitmap(grab.rawJpegBytes, grab.decodeRotation)
+        if (instantThumb != null) {
+            onQuickThumbnail(instantThumb)
+        }
+
         val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
         val alreadyNative108Mp = cameraMode == OpticaCameraMode.PRO_108MP && grab.capturedLongSide >= 10000
         val isBokehMode = cameraMode == OpticaCameraMode.BOKEH
         val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT
-        val applyHdrSingle = (hdrMode == OpticaHdrMode.HDR || hdrMode == OpticaHdrMode.HDR_PLUS) &&
+        val applyHdrSingle = (hdrMode == OpticaHdrMode.HDR ||
+            hdrMode == OpticaHdrMode.HDR_PLUS ||
+            hdrMode == OpticaHdrMode.ENHANCED_HDR) &&
             (cameraMode == OpticaCameraMode.PHOTO || isBokehMode || isOpticalPortrait)
         val needsMirrorFlip = grab.isFront && activeMirrorSelfie
         val needsPhotoEffect = activePhotoEffect != OpticaPhotoEffect.ORIGINAL
+        val needsWatermark = activeWatermarkEnabled
+        // Fast path: standard PHOTO with HDR OFF, no effect, no watermark, no mirror, and native 4:3 skips 27MP re-encode!
         val needsBitmapPostProcess = isBokehMode ||
             isOpticalPortrait ||
             applyHdrSingle ||
             needsMirrorFlip ||
             needsPhotoEffect ||
-            cameraMode == OpticaCameraMode.PHOTO ||
+            needsWatermark ||
             (cameraMode == OpticaCameraMode.PRO_108MP && !alreadyNative108Mp) ||
             (targetAspectFloat != null && !alreadyNative108Mp)
 
@@ -1929,6 +2072,8 @@ class TucanaCameraController(
             isOpticalPortrait && applyHdrSingle -> "Portrait_HDR"
             isOpticalPortrait -> "Portrait"
             cameraMode == OpticaCameraMode.PRO_108MP -> "108MP"
+            hdrMode == OpticaHdrMode.ENHANCED_HDR && applyHdrSingle -> "HDR_Enhanced"
+            hdrMode == OpticaHdrMode.HDR_PLUS && applyHdrSingle -> "HDR+"
             applyHdrSingle -> "HDR"
             else -> null
         }
@@ -2066,9 +2211,9 @@ class TucanaCameraController(
                         applyIspMastering = !isBokehMode && !isOpticalPortrait && !alreadyNative108Mp && !applyHdrSingle,
                     )
                     val sizeLbl = "${processed.width}×${processed.height}"
-                    val jpegQuality = if (isBokehMode || isOpticalPortrait || applyHdrSingle) 98 else 97
-                    val jpegOut = MediaStorageHelper.compressBitmapToJpeg(processed, quality = jpegQuality)
+                    val jpegQuality = if (isBokehMode || isOpticalPortrait || applyHdrSingle) 95 else 94
                     val thumb = createScaledThumbnail(processed)
+                    val jpegOut = MediaStorageHelper.compressBitmapToJpeg(processed, quality = jpegQuality)
                     processed.recycle()
                     Triple(jpegOut, sizeLbl, thumb)
                 }
@@ -2611,6 +2756,7 @@ class TucanaCameraController(
         screenAspectPortrait: Float?,
         portraitApertureFStop: Float,
         bracketSteps: List<Pair<Int, Float>>,
+        hdrMode: OpticaHdrMode = OpticaHdrMode.HDR_PLUS,
         onHdrStage: (String) -> Unit,
         onPortraitStage: (String) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
@@ -2640,7 +2786,12 @@ class TucanaCameraController(
                 runAePrecaptureLocked(device, session, node, chars, onLog)
             }
 
-            onHdrStage("Capture HDR+ (3 vues)…")
+            val hdrLabel = when (hdrMode) {
+                OpticaHdrMode.ENHANCED_HDR -> "HDR Enhanced"
+                OpticaHdrMode.HDR_PLUS -> "HDR+"
+                else -> "HDR"
+            }
+            onHdrStage("Capture $hdrLabel (${bracketSteps.size} vues)…")
             val capturedBytes = mutableListOf<Pair<ByteArray, Float>>()
             for ((stepInt, evFloat) in bracketSteps) {
                 val frameDeferred = CompletableDeferred<ByteArray>()
@@ -2720,9 +2871,9 @@ class TucanaCameraController(
                 error("Aucune trame HDR+ capturée")
             }
 
-            onHdrStage("Fusion HDR+…")
+            onHdrStage("Fusion $hdrLabel…")
             val decodedFrames = mutableListOf<Pair<Bitmap, Float>>()
-            val maxHdrSide = 4096
+            val maxHdrSide = if (hdrMode == OpticaHdrMode.ENHANCED_HDR) 4096 else 3600
             for ((bytes, ev) in capturedBytes) {
                 val bmp = MediaStorageHelper.decodeOrientedBitmap(bytes, decodeRot) ?: continue
                 val curMax = maxOf(bmp.width, bmp.height)
@@ -2742,8 +2893,8 @@ class TucanaCameraController(
                 decodedFrames.add(workBmp to ev)
             }
 
-            var hdrBitmap = HdrProcessor.mergeHdrPlusFrames(decodedFrames)
-                ?: error("Échec fusion HDR+")
+            var hdrBitmap = HdrProcessor.mergeHdrPlusFrames(decodedFrames, hdrMode = hdrMode)
+                ?: error("Échec fusion $hdrLabel")
             decodedFrames.forEach { (bmp, _) ->
                 if (bmp !== hdrBitmap) bmp.recycle()
             }
@@ -2832,16 +2983,18 @@ class TucanaCameraController(
                 applyIspMastering = false,
             )
 
-            val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 97
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = jpegQuality)
+            val jpegQuality = if (isBokehMode || isOpticalPortrait || hdrMode == OpticaHdrMode.ENHANCED_HDR) 95 else 94
             val thumb = createScaledThumbnail(finalBmp)
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = jpegQuality)
             val sizeLabel = "${finalBmp.width}×${finalBmp.height}"
             finalBmp.recycle()
 
             val suffix = suffixOverride ?: when {
                 isBokehMode -> "Bokeh_HDR+"
                 isOpticalPortrait -> "Portrait_HDR+"
-                else -> "HDR+"
+                hdrMode == OpticaHdrMode.ENHANCED_HDR -> "HDR_Enhanced"
+                hdrMode == OpticaHdrMode.HDR_PLUS -> "HDR+"
+                else -> "HDR"
             }
             val uri = MediaStorageHelper.saveJpegCapture(
                 context = context,
@@ -4058,7 +4211,7 @@ class TucanaCameraController(
         } else if (activeArray != null && activeArray.width() > 0 && activeArray.height() > 0 &&
             requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
         ) {
-            if (clampedZoom <= 1.01f || tele5xProfile != null) {
+            if (clampedZoom <= 1.01f) {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, activeArray.width(), activeArray.height()))
             } else {
                 val cropW = (activeArray.width() / clampedZoom).roundToInt().coerceIn(2, activeArray.width())

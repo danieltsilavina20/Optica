@@ -75,6 +75,14 @@ enum class OpticaHdrMode(val label: String, val badgeLabel: String) {
     OFF("Désactivé", "HDR OFF"),
     HDR("HDR", "HDR"),
     HDR_PLUS("HDR+", "HDR+"),
+    ENHANCED_HDR("HDR Enhanced", "HDR++"),
+}
+
+enum class OpticaWatermarkStyle(val label: String) {
+    XIAOMI_NOTE_10_PRO("Xiaomi Note 10 Pro"),
+    MI_CC9_PRO("Mi CC9 Pro"),
+    OPTICA("Optica"),
+    CUSTOM("Personnalisé"),
 }
 
 enum class OpticaThemePreference(val label: String) {
@@ -123,6 +131,9 @@ data class OpticaUserSettings(
     val mirrorSelfie: Boolean = true,
     val effectsEnabled: Boolean = false,
     val faceDetectionEnabled: Boolean = false,
+    val watermarkEnabled: Boolean = false,
+    val watermarkStyle: OpticaWatermarkStyle = OpticaWatermarkStyle.XIAOMI_NOTE_10_PRO,
+    val watermarkCustomText: String = "",
 )
 
 data class SubjectBoxNorm(

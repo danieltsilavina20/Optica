@@ -167,7 +167,7 @@ fun HyperOsApertureControl(
                         showLabels = true,
                         showFocalLabels = false,
                         accentColor = MaterialTheme.colorScheme.primary,
-                        curvedArc = true,
+                        curvedArc = false,
                         onDeltaNormalized = { deltaNorm ->
                             isAdjusting = true
                             lastInteractionTick = System.nanoTime()
@@ -403,7 +403,7 @@ fun HyperOsZoomControl(
                         showLabels = true,
                         showFocalLabels = true,
                         accentColor = MaterialTheme.colorScheme.primary,
-                        curvedArc = true,
+                        curvedArc = false,
                         onDeltaNormalized = { deltaNorm ->
                             val curNorm = ((ln(latestZoom.coerceIn(safeMin, safeMax).toDouble()) - logMin) / (logMax - logMin)).toFloat()
                             val nextNorm = (curNorm + deltaNorm).coerceIn(0f, 1f)
@@ -614,76 +614,61 @@ private fun LeicaArcDialCanvas(
         val scaleSpanPx = size.width * 1.48f
         val offsetPx = -normalizedValue * scaleSpanPx
         val totalTicks = 72
-        val baseCurveDrop = if (curvedArc) 10.dp.toPx() else 0f
+        val baseLineY = 23.dp.toPx()
 
-        // Delicate concave barrel hairline guide with spotlight falloff at ends
-        if (curvedArc) {
-            val arcPath = Path().apply {
-                val steps = 28
-                for (s in 0..steps) {
-                    val t = s.toFloat() / steps
-                    val x = t * size.width
-                    val dr = (x - centerX) / halfW
-                    val y = 10.dp.toPx() + (dr * dr) * baseCurveDrop
-                    if (s == 0) moveTo(x, y) else lineTo(x, y)
-                }
-            }
-            drawPath(
-                path = arcPath,
-                color = Color.White.copy(alpha = 0.11f),
-                style = Stroke(width = 0.6.dp.toPx()),
-            )
-        }
-
-        // 72 machined Leica dial tick marks with smooth Gaussian spotlight falloff
+        // Straight horizontal Leica precision ruler: ticks smoothly lengthen and brighten approaching center
         for (i in 0..totalTicks) {
             val tickNorm = i.toFloat() / totalTicks.toFloat()
             val x = centerX + tickNorm * scaleSpanPx + offsetPx
             if (x < 0f || x > size.width) continue
 
             val distRatio = (abs(x - centerX) / halfW).coerceIn(0f, 1f)
-            val tickFocus = exp(-(distRatio * distRatio) * 6.5f).coerceIn(0f, 1f)
+            val tickFocus = exp(-(distRatio * distRatio) * 7.5f).coerceIn(0f, 1f)
             if (tickFocus <= 0.03f) continue
 
-            val curveY = (distRatio * distRatio) * baseCurveDrop
             val isMajor = i % 12 == 0
             val isMid = i % 6 == 0 && !isMajor
-            val baseHeight = when {
-                isMajor -> 15.dp.toPx()
-                isMid -> 10.5.dp.toPx()
-                else -> 6.dp.toPx()
+            val edgeHeight = when {
+                isMajor -> 7.5.dp.toPx()
+                isMid -> 5.8.dp.toPx()
+                else -> 4.5.dp.toPx()
             }
-            // Gently magnify tick length as it passes through the center spotlight
-            val tickHeight = baseHeight * (0.76f + 0.30f * tickFocus)
-            val topY = 8.dp.toPx() + curveY + (16.dp.toPx() - tickHeight) * 0.35f
+            val centerBoost = when {
+                isMajor -> 14.5.dp.toPx()
+                isMid -> 11.5.dp.toPx()
+                else -> 8.5.dp.toPx()
+            }
+            // Smooth center magnification anchored along a crisp horizontal baseline
+            val tickHeight = edgeHeight + centerBoost * tickFocus * tickFocus
+            val topY = baseLineY - tickHeight
             val strokeW = when {
-                isMajor -> 1.4.dp.toPx()
-                isMid -> 1.0.dp.toPx()
-                else -> 0.72.dp.toPx()
+                isMajor -> 1.35.dp.toPx() + 0.45.dp.toPx() * tickFocus
+                isMid -> 1.0.dp.toPx() + 0.25.dp.toPx() * tickFocus
+                else -> 0.72.dp.toPx() + 0.18.dp.toPx() * tickFocus
             }
             val tickAlpha = when {
-                isMajor -> 0.94f
-                isMid -> 0.62f
-                else -> 0.36f
-            } * tickFocus
+                isMajor -> 0.96f
+                isMid -> 0.70f
+                else -> 0.44f
+            } * (0.28f + 0.72f * tickFocus)
 
             drawLine(
                 color = Color.Black.copy(alpha = 0.34f * tickFocus),
                 start = Offset(x + 0.7f, topY + 0.7f),
-                end = Offset(x + 0.7f, topY + tickHeight + 0.7f),
+                end = Offset(x + 0.7f, baseLineY + 0.7f),
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round,
             )
             drawLine(
                 color = LeicaInk.copy(alpha = tickAlpha),
                 start = Offset(x, topY),
-                end = Offset(x, topY + tickHeight),
+                end = Offset(x, baseLineY),
                 strokeWidth = strokeW,
                 cap = StrokeCap.Round,
             )
         }
 
-        // Optical stop labels: continuous Leica spotlight magnification & fade (no discrete snap)
+        // Optical stop labels: continuous Leica spotlight magnification & fade along straight axis
         if (showLabels) {
             for (index in landmarks.indices) {
                 val lm = landmarks[index]
@@ -697,23 +682,23 @@ private fun LeicaArcDialCanvas(
                 if (labelAlpha <= 0.05f) continue
 
                 val stopTickFocus = exp(-(distRatio * distRatio) * 18.0f).coerceIn(0f, 1f)
-                val curveY = (distRatio * distRatio) * baseCurveDrop
 
                 // Smoothly glowing accent tick above the stop as it glides through center
                 if (stopTickFocus > 0.05f) {
+                    val accentTopY = baseLineY - (10.dp.toPx() + 13.dp.toPx() * stopTickFocus)
                     drawLine(
-                        color = accentColor.copy(alpha = 0.92f * stopTickFocus),
-                        start = Offset(x, 6.dp.toPx() + curveY),
-                        end = Offset(x, 22.dp.toPx() + curveY),
-                        strokeWidth = (1.1f + 0.6f * stopTickFocus).dp.toPx(),
+                        color = accentColor.copy(alpha = 0.94f * stopTickFocus),
+                        start = Offset(x, accentTopY),
+                        end = Offset(x, baseLineY),
+                        strokeWidth = (1.15f + 0.6f * stopTickFocus).dp.toPx(),
                         cap = StrokeCap.Round,
                     )
                 }
 
                 // Smooth scale & vertical lift as the measurement reaches the center needle
-                val labelScale = 0.56f + 0.52f * focus
-                val labelLiftY = -4.5.dp.toPx() * focus
-                val labelTopY = 30.dp.toPx() + curveY + labelLiftY
+                val labelScale = 0.58f + 0.48f * focus
+                val labelLiftY = -3.5.dp.toPx() * focus
+                val labelTopY = 30.dp.toPx() + labelLiftY
                 val labelLeftX = x - layout.size.width / 2f
                 val pivot = Offset(x, labelTopY + layout.size.height / 2f)
                 val colorBlend = (focus * focus * 1.15f).coerceIn(0f, 1f)

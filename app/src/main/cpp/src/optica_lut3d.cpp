@@ -27,33 +27,46 @@ struct LookParams {
     float grain;
     bool mono;
     bool chrome_boost;
+    float skin_protect; // 0..1 reduces oversaturation on warm skin midtones
 };
 
+// Ordinals MUST match OpticaPhotoEffect (0 = ORIGINAL, 1..16 = 3D LUT pro camera/film looks)
 LookParams params_for_ordinal(int ordinal) {
-    // Matches OpticaPhotoEffect ordinal order (0 = ORIGINAL, 1..10 = curated looks)
     switch (ordinal) {
-        case 1: // LUMINA_GOLD
-            return {1.08f, 1.04f, 0.024f, 1.06f, 1.02f, 0.90f, 0.024f, 0.008f, -0.024f, 0.035f, 0.18f, 0.14f, 0.018f, 0.006f, -0.022f, 0.055f, 0.028f, -0.038f, 0.14f, 0.018f, false, false};
-        case 2: // VELVET_NOIR
-            return {0.00f, 1.18f, 0.016f, 1.02f, 1.00f, 0.97f, 0.004f, 0.000f, -0.004f, 0.042f, 0.16f, 0.34f, 0.004f, 0.003f, 0.000f, 0.018f, 0.012f, -0.006f, 0.24f, 0.038f, true, false};
-        case 3: // PASTEL_FILM
-            return {0.86f, 0.96f, 0.047f, 1.04f, 1.02f, 0.96f, 0.031f, 0.031f, 0.020f, 0.058f, 0.22f, 0.10f, 0.006f, 0.016f, 0.014f, 0.042f, 0.026f, -0.016f, 0.10f, 0.030f, false, false};
-        case 4: // TEAL_CINEMA
-            return {0.96f, 1.10f, -0.008f, 1.03f, 1.00f, 1.04f, -0.020f, 0.012f, 0.031f, 0.032f, 0.15f, 0.26f, -0.042f, 0.016f, 0.046f, 0.062f, 0.018f, -0.036f, 0.22f, 0.026f, false, false};
-        case 5: // SOLSTICE_WARM
-            return {1.06f, 1.08f, 0.008f, 1.10f, 0.98f, 0.86f, 0.039f, 0.004f, -0.031f, 0.028f, 0.14f, 0.22f, 0.028f, -0.004f, -0.028f, 0.058f, 0.012f, -0.040f, 0.18f, 0.020f, false, false};
-        case 6: // NORDIC_MIST
-            return {0.72f, 0.98f, 0.035f, 0.94f, 0.99f, 1.07f, -0.008f, 0.016f, 0.047f, 0.052f, 0.20f, 0.12f, -0.026f, -0.004f, 0.038f, -0.010f, 0.010f, 0.028f, 0.14f, 0.018f, false, false};
-        case 7: // MATCHA_SOFT
-            return {0.82f, 0.95f, 0.039f, 0.96f, 1.05f, 0.90f, 0.016f, 0.035f, 0.008f, 0.050f, 0.18f, 0.10f, -0.020f, 0.022f, -0.016f, 0.022f, 0.032f, -0.018f, 0.12f, 0.024f, false, false};
-        case 8: // MOODY_ESPRESSO
-            return {0.78f, 1.14f, -0.039f, 1.04f, 0.99f, 0.92f, 0.031f, 0.016f, 0.000f, 0.044f, 0.24f, 0.30f, 0.014f, 0.000f, -0.018f, 0.036f, 0.016f, -0.012f, 0.28f, 0.028f, false, false};
-        case 9: // ROSE_BLOOM
-            return {0.92f, 0.97f, 0.039f, 1.07f, 0.98f, 1.01f, 0.039f, 0.012f, 0.024f, 0.048f, 0.20f, 0.10f, 0.022f, -0.008f, 0.018f, 0.048f, 0.016f, 0.014f, 0.12f, 0.020f, false, false};
-        case 10: // CHROME_STREET
-            return {1.12f, 1.16f, -0.016f, 1.05f, 1.00f, 0.98f, 0.008f, 0.000f, -0.008f, 0.022f, 0.16f, 0.36f, -0.018f, 0.002f, 0.026f, 0.038f, 0.018f, -0.022f, 0.20f, 0.032f, false, true};
+        case 1: // PORTRA_400 — creamy Kodak skin, airy highlight roll-off, gentle olive-neutral shadows
+            return {0.90f, 0.99f, 0.032f, 1.03f, 1.01f, 0.95f, 0.016f, 0.010f, 0.002f, 0.038f, 0.28f, 0.14f, 0.004f, 0.012f, 0.006f, 0.044f, 0.026f, -0.018f, 0.10f, 0.024f, false, false, 0.65f};
+        case 2: // LEICA_MONOCHROM — deep M11 silver-rich monochrome, crisp micro-contrast
+            return {0.00f, 1.22f, 0.012f, 1.01f, 1.00f, 0.99f, 0.002f, 0.000f, -0.002f, 0.018f, 0.22f, 0.42f, 0.002f, 0.002f, 0.002f, 0.014f, 0.012f, 0.006f, 0.22f, 0.032f, true, false, 0.0f};
+        case 3: // CINESTILL_800T — tungsten cinema cool cyan-blue shadows, warm sodium highlights
+            return {1.02f, 1.12f, 0.004f, 0.98f, 1.01f, 1.10f, -0.014f, 0.004f, 0.030f, 0.028f, 0.20f, 0.28f, -0.044f, 0.010f, 0.056f, 0.068f, 0.018f, -0.044f, 0.22f, 0.030f, false, false, 0.40f};
+        case 4: // CLASSIC_CHROME — Fujifilm muted documentary cyan skies, sculpted shadow density
+            return {0.78f, 1.10f, 0.004f, 0.99f, 1.01f, 0.96f, -0.004f, 0.006f, 0.012f, 0.030f, 0.24f, 0.26f, -0.018f, 0.004f, 0.018f, 0.024f, 0.018f, -0.020f, 0.16f, 0.022f, false, true, 0.55f};
+        case 5: // HASSELBLAD_NATURAL — HNCS ultra-clean natural color science & silky whites
+            return {0.98f, 1.04f, 0.014f, 1.01f, 1.00f, 0.99f, 0.004f, 0.002f, -0.002f, 0.008f, 0.30f, 0.14f, -0.004f, 0.002f, 0.006f, 0.012f, 0.008f, -0.008f, 0.08f, 0.008f, false, false, 0.70f};
+        case 6: // RICOH_POSITIVE — Ricoh GR street film punchy contrast & deep blues
+            return {1.10f, 1.18f, -0.010f, 1.04f, 1.00f, 0.98f, 0.006f, -0.002f, -0.006f, 0.014f, 0.18f, 0.38f, -0.016f, -0.002f, 0.024f, 0.026f, 0.012f, -0.018f, 0.24f, 0.028f, false, true, 0.35f};
+        case 7: // KODACHROME_64 — iconic warm amber-red slide film with dense cool shadows
+            return {1.12f, 1.15f, -0.008f, 1.07f, 0.99f, 0.92f, 0.016f, 0.002f, -0.014f, 0.020f, 0.20f, 0.34f, -0.016f, 0.006f, 0.020f, 0.048f, 0.022f, -0.032f, 0.20f, 0.028f, false, true, 0.45f};
+        case 8: // TRI_X_400 — classic photojournalism gritty B&W grain and dramatic tonal punch
+            return {0.00f, 1.26f, 0.008f, 1.02f, 1.00f, 0.98f, 0.004f, 0.000f, -0.004f, 0.032f, 0.18f, 0.44f, 0.006f, 0.004f, 0.000f, 0.018f, 0.012f, -0.008f, 0.26f, 0.052f, true, false, 0.0f};
+        case 9: // BLEACH_BYPASS — theatrical silver-retention desaturated high-contrast cinema
+            return {0.42f, 1.24f, -0.006f, 0.98f, 1.01f, 0.99f, -0.006f, 0.004f, 0.008f, 0.022f, 0.22f, 0.42f, -0.018f, 0.008f, 0.016f, 0.020f, 0.018f, -0.010f, 0.24f, 0.034f, false, false, 0.30f};
+        case 10: // GOLDEN_HOUR — lush late-afternoon sunlit film warmth
+            return {1.06f, 1.05f, 0.022f, 1.06f, 1.02f, 0.89f, 0.020f, 0.008f, -0.022f, 0.030f, 0.22f, 0.16f, 0.018f, 0.006f, -0.020f, 0.056f, 0.028f, -0.038f, 0.14f, 0.018f, false, false, 0.50f};
+        case 11: // TEAL_CINEMA — 35mm anamorphic teal & amber split-tone
+            return {0.96f, 1.10f, -0.004f, 1.03f, 1.00f, 1.04f, -0.018f, 0.010f, 0.028f, 0.028f, 0.18f, 0.28f, -0.042f, 0.016f, 0.046f, 0.062f, 0.018f, -0.036f, 0.22f, 0.026f, false, false, 0.45f};
+        case 12: // NORDIC_MIST — cool editorial minimalist film
+            return {0.72f, 0.99f, 0.034f, 0.94f, 0.99f, 1.07f, -0.006f, 0.014f, 0.042f, 0.046f, 0.22f, 0.12f, -0.026f, -0.004f, 0.038f, -0.010f, 0.010f, 0.028f, 0.12f, 0.016f, false, false, 0.50f};
+        case 13: // MATCHA_SOFT — soft botanical sage & cream highlights
+            return {0.84f, 0.96f, 0.036f, 0.96f, 1.05f, 0.90f, 0.014f, 0.030f, 0.006f, 0.044f, 0.20f, 0.10f, -0.020f, 0.022f, -0.016f, 0.022f, 0.032f, -0.018f, 0.12f, 0.022f, false, false, 0.55f};
+        case 14: // ESPRESSO_NOIR — rich moody roasted-coffee shadow depth
+            return {0.78f, 1.14f, -0.028f, 1.04f, 0.99f, 0.92f, 0.026f, 0.014f, 0.000f, 0.038f, 0.24f, 0.30f, 0.014f, 0.000f, -0.018f, 0.036f, 0.016f, -0.012f, 0.26f, 0.026f, false, false, 0.45f};
+        case 15: // ROSE_VELVET — delicate peach-rose velvet portrait film
+            return {0.92f, 0.98f, 0.036f, 1.06f, 0.98f, 1.01f, 0.034f, 0.012f, 0.022f, 0.042f, 0.22f, 0.12f, 0.020f, -0.008f, 0.018f, 0.046f, 0.016f, 0.014f, 0.10f, 0.018f, false, false, 0.60f};
+        case 16: // EKTAR_100 — vivid fine-grain landscape slide punch
+            return {1.16f, 1.12f, 0.006f, 1.05f, 1.01f, 1.02f, 0.008f, 0.000f, -0.006f, 0.012f, 0.20f, 0.28f, -0.014f, -0.004f, 0.022f, 0.032f, 0.010f, -0.024f, 0.14f, 0.014f, false, true, 0.50f};
         default:
-            return {1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false};
+            return {1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false, 0.0f};
     }
 }
 
@@ -85,16 +98,20 @@ std::vector<float> build_3d_lut(const LookParams& p) {
                 const float sr = ri * inv;
                 float r, g, b;
                 if (p.mono) {
-                    const float lum = 0.33f * sr + 0.56f * sg + 0.11f * sb;
+                    const float lum = 0.31f * sr + 0.58f * sg + 0.11f * sb;
                     const float m = (lum - 0.5f) * p.contrast + 0.5f + p.brightness;
                     r = m * p.r_scale + p.r_off;
                     g = m * p.g_scale + p.g_off;
                     b = m * p.b_scale + p.b_off;
                 } else {
                     const float lum0 = 0.2126f * sr + 0.7152f * sg + 0.0722f * sb;
-                    const float tr = lum0 + (sr - lum0) * p.sat;
-                    const float tg = lum0 + (sg - lum0) * p.sat;
-                    const float tb = lum0 + (sb - lum0) * p.sat;
+                    float eff_sat = p.sat;
+                    if (p.skin_protect > 0.01f && sr > sg && sg > sb && (sr - sb) > 0.06f && lum0 > 0.18f && lum0 < 0.88f) {
+                        eff_sat = p.sat + (1.0f - p.sat) * (p.skin_protect * 0.45f);
+                    }
+                    const float tr = lum0 + (sr - lum0) * eff_sat;
+                    const float tg = lum0 + (sg - lum0) * eff_sat;
+                    const float tb = lum0 + (sb - lum0) * eff_sat;
                     r = tr * p.contrast * p.r_scale + t_bias + p.r_off;
                     g = tg * p.contrast * p.g_scale + t_bias + p.g_off;
                     b = tb * p.contrast * p.b_scale + t_bias + p.b_off;
@@ -105,8 +122,8 @@ std::vector<float> build_3d_lut(const LookParams& p) {
                 b = eval_tone(b, p);
 
                 const float luma = 0.299f * r + 0.587f * g + 0.114f * b;
-                const float sh_w = std::pow(1.0f - luma, 1.6f);
-                const float hi_w = std::pow(luma, 1.5f);
+                const float sh_w = std::pow(1.0f - luma, 1.65f);
+                const float hi_w = std::pow(luma, 1.50f);
                 r += p.sh_r * sh_w + p.hi_r * hi_w;
                 g += p.sh_g * sh_w + p.hi_g * hi_w;
                 b += p.sh_b * sh_w + p.hi_b * hi_w;
@@ -187,7 +204,7 @@ extern "C" {
 
 OPTICA_EXPORT jint JNICALL
 Java_com_example_camera_OpticaNativeEngine_nativeGetLut3dVersion(JNIEnv*, jobject) {
-    return 200;
+    return 300;
 }
 
 OPTICA_EXPORT jboolean JNICALL
@@ -197,7 +214,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyPhotoEffectLut3d(
     jobject bitmap,
     jint effectOrdinal
 ) {
-    if (!bitmap || effectOrdinal <= 0 || effectOrdinal > 10) return JNI_FALSE;
+    if (!bitmap || effectOrdinal <= 0 || effectOrdinal > 16) return JNI_FALSE;
     AndroidBitmapInfo info;
     if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
     if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width <= 0 || info.height <= 0) return JNI_FALSE;

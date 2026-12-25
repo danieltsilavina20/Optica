@@ -1,6 +1,7 @@
 package com.example.camera
 
 import android.graphics.Bitmap
+import com.example.camera.model.OpticaHdrMode
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -82,7 +83,10 @@ object HdrProcessor {
      * Merges bracketed exposure frames `List<Pair<Bitmap, evOffset>>` into a single tone-mapped
      * high-dynamic-range ARGB_8888 Bitmap.
      */
-    fun mergeHdrPlusFrames(frames: List<Pair<Bitmap, Float>>): Bitmap? {
+    fun mergeHdrPlusFrames(
+        frames: List<Pair<Bitmap, Float>>,
+        hdrMode: OpticaHdrMode = OpticaHdrMode.HDR_PLUS,
+    ): Bitmap? {
         if (frames.isEmpty()) return null
         val refW = frames.first().first.width
         val refH = frames.first().first.height
@@ -92,6 +96,7 @@ object HdrProcessor {
             val single = valid.first().first.copy(Bitmap.Config.ARGB_8888, true) ?: return null
             return applySingleFrameHdr(single)
         }
+        val isEnhanced = hdrMode == OpticaHdrMode.ENHANCED_HDR
 
         if (OpticaNativeEngine.isHdrProLoaded) {
             val proHandle = OpticaNativeEngine.createHdrProSession()
@@ -158,12 +163,16 @@ object HdrProcessor {
             }
         }
 
-        // Full Kotlin HDR+ algorithmic fallback (cap huge frames to prevent >600 MB GC stalls/hangs)
+        // Full Kotlin HDR+ algorithmic fallback (cap huge frames to prevent GC stalls/hangs)
         val n = refW * refH
         if (n > 4_500_000) {
             val refIdxFast = valid.indices.minByOrNull { abs(valid[it].second) } ?: 0
             val copy = valid[refIdxFast].first.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-            return applySingleFrameHdr(copy)
+            applyHighResGcamLeicaHdr(copy, isMultiFrame = true, isEnhanced = isEnhanced)
+            if (n <= 16_000_000) {
+                applyLeicaDualScaleTextureStrip(copy, detailStrength = if (isEnhanced) 0.28f else 0.24f)
+            }
+            return copy
         }
         val framePixels = Array(valid.size) { idx ->
             IntArray(n).also { valid[idx].first.getPixels(it, 0, refW, 0, 0, refW, refH) }
@@ -254,7 +263,14 @@ object HdrProcessor {
         }
 
         val outPixels = IntArray(n)
-        toneMapLinearHdrIntoPixels(fusedLin, refW, refH, isMultiFrame = true, outPixels = outPixels)
+        toneMapLinearHdrIntoPixels(
+            linRgb = fusedLin,
+            w = refW,
+            h = refH,
+            isMultiFrame = true,
+            isEnhanced = isEnhanced,
+            outPixels = outPixels,
+        )
         return Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888).apply {
             setPixels(outPixels, 0, refW, 0, 0, refW, refH)
         }
@@ -345,11 +361,44 @@ object HdrProcessor {
         }
     }
 
+    /**
+     * 4-tier HDR bracketing schedule tailored to `OpticaHdrMode`:
+     * - OFF: no bracketing
+     * - HDR: fast balanced 3-frame bracket `[0, -1.3 EV, +0.9 EV]`
+     * - HDR_PLUS: rich 4-frame bracket `[0, -1.8 EV, -0.7 EV, +1.0 EV]`
+     * - ENHANCED_HDR: wide 5-frame true HDR bracket `[0, -2.3 EV, -1.2 EV, +0.8 EV, +1.6 EV]`
+     */
+    fun computeBracketEvSteps(
+        minStep: Int,
+        maxStep: Int,
+        stepEv: Float,
+        hdrMode: OpticaHdrMode,
+    ): List<Pair<Int, Float>> {
+        if (hdrMode == OpticaHdrMode.OFF) return emptyList()
+        val safeStep = if (stepEv > 0.01f) stepEv else (1f / 3f)
+        val targets = when (hdrMode) {
+            OpticaHdrMode.OFF -> return emptyList()
+            OpticaHdrMode.HDR -> floatArrayOf(0f, -1.3f, 0.9f)
+            OpticaHdrMode.HDR_PLUS -> floatArrayOf(0f, -1.8f, -0.7f, 1.0f)
+            OpticaHdrMode.ENHANCED_HDR -> floatArrayOf(0f, -2.3f, -1.2f, 0.8f, 1.6f)
+        }
+        val seen = LinkedHashSet<Int>()
+        val result = ArrayList<Pair<Int, Float>>(targets.size)
+        for (ev in targets) {
+            val step = if (ev == 0f) 0 else (ev / safeStep).roundToInt().coerceIn(minStep, maxStep)
+            if (seen.add(step)) {
+                result.add(step to (step * safeStep))
+            }
+        }
+        return result
+    }
+
     fun toneMapFilmic(x: Float): Float {
         if (x <= 0f) return 0f
-        // Neutral middle-grey anchored filmic curve: 0.18 -> 0.185 (+0.04 EV), crisp whites, monotonic HDR headroom past 4.0
-        val num = x * (2.65f * x + 0.22f)
-        val den = x * (2.65f * x + 0.28f) + 0.54f
+        // Open, luminous middle-grey anchored filmic curve: 0.18 -> ~0.201 (+0.16 EV),
+        // rich open shadows (no black crush!), silky monotonic HDR highlight roll-off past 4.0.
+        val num = x * (2.40f * x + 0.36f)
+        val den = x * (2.40f * x + 0.40f) + 0.56f
         return (num / den).coerceIn(0f, 1f)
     }
 
@@ -389,6 +438,7 @@ object HdrProcessor {
         w: Int,
         h: Int,
         isMultiFrame: Boolean,
+        isEnhanced: Boolean = false,
         outPixels: IntArray,
     ) {
         val n = w * h
@@ -407,14 +457,31 @@ object HdrProcessor {
                 ds[dy * dsW + dx] = linLuma[sy * w + sx]
             }
         }
-        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(4, 18), eps = 0.025f)
+        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(4, 18), eps = 0.028f)
 
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
-        val shadowGain = if (isMultiFrame) 0.18f else 0.12f
-        val hiGain = if (isMultiFrame) 0.28f else 0.22f
-        // Leica Authentic color discipline: rich dense midtones, neutral blacks, cream highlight roll-off
-        val satBase = if (isMultiFrame) 0.94f else 0.95f
+        val evOpenGain = when {
+            isEnhanced -> 1.16f
+            isMultiFrame -> 1.12f
+            else -> 1.09f
+        }
+        val shadowGain = when {
+            isEnhanced -> 0.54f
+            isMultiFrame -> 0.42f
+            else -> 0.28f
+        }
+        val hiGain = when {
+            isEnhanced -> 0.34f
+            isMultiFrame -> 0.28f
+            else -> 0.22f
+        }
+        val satBase = when {
+            isEnhanced -> 1.02f
+            isMultiFrame -> 0.99f
+            else -> 0.98f
+        }
+        val contrastGain = if (isEnhanced) 0.22f else 0.17f
         val invHalfW = 1f / max(1f, w * 0.5f)
         val invHalfH = 1f / max(1f, h * 0.5f)
 
@@ -444,28 +511,28 @@ object HdrProcessor {
                 val b = linRgb[p3 + 2]
                 val lum = linLuma[i]
 
-                // Deep Leica black anchor prevents hazy phone shadows
-                val blackToe = 1f - 0.14f * (1f - smoothStep(0.0f, 0.045f, lum))
-                // Selective GCam backlit shadow recovery anchored strictly above black noise floor
-                val shadowZone = (1f - smoothStep(0.025f, 0.16f, loc)) * smoothStep(0.018f, 0.065f, lum)
+                // Gentle black anchor preserves true blacks without crushing shadow detail
+                val blackToe = 1f - 0.03f * (1f - smoothStep(0.0f, 0.025f, lum))
+                // Broad, natural GCam open-shadow lift across deep & mid shadows
+                val shadowZone = (1f - smoothStep(0.04f, 0.28f, loc)) * smoothStep(0.006f, 0.035f, lum)
                 val shadowMult = 1f + shadowZone * shadowGain
-                // Silky GCam highlight roll-off (preserves clouds, windows, bright skin)
-                val hiZone = smoothStep(0.48f, 1.35f, loc)
+                // Smooth highlight shoulder protects skies, windows, and skin tones
+                val hiZone = smoothStep(0.50f, 1.38f, loc)
                 val hiMult = 1f - hiZone * hiGain
-                val pxHiPull = 1f - 0.08f * smoothStep(0.66f, 1.30f, lum)
+                val pxHiPull = 1f - 0.07f * smoothStep(0.68f, 1.32f, lum)
 
-                // Leica 3D Pop: edge-aware medium-scale local contrast gated by SNR so skies/shadows stay spotless
-                val detailRatio = ((lum + 0.055f) / (loc + 0.055f)).coerceIn(0.82f, 1.20f)
-                val snrGate = smoothStep(0.025f, 0.095f, lum) * (1f - 0.50f * smoothStep(0.76f, 1.0f, lum))
-                val localContrast = 1f + (detailRatio - 1f) * (0.17f * snrGate)
+                // Edge-aware local micro-contrast gated by SNR
+                val detailRatio = ((lum + 0.06f) / (loc + 0.06f)).coerceIn(0.84f, 1.24f)
+                val snrGate = smoothStep(0.015f, 0.075f, lum) * (1f - 0.45f * smoothStep(0.76f, 1.0f, lum))
+                val localContrast = 1f + (detailRatio - 1f) * (contrastGain * snrGate)
 
-                val adaptedLum = max(1e-5f, lum * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
+                val adaptedLum = max(1e-5f, lum * evOpenGain * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
                 val mappedLum = toneMapFilmic(adaptedLum)
 
-                // Organic Summicron optical vignette (<= 4.5% extreme corners) for natural depth framing
+                // Very subtle corner framing (<= 2.5%) so images remain airy and luminous
                 val nx = (x - w * 0.5f) * invHalfW
-                val vigT = (((nx * nx + ny2) - 0.65f) / 1.35f).coerceIn(0f, 1f)
-                val vig = 1f - 0.045f * vigT
+                val vigT = (((nx * nx + ny2) - 0.72f) / 1.28f).coerceIn(0f, 1f)
+                val vig = 1f - 0.025f * vigT
                 val vigLum = mappedLum * vig
 
                 val lumScale = vigLum / max(1e-5f, lum)
@@ -473,19 +540,17 @@ object HdrProcessor {
                 var outG = g * lumScale
                 var outB = b * lumScale
 
-                // Leica chroma density: slightly richer deep midtones, neutral shadows, ivory highlight roll-off
                 val maxC = max(outR, max(outG, outB))
                 val minC = min(outR, min(outG, outB))
                 val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
-                val densityFactor = 1f - 0.06f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f)
+                val densityFactor = 1f - 0.018f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f)
                 val anchorLum = vigLum * densityFactor
 
-                val hiDesat = 1f - 0.30f * smoothStep(0.60f, 1.0f, vigLum)
-                val shDesat = 0.80f + 0.20f * smoothStep(0.015f, 0.16f, vigLum)
+                val hiDesat = 1f - 0.24f * smoothStep(0.66f, 1.0f, vigLum)
+                val shDesat = 0.88f + 0.12f * smoothStep(0.015f, 0.14f, vigLum)
                 val satGain = satBase * hiDesat * shDesat
 
-                // Delicate Leica neutral-warm skin/midtone balance (keeps highlights crisp white)
-                val midWarmMask = smoothStep(0.14f, 0.35f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                val midWarmMask = smoothStep(0.14f, 0.36f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
                 outR *= (1f + 0.008f * midWarmMask)
                 outB *= (1f - 0.008f * midWarmMask)
 
@@ -504,10 +569,13 @@ object HdrProcessor {
     /**
      * Heap-safe GCam HDR + Leica rendering engine for 12–27 MP frames in Kotlin fallback.
      * Builds a tiny ~200 KB guided illumination map once, then processes the full image in
-     * 64-row strips so latency stays low and results have genuine LTM depth, black anchor,
-     * highlight roll-off, Leica chroma density, and optical vignette.
+     * 64-row strips so latency stays low and shadows stay open and luminous.
      */
-    private fun applyHighResGcamLeicaHdr(bitmap: Bitmap, isMultiFrame: Boolean) {
+    private fun applyHighResGcamLeicaHdr(
+        bitmap: Bitmap,
+        isMultiFrame: Boolean,
+        isEnhanced: Boolean = false,
+    ) {
         val w = bitmap.width
         val h = bitmap.height
         val longSide = max(w, h)
@@ -527,13 +595,31 @@ object HdrProcessor {
             val b = srgbToLinearLut[c and 0xFF]
             0.2126f * r + 0.7152f * g + 0.0722f * b
         }
-        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(5, 16), eps = 0.022f)
+        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(5, 16), eps = 0.026f)
 
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
-        val shadowGain = if (isMultiFrame) 0.18f else 0.12f
-        val hiGain = if (isMultiFrame) 0.28f else 0.22f
-        val satBase = if (isMultiFrame) 0.94f else 0.95f
+        val evOpenGain = when {
+            isEnhanced -> 1.16f
+            isMultiFrame -> 1.12f
+            else -> 1.09f
+        }
+        val shadowGain = when {
+            isEnhanced -> 0.54f
+            isMultiFrame -> 0.42f
+            else -> 0.28f
+        }
+        val hiGain = when {
+            isEnhanced -> 0.34f
+            isMultiFrame -> 0.28f
+            else -> 0.22f
+        }
+        val satBase = when {
+            isEnhanced -> 1.02f
+            isMultiFrame -> 0.99f
+            else -> 0.98f
+        }
+        val contrastGain = if (isEnhanced) 0.22f else 0.17f
         val invHalfW = 1f / max(1f, w * 0.5f)
         val invHalfH = 1f / max(1f, h * 0.5f)
 
@@ -570,23 +656,23 @@ object HdrProcessor {
                     val b = srgbToLinearLut[c and 0xFF]
                     val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
 
-                    val blackToe = 1f - 0.14f * (1f - smoothStep(0.0f, 0.045f, lum))
-                    val shadowZone = (1f - smoothStep(0.025f, 0.16f, loc)) * smoothStep(0.018f, 0.065f, lum)
+                    val blackToe = 1f - 0.03f * (1f - smoothStep(0.0f, 0.025f, lum))
+                    val shadowZone = (1f - smoothStep(0.04f, 0.28f, loc)) * smoothStep(0.006f, 0.035f, lum)
                     val shadowMult = 1f + shadowZone * shadowGain
-                    val hiZone = smoothStep(0.48f, 1.35f, loc)
+                    val hiZone = smoothStep(0.50f, 1.38f, loc)
                     val hiMult = 1f - hiZone * hiGain
-                    val pxHiPull = 1f - 0.08f * smoothStep(0.66f, 1.30f, lum)
+                    val pxHiPull = 1f - 0.07f * smoothStep(0.68f, 1.32f, lum)
 
-                    val detailRatio = ((lum + 0.055f) / (loc + 0.055f)).coerceIn(0.82f, 1.20f)
-                    val snrGate = smoothStep(0.025f, 0.095f, lum) * (1f - 0.50f * smoothStep(0.76f, 1.0f, lum))
-                    val localContrast = 1f + (detailRatio - 1f) * (0.17f * snrGate)
+                    val detailRatio = ((lum + 0.06f) / (loc + 0.06f)).coerceIn(0.84f, 1.24f)
+                    val snrGate = smoothStep(0.015f, 0.075f, lum) * (1f - 0.45f * smoothStep(0.76f, 1.0f, lum))
+                    val localContrast = 1f + (detailRatio - 1f) * (contrastGain * snrGate)
 
-                    val adaptedLum = max(1e-5f, lum * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
+                    val adaptedLum = max(1e-5f, lum * evOpenGain * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
                     val mappedLum = toneMapFilmic(adaptedLum)
 
                     val nx = (x - w * 0.5f) * invHalfW
-                    val vigT = (((nx * nx + ny2) - 0.65f) / 1.35f).coerceIn(0f, 1f)
-                    val vigLum = mappedLum * (1f - 0.045f * vigT)
+                    val vigT = (((nx * nx + ny2) - 0.72f) / 1.28f).coerceIn(0f, 1f)
+                    val vigLum = mappedLum * (1f - 0.025f * vigT)
 
                     val lumScale = vigLum / max(1e-5f, lum)
                     var outR = r * lumScale
@@ -596,13 +682,13 @@ object HdrProcessor {
                     val maxC = max(outR, max(outG, outB))
                     val minC = min(outR, min(outG, outB))
                     val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
-                    val anchorLum = vigLum * (1f - 0.06f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f))
+                    val anchorLum = vigLum * (1f - 0.018f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f))
 
-                    val hiDesat = 1f - 0.30f * smoothStep(0.60f, 1.0f, vigLum)
-                    val shDesat = 0.80f + 0.20f * smoothStep(0.015f, 0.16f, vigLum)
+                    val hiDesat = 1f - 0.24f * smoothStep(0.66f, 1.0f, vigLum)
+                    val shDesat = 0.88f + 0.12f * smoothStep(0.015f, 0.14f, vigLum)
                     val satGain = satBase * hiDesat * shDesat
 
-                    val midWarmMask = smoothStep(0.14f, 0.35f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                    val midWarmMask = smoothStep(0.14f, 0.36f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
                     outR *= (1f + 0.008f * midWarmMask)
                     outB *= (1f - 0.008f * midWarmMask)
 

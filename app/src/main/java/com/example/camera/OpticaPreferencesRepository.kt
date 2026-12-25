@@ -17,6 +17,7 @@ import com.example.camera.model.OpticaPhotoResolution
 import com.example.camera.model.OpticaThemePreference
 import com.example.camera.model.OpticaUserSettings
 import com.example.camera.model.OpticaVideoResolution
+import com.example.camera.model.OpticaWatermarkStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -49,6 +50,9 @@ class OpticaPreferencesRepository(private val context: Context) {
                 mirrorSelfie = prefs[KEY_MIRROR_SELFIE] ?: true,
                 effectsEnabled = prefs[KEY_EFFECTS_ENABLED] ?: false,
                 faceDetectionEnabled = prefs[KEY_FACE_DETECTION] ?: false,
+                watermarkEnabled = prefs[KEY_WATERMARK_ENABLED] ?: false,
+                watermarkStyle = enumOrDefault(prefs[KEY_WATERMARK_STYLE], OpticaWatermarkStyle.XIAOMI_NOTE_10_PRO),
+                watermarkCustomText = prefs[KEY_WATERMARK_CUSTOM_TEXT] ?: "",
             )
         }
 
@@ -108,6 +112,18 @@ class OpticaPreferencesRepository(private val context: Context) {
         context.opticaDataStore.edit { it[KEY_FACE_DETECTION] = enabled }
     }
 
+    suspend fun setWatermarkEnabled(enabled: Boolean) {
+        context.opticaDataStore.edit { it[KEY_WATERMARK_ENABLED] = enabled }
+    }
+
+    suspend fun setWatermarkStyle(style: OpticaWatermarkStyle) {
+        context.opticaDataStore.edit { it[KEY_WATERMARK_STYLE] = style.name }
+    }
+
+    suspend fun setWatermarkCustomText(text: String) {
+        context.opticaDataStore.edit { it[KEY_WATERMARK_CUSTOM_TEXT] = text.take(40) }
+    }
+
     private fun decodeModeOrder(raw: String?): List<OpticaCameraMode> {
         if (raw.isNullOrBlank()) return OpticaCameraMode.DEFAULT_MODE_ORDER
         return raw.split(",")
@@ -140,6 +156,9 @@ class OpticaPreferencesRepository(private val context: Context) {
         private val KEY_MIRROR_SELFIE = booleanPreferencesKey("mirror_selfie_enabled")
         private val KEY_EFFECTS_ENABLED = booleanPreferencesKey("photo_effects_enabled")
         private val KEY_FACE_DETECTION = booleanPreferencesKey("face_detection_enabled")
+        private val KEY_WATERMARK_ENABLED = booleanPreferencesKey("watermark_enabled")
+        private val KEY_WATERMARK_STYLE = stringPreferencesKey("watermark_style")
+        private val KEY_WATERMARK_CUSTOM_TEXT = stringPreferencesKey("watermark_custom_text")
 
         fun sanitizeModeOrderAndEnabled(
             order: List<OpticaCameraMode>,

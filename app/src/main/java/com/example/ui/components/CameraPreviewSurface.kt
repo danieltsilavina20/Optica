@@ -280,14 +280,35 @@ fun CameraPreviewSurface(
                 .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
-        // Smooth optical blur-pull handover with LOCKED aspect ratio and ZERO stretching:
-        // outgoing frame keeps its exact geometry, softens into a silky blur, holds blurred
-        // while the next lens/mode session initializes, then dissolves cleanly into the sharp feed.
+        // Dimension-synced rack-focus handover with LOCKED aspect ratio and ZERO stretching:
+        // outgoing frame keeps its exact aspect geometry, scales gently toward the incoming lens
+        // FOV, pulls smoothly through a soft rack-focus blur (0 -> peak -> 0), then dissolves cleanly
+        // into the sharp incoming optical stream.
         var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
         var activeBlurredBmp by remember { mutableStateOf<Bitmap?>(null) }
         var activeSnapshotAspect by remember { mutableFloatStateOf(3f / 4f) }
+        var activeAnchorZoom by remember { mutableFloatStateOf(1f) }
         val transitionAlphaAnim = remember { Animatable(0f) }
         val blurBlendAnim = remember { Animatable(0f) }
+        val snapScaleAnim = remember { Animatable(1f) }
+
+        val targetHandoverScale = remember(isZoomHandoverActive, currentGlobalZoom, activeAnchorZoom, transitionAnchorZoom) {
+            val anchor = if (activeTransitionBmp != null) activeAnchorZoom else transitionAnchorZoom
+            if (isZoomHandoverActive && anchor > 0.05f) {
+                (currentGlobalZoom / anchor).coerceIn(0.46f, 2.25f)
+            } else {
+                1.0f
+            }
+        }
+
+        LaunchedEffect(targetHandoverScale, transitionBitmap) {
+            if (transitionBitmap != null) {
+                snapScaleAnim.animateTo(
+                    targetValue = targetHandoverScale,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                )
+            }
+        }
 
         LaunchedEffect(transitionBitmap, isZoomHandoverActive) {
             if (transitionBitmap != null) {
@@ -299,23 +320,27 @@ fun CameraPreviewSurface(
                 if (activeTransitionBmp !== transitionBitmap) {
                     activeTransitionBmp = transitionBitmap
                     activeSnapshotAspect = snapAspect
+                    activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.1f)
                     activeBlurredBmp = createFastSoftBlur(transitionBitmap)
                     blurBlendAnim.snapTo(0f)
+                    snapScaleAnim.snapTo(1f)
                 }
                 transitionAlphaAnim.snapTo(1f)
+                // Smooth focus-pull out into soft optical defocus while the incoming lens initializes
                 blurBlendAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    targetValue = 0.96f,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 )
             } else if (activeTransitionBmp != null) {
-                // Hold the soft blur momentarily while the incoming lens settles, then cross-dissolve out cleanly
+                // Rack focus gently back toward sharp while cross-dissolving into the live incoming feed
                 transitionAlphaAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 )
                 activeTransitionBmp = null
                 activeBlurredBmp = null
                 blurBlendAnim.snapTo(0f)
+                snapScaleAnim.snapTo(1f)
             }
         }
 
@@ -684,9 +709,17 @@ fun CameraPreviewSurface(
                 )
             }
 
-            if (faceDetectionEnabled && detectedFaceBoxes.isNotEmpty()) {
+            var lastStableFaces by remember { mutableStateOf<List<SubjectBoxNorm>>(emptyList()) }
+            if (detectedFaceBoxes.isNotEmpty()) {
+                lastStableFaces = detectedFaceBoxes
+            }
+            AnimatedVisibility(
+                visible = faceDetectionEnabled && detectedFaceBoxes.isNotEmpty(),
+                enter = fadeIn(animationSpec = tween(140)),
+                exit = fadeOut(animationSpec = tween(260)),
+            ) {
                 MultiFaceOverlay(
-                    faces = detectedFaceBoxes,
+                    faces = if (detectedFaceBoxes.isNotEmpty()) detectedFaceBoxes else lastStableFaces,
                     accentColor = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -734,7 +767,13 @@ fun CameraPreviewSurface(
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    modifier = snapAspectModifier.clipToBounds(),
+                    modifier = snapAspectModifier
+                        .clipToBounds()
+                        .graphicsLayer {
+                            val s = snapScaleAnim.value
+                            scaleX = s
+                            scaleY = s
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -745,7 +784,7 @@ fun CameraPreviewSurface(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = if (blurredImage != null) (1f - blurBlend).coerceIn(0f, 1f) else 1f
+                                alpha = if (blurredImage != null) (1f - blurBlend * currentAlpha).coerceIn(0f, 1f) else 1f
                             },
                     )
                     if (blurredImage != null && blurBlend > 0.01f) {
@@ -757,16 +796,16 @@ fun CameraPreviewSurface(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    alpha = blurBlend.coerceIn(0f, 1f)
+                                    alpha = (blurBlend * (0.45f + 0.55f * currentAlpha)).coerceIn(0f, 1f)
                                 },
                         )
                     }
-                    // Subtle neutral optical veil keeps blur pull calm and refined
+                    // Subtle neutral optical veil keeps rack-focus blur pull calm and natural
                     if (blurBlend > 0.01f) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.10f * blurBlend)),
+                                .background(Color.Black.copy(alpha = 0.08f * blurBlend * currentAlpha)),
                         )
                     }
                 }

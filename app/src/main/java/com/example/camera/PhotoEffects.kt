@@ -10,10 +10,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Curated editorial color-grading looks (ordinals 1..10, accelerated by liboptica_lut3d.so)
- * plus optical & rendering-result studio styles (ordinals 11..17) focused on final image
- * character—micro-clarity, film halation, Black Pro-Mist diffusion, high/low key sculpting,
- * silver gelatin acutance, and Orton glow.
+ * Curated professional film, camera-science, and optical rendering looks for Optica.
+ *
+ * - Ordinal 0: [ORIGINAL]
+ * - Ordinals 1..16: 33³ 3D LUT photographic film & camera emulation models
+ *   (accelerated by `liboptica_lut3d.so` with exact ordinal parity).
+ * - Ordinals 17..23: Optical & studio spatial-rendering styles focused on micro-clarity,
+ *   35mm halation, Black Pro-Mist diffusion, zone-system sculpting, and Orton glow.
  */
 enum class OpticaPhotoEffect(
     val label: String,
@@ -39,6 +42,7 @@ enum class OpticaPhotoEffect(
     val halationTintR: Float = 1f,
     val halationTintG: Float = 1f,
     val halationTintB: Float = 1f,
+    val chromeBoost: Boolean = false,
 ) {
     ORIGINAL(
         label = "Original",
@@ -46,101 +50,208 @@ enum class OpticaPhotoEffect(
         swatchStartHex = 0xFF6E6B66L,
         swatchEndHex = 0xFF2B2A28L,
     ),
-    LUMINA_GOLD(
-        label = "Lumina",
-        subtitle = "Heure dorée soyeuse",
-        swatchStartHex = 0xFFE5BE7AL,
-        swatchEndHex = 0xFF6B4D2CL,
-        grainAmount = 0.018f,
-        vignetteStrength = 0.14f,
-        matteLift = 0.035f,
-        highlightRolloff = 0.18f,
-        shadowTintR = 0.018f,
-        shadowTintG = 0.006f,
-        shadowTintB = -0.022f,
-        highlightTintR = 0.055f,
-        highlightTintG = 0.028f,
-        highlightTintB = -0.038f,
+    // --- Ordinals 1..16: Pro Film & Camera Color Science (3D LUT parity with optica_lut3d.cpp) ---
+    PORTRA_400(
+        label = "Portra 400",
+        subtitle = "Peaux crémeuses & ombres douces",
+        swatchStartHex = 0xFFEDCFBAL,
+        swatchEndHex = 0xFF696A62L,
+        grainAmount = 0.024f,
+        vignetteStrength = 0.10f,
+        matteLift = 0.038f,
+        highlightRolloff = 0.28f,
+        shadowTintR = 0.004f,
+        shadowTintG = 0.012f,
+        shadowTintB = 0.006f,
+        highlightTintR = 0.044f,
+        highlightTintG = 0.026f,
+        highlightTintB = -0.018f,
         contrastS = 0.14f,
     ),
-    VELVET_NOIR(
-        label = "Noir Velours",
-        subtitle = "Monochrome Leica profond",
-        swatchStartHex = 0xFFCFCBC2L,
-        swatchEndHex = 0xFF141416L,
-        grainAmount = 0.038f,
+    LEICA_MONOCHROM(
+        label = "M11 Mono",
+        subtitle = "Noir & blanc Leica profond",
+        swatchStartHex = 0xFFD9D6CEL,
+        swatchEndHex = 0xFF101012L,
+        grainAmount = 0.032f,
+        vignetteStrength = 0.22f,
+        matteLift = 0.018f,
+        highlightRolloff = 0.22f,
+        shadowTintR = 0.002f,
+        shadowTintG = 0.002f,
+        shadowTintB = 0.002f,
+        highlightTintR = 0.014f,
+        highlightTintG = 0.012f,
+        highlightTintB = 0.006f,
+        contrastS = 0.42f,
+        isMonochrome = true,
+    ),
+    CINESTILL_800T(
+        label = "Cine 800T",
+        subtitle = "Nuit tungstène cyan & ambre",
+        swatchStartHex = 0xFFF29F5CL,
+        swatchEndHex = 0xFF142E3EL,
+        grainAmount = 0.030f,
+        vignetteStrength = 0.22f,
+        matteLift = 0.028f,
+        highlightRolloff = 0.20f,
+        shadowTintR = -0.044f,
+        shadowTintG = 0.010f,
+        shadowTintB = 0.056f,
+        highlightTintR = 0.068f,
+        highlightTintG = 0.018f,
+        highlightTintB = -0.044f,
+        contrastS = 0.28f,
+    ),
+    CLASSIC_CHROME(
+        label = "C. Chrome",
+        subtitle = "Reportage Fujifilm sobre",
+        swatchStartHex = 0xFFB8C2BDL,
+        swatchEndHex = 0xFF283438L,
+        grainAmount = 0.022f,
+        vignetteStrength = 0.16f,
+        matteLift = 0.030f,
+        highlightRolloff = 0.24f,
+        shadowTintR = -0.018f,
+        shadowTintG = 0.004f,
+        shadowTintB = 0.018f,
+        highlightTintR = 0.024f,
+        highlightTintG = 0.018f,
+        highlightTintB = -0.020f,
+        contrastS = 0.26f,
+        chromeBoost = true,
+    ),
+    HASSELBLAD_NATURAL(
+        label = "HNCS Pro",
+        subtitle = "Couleurs fidèles Hasselblad",
+        swatchStartHex = 0xFFDAD5CDL,
+        swatchEndHex = 0xFF43484CL,
+        grainAmount = 0.008f,
+        vignetteStrength = 0.08f,
+        matteLift = 0.008f,
+        highlightRolloff = 0.30f,
+        shadowTintR = -0.004f,
+        shadowTintG = 0.002f,
+        shadowTintB = 0.006f,
+        highlightTintR = 0.012f,
+        highlightTintG = 0.008f,
+        highlightTintB = -0.008f,
+        contrastS = 0.14f,
+    ),
+    RICOH_POSITIVE(
+        label = "GR Positive",
+        subtitle = "Rue dense & contraste sec",
+        swatchStartHex = 0xFFC59B78L,
+        swatchEndHex = 0xFF1F2730L,
+        grainAmount = 0.028f,
         vignetteStrength = 0.24f,
-        matteLift = 0.042f,
-        highlightRolloff = 0.16f,
-        shadowTintR = 0.004f,
-        shadowTintG = 0.003f,
+        matteLift = 0.014f,
+        highlightRolloff = 0.18f,
+        shadowTintR = -0.016f,
+        shadowTintG = -0.002f,
+        shadowTintB = 0.024f,
+        highlightTintR = 0.026f,
+        highlightTintG = 0.012f,
+        highlightTintB = -0.018f,
+        contrastS = 0.38f,
+        chromeBoost = true,
+    ),
+    KODACHROME_64(
+        label = "Koda 64",
+        subtitle = "Diapositive chaude légendaire",
+        swatchStartHex = 0xFFD96949L,
+        swatchEndHex = 0xFF233042L,
+        grainAmount = 0.028f,
+        vignetteStrength = 0.20f,
+        matteLift = 0.020f,
+        highlightRolloff = 0.20f,
+        shadowTintR = -0.016f,
+        shadowTintG = 0.006f,
+        shadowTintB = 0.020f,
+        highlightTintR = 0.048f,
+        highlightTintG = 0.022f,
+        highlightTintB = -0.032f,
+        contrastS = 0.34f,
+        chromeBoost = true,
+    ),
+    TRI_X_400(
+        label = "Tri-X 400",
+        subtitle = "Grain argentique reportage",
+        swatchStartHex = 0xFFBFBBB2L,
+        swatchEndHex = 0xFF181818L,
+        grainAmount = 0.052f,
+        vignetteStrength = 0.26f,
+        matteLift = 0.032f,
+        highlightRolloff = 0.18f,
+        shadowTintR = 0.006f,
+        shadowTintG = 0.004f,
         shadowTintB = 0.000f,
         highlightTintR = 0.018f,
         highlightTintG = 0.012f,
-        highlightTintB = -0.006f,
-        contrastS = 0.34f,
+        highlightTintB = -0.008f,
+        contrastS = 0.44f,
         isMonochrome = true,
     ),
-    PASTEL_FILM(
-        label = "Argentique",
-        subtitle = "Pastel doux façon Portra",
-        swatchStartHex = 0xFFEBD6C4L,
-        swatchEndHex = 0xFF7D837BL,
-        grainAmount = 0.030f,
-        vignetteStrength = 0.10f,
-        matteLift = 0.058f,
+    BLEACH_BYPASS(
+        label = "Bleach",
+        subtitle = "Cinéma délavé haute densité",
+        swatchStartHex = 0xFF9EA2A4L,
+        swatchEndHex = 0xFF1C2024L,
+        grainAmount = 0.034f,
+        vignetteStrength = 0.24f,
+        matteLift = 0.022f,
         highlightRolloff = 0.22f,
-        shadowTintR = 0.006f,
-        shadowTintG = 0.016f,
-        shadowTintB = 0.014f,
-        highlightTintR = 0.042f,
-        highlightTintG = 0.026f,
-        highlightTintB = -0.016f,
-        contrastS = 0.10f,
+        shadowTintR = -0.018f,
+        shadowTintG = 0.008f,
+        shadowTintB = 0.016f,
+        highlightTintR = 0.020f,
+        highlightTintG = 0.018f,
+        highlightTintB = -0.010f,
+        contrastS = 0.42f,
+    ),
+    GOLDEN_HOUR(
+        label = "Lumina",
+        subtitle = "Heure dorée soyeuse",
+        swatchStartHex = 0xFFE8BF78L,
+        swatchEndHex = 0xFF694B2AL,
+        grainAmount = 0.018f,
+        vignetteStrength = 0.14f,
+        matteLift = 0.030f,
+        highlightRolloff = 0.22f,
+        shadowTintR = 0.018f,
+        shadowTintG = 0.006f,
+        shadowTintB = -0.020f,
+        highlightTintR = 0.056f,
+        highlightTintG = 0.028f,
+        highlightTintB = -0.038f,
+        contrastS = 0.16f,
     ),
     TEAL_CINEMA(
-        label = "Cinéma",
-        subtitle = "Sarcelle & ambre 35mm",
-        swatchStartHex = 0xFFDF9B5EL,
-        swatchEndHex = 0xFF1E4C56L,
+        label = "Teal & Amber",
+        subtitle = "Anamorphique 35mm",
+        swatchStartHex = 0xFFE09858L,
+        swatchEndHex = 0xFF194B57L,
         grainAmount = 0.026f,
         vignetteStrength = 0.22f,
-        matteLift = 0.032f,
-        highlightRolloff = 0.15f,
+        matteLift = 0.028f,
+        highlightRolloff = 0.18f,
         shadowTintR = -0.042f,
         shadowTintG = 0.016f,
         shadowTintB = 0.046f,
         highlightTintR = 0.062f,
         highlightTintG = 0.018f,
         highlightTintB = -0.036f,
-        contrastS = 0.26f,
-    ),
-    SOLSTICE_WARM(
-        label = "Solstice",
-        subtitle = "Terracotta & soleil bas",
-        swatchStartHex = 0xFFD98762L,
-        swatchEndHex = 0xFF5A2C22L,
-        grainAmount = 0.020f,
-        vignetteStrength = 0.18f,
-        matteLift = 0.028f,
-        highlightRolloff = 0.14f,
-        shadowTintR = 0.028f,
-        shadowTintG = -0.004f,
-        shadowTintB = -0.028f,
-        highlightTintR = 0.058f,
-        highlightTintG = 0.012f,
-        highlightTintB = -0.040f,
-        contrastS = 0.22f,
+        contrastS = 0.28f,
     ),
     NORDIC_MIST(
         label = "Nordique",
         subtitle = "Éditorial froid & épuré",
         swatchStartHex = 0xFFCCD9E2L,
         swatchEndHex = 0xFF394B59L,
-        grainAmount = 0.018f,
-        vignetteStrength = 0.14f,
-        matteLift = 0.052f,
-        highlightRolloff = 0.20f,
+        grainAmount = 0.016f,
+        vignetteStrength = 0.12f,
+        matteLift = 0.046f,
+        highlightRolloff = 0.22f,
         shadowTintR = -0.026f,
         shadowTintG = -0.004f,
         shadowTintB = 0.038f,
@@ -151,13 +262,13 @@ enum class OpticaPhotoEffect(
     ),
     MATCHA_SOFT(
         label = "Matcha",
-        subtitle = "Vert sauge & crème mat",
+        subtitle = "Botanique sauge & crème",
         swatchStartHex = 0xFFB8C49AL,
         swatchEndHex = 0xFF3C4936L,
-        grainAmount = 0.024f,
+        grainAmount = 0.022f,
         vignetteStrength = 0.12f,
-        matteLift = 0.050f,
-        highlightRolloff = 0.18f,
+        matteLift = 0.044f,
+        highlightRolloff = 0.20f,
         shadowTintR = -0.020f,
         shadowTintG = 0.022f,
         shadowTintB = -0.016f,
@@ -166,14 +277,14 @@ enum class OpticaPhotoEffect(
         highlightTintB = -0.018f,
         contrastS = 0.10f,
     ),
-    MOODY_ESPRESSO(
+    ESPRESSO_NOIR(
         label = "Espresso",
-        subtitle = "Contraste sombre & riche",
+        subtitle = "Ombres torréfiées denses",
         swatchStartHex = 0xFFA6866BL,
         swatchEndHex = 0xFF231914L,
-        grainAmount = 0.028f,
-        vignetteStrength = 0.28f,
-        matteLift = 0.044f,
+        grainAmount = 0.026f,
+        vignetteStrength = 0.26f,
+        matteLift = 0.038f,
         highlightRolloff = 0.24f,
         shadowTintR = 0.014f,
         shadowTintG = 0.000f,
@@ -183,41 +294,42 @@ enum class OpticaPhotoEffect(
         highlightTintB = -0.012f,
         contrastS = 0.30f,
     ),
-    ROSE_BLOOM(
+    ROSE_VELVET(
         label = "Aurore",
-        subtitle = "Pêche rosée veloutée",
+        subtitle = "Velours pêche rosée",
         swatchStartHex = 0xFFEBC0B8L,
         swatchEndHex = 0xFF6B4752L,
-        grainAmount = 0.020f,
-        vignetteStrength = 0.12f,
-        matteLift = 0.048f,
-        highlightRolloff = 0.20f,
-        shadowTintR = 0.022f,
+        grainAmount = 0.018f,
+        vignetteStrength = 0.10f,
+        matteLift = 0.042f,
+        highlightRolloff = 0.22f,
+        shadowTintR = 0.020f,
         shadowTintG = -0.008f,
         shadowTintB = 0.018f,
-        highlightTintR = 0.048f,
+        highlightTintR = 0.046f,
         highlightTintG = 0.016f,
         highlightTintB = 0.014f,
-        contrastS = 0.10f,
+        contrastS = 0.12f,
     ),
-    CHROME_STREET(
-        label = "Chrome",
-        subtitle = "Kodachrome rue moderne",
-        swatchStartHex = 0xFFD25B4FL,
-        swatchEndHex = 0xFF263344L,
-        grainAmount = 0.032f,
-        vignetteStrength = 0.20f,
-        matteLift = 0.022f,
-        highlightRolloff = 0.16f,
-        shadowTintR = -0.018f,
-        shadowTintG = 0.002f,
-        shadowTintB = 0.026f,
-        highlightTintR = 0.038f,
-        highlightTintG = 0.018f,
-        highlightTintB = -0.022f,
-        contrastS = 0.36f,
+    EKTAR_100(
+        label = "Ektar 100",
+        subtitle = "Paysage vif ultra-fin",
+        swatchStartHex = 0xFF5CA6D4L,
+        swatchEndHex = 0xFF8C4234L,
+        grainAmount = 0.014f,
+        vignetteStrength = 0.14f,
+        matteLift = 0.012f,
+        highlightRolloff = 0.20f,
+        shadowTintR = -0.014f,
+        shadowTintG = -0.004f,
+        shadowTintB = 0.022f,
+        highlightTintR = 0.032f,
+        highlightTintG = 0.010f,
+        highlightTintB = -0.024f,
+        contrastS = 0.28f,
+        chromeBoost = true,
     ),
-    // --- Ordinals 11..17: Optical & Final-Render Studio Styles (skip 3D LUT so spatial optics always run) ---
+    // --- Ordinals 17..23: Optical & Final-Render Studio Styles ---
     PRO_CLARITY(
         label = "Clarté Pro",
         subtitle = "Micro-contraste & piqué optique",
@@ -230,8 +342,8 @@ enum class OpticaPhotoEffect(
         clarityStrength = 0.56f,
     ),
     PRO_HALATION(
-        label = "Halation",
-        subtitle = "Halo rouge-ambre argentique 35mm",
+        label = "Halation 35",
+        subtitle = "Halo rouge-ambre argentique",
         swatchStartHex = 0xFFF28961L,
         swatchEndHex = 0xFF241A1CL,
         grainAmount = 0.022f,
@@ -247,8 +359,8 @@ enum class OpticaPhotoEffect(
         halationTintB = 0.20f,
     ),
     PRO_DIFFUSION(
-        label = "Pro-Mist",
-        subtitle = "Voile lumineux cinéma 1/4",
+        label = "Pro-Mist ¼",
+        subtitle = "Voile lumineux cinéma",
         swatchStartHex = 0xFFF3EFE6L,
         swatchEndHex = 0xFF474645L,
         grainAmount = 0.014f,
@@ -307,8 +419,8 @@ enum class OpticaPhotoEffect(
         clarityStrength = 0.52f,
     ),
     PRO_ORTON_GLOW(
-        label = "Éditorial",
-        subtitle = "Netteté & lueur veloutée Orton",
+        label = "Orton Glow",
+        subtitle = "Netteté & lueur veloutée",
         swatchStartHex = 0xFFE8DFD3L,
         swatchEndHex = 0xFF45403AL,
         vignetteStrength = 0.14f,
@@ -323,6 +435,11 @@ enum class OpticaPhotoEffect(
         halationTintG = 0.95f,
         halationTintB = 0.88f,
     ),
+    ;
+
+    companion object {
+        const val MAX_NATIVE_LUT_ORDINAL: Int = 16
+    }
 }
 
 object PhotoEffects {
@@ -331,118 +448,38 @@ object PhotoEffects {
      * Fast 4x5 [ColorMatrix] for real-time viewfinder rendering (via hardware layer paint
      * on TextureView or ColorFilter on Compose Image). Returns null for [OpticaPhotoEffect.ORIGINAL].
      */
-    fun colorMatrixFor(effect: OpticaPhotoEffect): ColorMatrix? {
-        if (effect == OpticaPhotoEffect.ORIGINAL) return null
-        return when (effect) {
-            OpticaPhotoEffect.ORIGINAL -> null
-            OpticaPhotoEffect.LUMINA_GOLD -> buildGradeMatrix(
-                saturation = 1.08f, contrast = 1.04f, brightness = 6f,
-                rScale = 1.06f, gScale = 1.02f, bScale = 0.90f,
-                rOffset = 6f, gOffset = 2f, bOffset = -6f,
-            )
-            OpticaPhotoEffect.VELVET_NOIR -> {
-                val rW = 0.33f; val gW = 0.56f; val bW = 0.11f; val c = 1.18f
-                val t = (-0.5f * c + 0.5f) * 255f + 4f
-                ColorMatrix(
-                    floatArrayOf(
-                        rW * c * 1.02f, gW * c * 1.02f, bW * c * 1.02f, 0f, t + 1f,
-                        rW * c * 1.00f, gW * c * 1.00f, bW * c * 1.00f, 0f, t,
-                        rW * c * 0.97f, gW * c * 0.97f, bW * c * 0.97f, 0f, t - 1f,
-                        0f, 0f, 0f, 1f, 0f,
-                    )
-                )
-            }
-            OpticaPhotoEffect.PASTEL_FILM -> buildGradeMatrix(
-                saturation = 0.86f, contrast = 0.96f, brightness = 12f,
-                rScale = 1.04f, gScale = 1.02f, bScale = 0.96f,
-                rOffset = 8f, gOffset = 8f, bOffset = 5f,
-            )
-            OpticaPhotoEffect.TEAL_CINEMA -> buildGradeMatrix(
-                saturation = 0.96f, contrast = 1.10f, brightness = -2f,
-                rScale = 1.03f, gScale = 1.00f, bScale = 1.04f,
-                rOffset = -5f, gOffset = 3f, bOffset = 8f,
-            )
-            OpticaPhotoEffect.SOLSTICE_WARM -> buildGradeMatrix(
-                saturation = 1.06f, contrast = 1.08f, brightness = 2f,
-                rScale = 1.10f, gScale = 0.98f, bScale = 0.86f,
-                rOffset = 10f, gOffset = 1f, bOffset = -8f,
-            )
-            OpticaPhotoEffect.NORDIC_MIST -> buildGradeMatrix(
-                saturation = 0.72f, contrast = 0.98f, brightness = 9f,
-                rScale = 0.94f, gScale = 0.99f, bScale = 1.07f,
-                rOffset = -2f, gOffset = 4f, bOffset = 12f,
-            )
-            OpticaPhotoEffect.MATCHA_SOFT -> buildGradeMatrix(
-                saturation = 0.82f, contrast = 0.95f, brightness = 10f,
-                rScale = 0.96f, gScale = 1.05f, bScale = 0.90f,
-                rOffset = 4f, gOffset = 9f, bOffset = 2f,
-            )
-            OpticaPhotoEffect.MOODY_ESPRESSO -> buildGradeMatrix(
-                saturation = 0.78f, contrast = 1.14f, brightness = -10f,
-                rScale = 1.04f, gScale = 0.99f, bScale = 0.92f,
-                rOffset = 8f, gOffset = 4f, bOffset = 0f,
-            )
-            OpticaPhotoEffect.ROSE_BLOOM -> buildGradeMatrix(
-                saturation = 0.92f, contrast = 0.97f, brightness = 10f,
-                rScale = 1.07f, gScale = 0.98f, bScale = 1.01f,
-                rOffset = 10f, gOffset = 3f, bOffset = 6f,
-            )
-            OpticaPhotoEffect.CHROME_STREET -> buildGradeMatrix(
-                saturation = 1.12f, contrast = 1.16f, brightness = -4f,
-                rScale = 1.05f, gScale = 1.00f, bScale = 0.98f,
-                rOffset = 2f, gOffset = 0f, bOffset = -2f,
-            )
-            // --- Optical & rendering-result previews (neutral tonal sculpting) ---
-            OpticaPhotoEffect.PRO_CLARITY -> buildGradeMatrix(
-                saturation = 0.96f, contrast = 1.10f, brightness = 0f,
-                rScale = 1.00f, gScale = 1.00f, bScale = 1.00f,
-                rOffset = 0f, gOffset = 0f, bOffset = 0f,
-            )
-            OpticaPhotoEffect.PRO_HALATION -> buildGradeMatrix(
-                saturation = 0.96f, contrast = 1.08f, brightness = -2f,
-                rScale = 1.02f, gScale = 1.00f, bScale = 0.98f,
-                rOffset = 2f, gOffset = 0f, bOffset = -1f,
-            )
-            OpticaPhotoEffect.PRO_DIFFUSION -> buildGradeMatrix(
-                saturation = 0.94f, contrast = 0.94f, brightness = 8f,
-                rScale = 1.01f, gScale = 1.00f, bScale = 0.99f,
-                rOffset = 4f, gOffset = 3f, bOffset = 2f,
-            )
-            OpticaPhotoEffect.PRO_HIGH_KEY -> buildGradeMatrix(
-                saturation = 0.88f, contrast = 0.96f, brightness = 24f,
-                rScale = 1.01f, gScale = 1.01f, bScale = 1.02f,
-                rOffset = 6f, gOffset = 6f, bOffset = 6f,
-            )
-            OpticaPhotoEffect.PRO_LOW_KEY -> buildGradeMatrix(
-                saturation = 0.86f, contrast = 1.24f, brightness = -24f,
-                rScale = 1.01f, gScale = 1.00f, bScale = 0.99f,
-                rOffset = -4f, gOffset = -4f, bOffset = -4f,
-            )
-            OpticaPhotoEffect.PRO_SILVER_GELATIN -> {
-                // Fine-art orthochromatic-balanced silver gelatin weights
-                val rW = 0.28f; val gW = 0.59f; val bW = 0.13f; val c = 1.24f
-                val t = (-0.5f * c + 0.5f) * 255f + 2f
-                ColorMatrix(
-                    floatArrayOf(
-                        rW * c, gW * c, bW * c, 0f, t,
-                        rW * c, gW * c, bW * c, 0f, t,
-                        rW * c, gW * c, bW * c, 0f, t,
-                        0f, 0f, 0f, 1f, 0f,
-                    )
-                )
-            }
-            OpticaPhotoEffect.PRO_ORTON_GLOW -> buildGradeMatrix(
-                saturation = 0.98f, contrast = 1.06f, brightness = 4f,
-                rScale = 1.01f, gScale = 1.01f, bScale = 0.99f,
-                rOffset = 2f, gOffset = 1f, bOffset = 0f,
-            )
-        }
+    fun colorMatrixFor(effect: OpticaPhotoEffect): ColorMatrix? = when (effect) {
+        OpticaPhotoEffect.ORIGINAL -> null
+        OpticaPhotoEffect.PORTRA_400 -> buildGradeMatrix(0.90f, 0.99f, 8f, 1.03f, 1.01f, 0.95f, 4f, 2.5f, 0.5f)
+        OpticaPhotoEffect.LEICA_MONOCHROM -> buildMonoMatrix(0.31f, 0.58f, 0.11f, 1.22f, 3f, 0.5f, 0f, -0.5f)
+        OpticaPhotoEffect.CINESTILL_800T -> buildGradeMatrix(1.02f, 1.12f, 1f, 0.98f, 1.01f, 1.10f, -3.5f, 1f, 7.5f)
+        OpticaPhotoEffect.CLASSIC_CHROME -> buildGradeMatrix(0.78f, 1.10f, 1f, 0.99f, 1.01f, 0.96f, -1f, 1.5f, 3f)
+        OpticaPhotoEffect.HASSELBLAD_NATURAL -> buildGradeMatrix(0.98f, 1.04f, 3.5f, 1.01f, 1.00f, 0.99f, 1f, 0.5f, -0.5f)
+        OpticaPhotoEffect.RICOH_POSITIVE -> buildGradeMatrix(1.10f, 1.18f, -2.5f, 1.04f, 1.00f, 0.98f, 1.5f, -0.5f, -1.5f)
+        OpticaPhotoEffect.KODACHROME_64 -> buildGradeMatrix(1.12f, 1.15f, -2f, 1.07f, 0.99f, 0.92f, 4f, 0.5f, -3.5f)
+        OpticaPhotoEffect.TRI_X_400 -> buildMonoMatrix(0.31f, 0.58f, 0.11f, 1.26f, 2f, 1f, 0f, -1f)
+        OpticaPhotoEffect.BLEACH_BYPASS -> buildGradeMatrix(0.42f, 1.24f, -1.5f, 0.98f, 1.01f, 0.99f, -1.5f, 1f, 2f)
+        OpticaPhotoEffect.GOLDEN_HOUR -> buildGradeMatrix(1.06f, 1.05f, 5.5f, 1.06f, 1.02f, 0.89f, 5f, 2f, -5.5f)
+        OpticaPhotoEffect.TEAL_CINEMA -> buildGradeMatrix(0.96f, 1.10f, -1f, 1.03f, 1.00f, 1.04f, -4.5f, 2.5f, 7f)
+        OpticaPhotoEffect.NORDIC_MIST -> buildGradeMatrix(0.72f, 0.99f, 8.5f, 0.94f, 0.99f, 1.07f, -1.5f, 3.5f, 10.5f)
+        OpticaPhotoEffect.MATCHA_SOFT -> buildGradeMatrix(0.84f, 0.96f, 9f, 0.96f, 1.05f, 0.90f, 3.5f, 7.5f, 1.5f)
+        OpticaPhotoEffect.ESPRESSO_NOIR -> buildGradeMatrix(0.78f, 1.14f, -7f, 1.04f, 0.99f, 0.92f, 6.5f, 3.5f, 0f)
+        OpticaPhotoEffect.ROSE_VELVET -> buildGradeMatrix(0.92f, 0.98f, 9f, 1.06f, 0.98f, 1.01f, 8.5f, 3f, 5.5f)
+        OpticaPhotoEffect.EKTAR_100 -> buildGradeMatrix(1.16f, 1.12f, 1.5f, 1.05f, 1.01f, 1.02f, 2f, 0f, -1.5f)
+        // --- Optical & studio rendering previews ---
+        OpticaPhotoEffect.PRO_CLARITY -> buildGradeMatrix(0.96f, 1.10f, 0f, 1.00f, 1.00f, 1.00f, 0f, 0f, 0f)
+        OpticaPhotoEffect.PRO_HALATION -> buildGradeMatrix(0.96f, 1.08f, -2f, 1.02f, 1.00f, 0.98f, 2f, 0f, -1f)
+        OpticaPhotoEffect.PRO_DIFFUSION -> buildGradeMatrix(0.94f, 0.94f, 8f, 1.01f, 1.00f, 0.99f, 4f, 3f, 2f)
+        OpticaPhotoEffect.PRO_HIGH_KEY -> buildGradeMatrix(0.88f, 0.96f, 24f, 1.01f, 1.01f, 1.02f, 6f, 6f, 6f)
+        OpticaPhotoEffect.PRO_LOW_KEY -> buildGradeMatrix(0.86f, 1.24f, -24f, 1.01f, 1.00f, 0.99f, -4f, -4f, -4f)
+        OpticaPhotoEffect.PRO_SILVER_GELATIN -> buildMonoMatrix(0.28f, 0.59f, 0.13f, 1.24f, 2f, 0f, 0f, 0f)
+        OpticaPhotoEffect.PRO_ORTON_GLOW -> buildGradeMatrix(0.98f, 1.06f, 4f, 1.01f, 1.01f, 0.99f, 2f, 1f, 0f)
     }
 
     /**
      * Full finishing pass applied to still photos before JPEG encoding.
-     * Color-grade looks (1..10) use native `liboptica_lut3d.so` when present;
-     * optical/rendering-result styles (11..17) run dedicated spatial bloom/halation,
+     * Color-grade looks (ordinals 1..16) use native `liboptica_lut3d.so` when loaded;
+     * optical/rendering-result styles (ordinals 17..23) run spatial bloom/halation,
      * edge-aware micro-clarity, and zone-system tone mapping passes.
      */
     fun applyEffect(source: Bitmap, effect: OpticaPhotoEffect): Bitmap {
@@ -457,8 +494,8 @@ object PhotoEffects {
             source.copy(Bitmap.Config.ARGB_8888, true)
         }
 
-        // Fast native 3D LUT path only for classic color-grade looks (ordinals 1..10)
         if (!effect.isOpticalRender &&
+            effect.ordinal in 1..OpticaPhotoEffect.MAX_NATIVE_LUT_ORDINAL &&
             OpticaNativeEngine.isLut3dLoaded &&
             OpticaNativeEngine.applyPhotoEffectLut3d(work, effect.ordinal)
         ) {
@@ -468,7 +505,6 @@ object PhotoEffects {
         val cm = colorMatrixFor(effect) ?: return work
         val m = cm.array
 
-        // Precompute optional spatial optical bright-pass bloom / halation buffer (compact <= 360px, tiny heap!)
         val bloomField: FloatArray?
         val bloomW: Int
         val bloomH: Int
@@ -490,7 +526,6 @@ object PhotoEffects {
             bloomH = 0
         }
 
-        // Precompute tone curve LUT (0..255 -> 0..1)
         val toneLut = FloatArray(256)
         val matte = effect.matteLift
         val rolloff = effect.highlightRolloff
@@ -499,7 +534,7 @@ object PhotoEffects {
             var v = i / 255f
             if (contrastS > 0.001f) {
                 val smooth = v * v * (3f - 2f * v)
-                v = v + (smooth - v) * contrastS
+                v += (smooth - v) * contrastS
             }
             if (rolloff > 0.001f && v > 0.62f) {
                 val h = (v - 0.62f) / 0.38f
@@ -517,6 +552,7 @@ object PhotoEffects {
         val shR = effect.shadowTintR; val shG = effect.shadowTintG; val shB = effect.shadowTintB
         val hiR = effect.highlightTintR; val hiG = effect.highlightTintG; val hiB = effect.highlightTintB
         val mono = effect.isMonochrome
+        val useChromeBoost = effect.chromeBoost
         val bloomAmt = effect.bloomStrength
         val halR = effect.halationTintR; val halG = effect.halationTintG; val halB = effect.halationTintB
         val rowSeedBase = effect.ordinal * 2654435761L
@@ -560,14 +596,13 @@ object PhotoEffects {
                     val luma = 0.299f * r + 0.587f * g + 0.114f * b
 
                     if (shR != 0f || shG != 0f || shB != 0f || hiR != 0f || hiG != 0f || hiB != 0f) {
-                        val shW = (1f - luma).pow(1.6f)
-                        val hiW = luma.pow(1.5f)
+                        val shW = (1f - luma).pow(1.65f)
+                        val hiW = luma.pow(1.50f)
                         r += shR * shW + hiR * hiW
                         g += shG * shW + hiG * hiW
                         b += shB * shW + hiB * hiW
                     }
 
-                    // Soft optical bright-pass bloom / halation / diffusion veil (screen-blended for natural highlight roll)
                     if (bloomField != null && bloomAmt > 0.01f) {
                         val bxF = x * bxScale
                         val bx0 = bxF.toInt().coerceIn(0, bloomW - 1)
@@ -586,7 +621,7 @@ object PhotoEffects {
                         }
                     }
 
-                    if (effect == OpticaPhotoEffect.CHROME_STREET) {
+                    if (useChromeBoost) {
                         val mx = max(r, max(g, b))
                         val mn = min(r, min(g, b))
                         val sat = mx - mn
@@ -628,7 +663,6 @@ object PhotoEffects {
             yBase += rows
         }
 
-        // Edge-aware micro-clarity & acutance pass for optical rendering styles (Clarté Pro, Argent pur, Low Key, Éditorial, High Key)
         if (effect.clarityStrength > 0.01f && width >= 16 && height >= 16) {
             if (!OpticaNativeEngine.isDetailLoaded ||
                 !OpticaNativeEngine.enhanceDetail(work, effect.clarityStrength, 0.35f)
@@ -642,10 +676,6 @@ object PhotoEffects {
         return work
     }
 
-    /**
-     * Builds a smooth highlight-only bloom/halation energy field at low resolution
-     * so even 27 MP photos finish in milliseconds with negligible heap usage.
-     */
     private fun buildBrightPassBloomField(
         bitmap: Bitmap,
         bw: Int,
@@ -671,7 +701,6 @@ object PhotoEffects {
         }
         val tmp = FloatArray(bw * bh)
         repeat(blurPasses) {
-            // Horizontal separable box blur
             for (y in 0 until bh) {
                 val off = y * bw
                 for (x in 0 until bw) {
@@ -686,7 +715,6 @@ object PhotoEffects {
                     tmp[off + x] = sum / cnt.toFloat()
                 }
             }
-            // Vertical separable box blur
             val next = FloatArray(bw * bh)
             for (y in 0 until bh) {
                 val y0 = max(0, y - radius)
@@ -706,10 +734,6 @@ object PhotoEffects {
         return field
     }
 
-    /**
-     * Heap-safe 3-row sliding-window micro-clarity / unsharp mask with noise coring
-     * so flat areas stay clean while fine edges gain crisp optical micro-contrast.
-     */
     private fun applyRowBufferedClarity(bitmap: Bitmap, strength: Float) {
         val w = bitmap.width
         val h = bitmap.height
@@ -761,6 +785,27 @@ object PhotoEffects {
 
     private fun lumaOf(p: Int): Float =
         (77 * ((p ushr 16) and 0xFF) + 150 * ((p ushr 8) and 0xFF) + 29 * (p and 0xFF)) / 256f
+
+    private fun buildMonoMatrix(
+        rW: Float,
+        gW: Float,
+        bW: Float,
+        contrast: Float,
+        brightness: Float,
+        rOff: Float,
+        gOff: Float,
+        bOff: Float,
+    ): ColorMatrix {
+        val t = (-0.5f * contrast + 0.5f) * 255f + brightness
+        return ColorMatrix(
+            floatArrayOf(
+                rW * contrast, gW * contrast, bW * contrast, 0f, t + rOff,
+                rW * contrast, gW * contrast, bW * contrast, 0f, t + gOff,
+                rW * contrast, gW * contrast, bW * contrast, 0f, t + bOff,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        )
+    }
 
     private fun buildGradeMatrix(
         saturation: Float,
