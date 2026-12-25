@@ -367,10 +367,10 @@ inline float mfsr_filmic_curve(float x, int scene_profile) {
         const float s = optica::clamp01((x - 0.015f) * 1.08f);
         return s * 0.72f + (s * s * (3.0f - 2.0f * s)) * 0.28f;
     }
-    // Monotonic asymptotic S-curve (luminous whites, zero hard highlight clipping)
-    const float k = (scene_profile == 5) ? 2.85f : 2.35f;
-    const float num = x * (k * x + 0.50f);
-    const float den = x * (k * x + 0.58f) + 0.44f;
+    // Neutral middle-grey anchored asymptotic filmic curve (0.18 -> 0.185, zero washout)
+    const float k = (scene_profile == 5) ? 2.85f : 2.65f;
+    const float num = x * (k * x + 0.22f);
+    const float den = x * (k * x + 0.28f) + 0.54f;
     return optica::clamp01(num / den);
 }
 

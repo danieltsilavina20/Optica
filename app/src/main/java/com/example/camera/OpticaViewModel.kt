@@ -1467,7 +1467,7 @@ class OpticaViewModel(
 
             try {
                 val result = withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(26_000L) {
+                    withTimeoutOrNull(28_000L) {
                         controller.captureStillPhoto(
                             displayRotation = displayRotation,
                             cameraMode = stateSnapshot.cameraMode,

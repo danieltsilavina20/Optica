@@ -128,27 +128,27 @@ object GcamPortraitPostProcessor {
         val meanLuma = if (samples > 0) (lumaSum / (samples * 255.0)).toFloat() else 0.45f
         val p05 = percentile(hist, samples, 0.05f) / 255f
         val p95 = percentile(hist, samples, 0.95f) / 255f
-        val shadowLift = ((0.42f - meanLuma) * 0.42f + (0.08f - p05).coerceAtLeast(0f) * 0.55f)
-            .coerceIn(0.05f, 0.24f)
-        val highlightRecover = ((p95 - 0.84f).coerceAtLeast(0f) * 0.65f + 0.08f)
-            .coerceIn(0.06f, 0.22f)
+        val shadowLift = ((0.38f - meanLuma).coerceAtLeast(0f) * 0.34f + (0.11f - p05).coerceAtLeast(0f) * 1.15f)
+            .coerceIn(0.0f, 0.12f)
+        val highlightRecover = ((p95 - 0.82f).coerceAtLeast(0f) * 0.65f + 0.06f)
+            .coerceIn(0.04f, 0.20f)
 
-        // Precompute smooth filmic GCam-inspired luminance LUT
+        // Precompute smooth filmic GCam-inspired luminance LUT (neutral midtones, zero washout)
         val lut = FloatArray(256)
         for (i in 0..255) {
             val xNorm = i / 255f
-            // Gentle shadow recovery via smooth toe lift
-            val lifted = xNorm + shadowLift * xNorm * (1f - xNorm).pow(2.0f) * 3.0f
+            // Gentle shadow recovery via smooth toe lift only when truly needed
+            val lifted = xNorm + shadowLift * xNorm * (1f - xNorm).pow(2.4f) * 2.5f
             // Soft highlight shoulder compression (preserves skin highlights & bright skies)
-            val shoulder = if (lifted > 0.62f) {
-                val t = (lifted - 0.62f) / 0.38f
-                0.62f + 0.38f * (1f - (1f - t).pow(1.0f + highlightRecover * 1.9f)) * (1f - highlightRecover * 0.14f)
+            val shoulder = if (lifted > 0.66f) {
+                val t = (lifted - 0.66f) / 0.34f
+                0.66f + 0.34f * (t / (1f + t * highlightRecover * 0.55f))
             } else {
                 lifted
             }
             // Delicate S-curve micro-contrast faded in above deep shadows so blacks never crush
             val s = shoulder * shoulder * (3f - 2f * shoulder)
-            val sWeight = 0.18f * ((shoulder - 0.12f) / 0.35f).coerceIn(0f, 1f)
+            val sWeight = 0.14f * ((shoulder - 0.14f) / 0.36f).coerceIn(0f, 1f)
             val blended = shoulder * (1f - sWeight) + s * sWeight
             lut[i] = blended.coerceIn(0f, 1f)
         }

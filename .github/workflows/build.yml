@@ -100,15 +100,31 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Build Optica APK with all 10 Native C++20/NEON Libraries
-        run: |
-          ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
-
-      - name: Verify Native Libs & Assemble Ready-to-Paste MIO Kitchen Overlay
+      - name: Build System ROM APK (org.lineageos.aperture) & Assemble MIO Kitchen Overlay
         run: |
           set -euo pipefail
+          SYSTEM_PKG="org.lineageos.aperture"
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          META_PATH="app/build/outputs/apk/debug/output-metadata.json"
+
+          ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
           test -s "$APK_PATH"
+          test -s "$META_PATH"
+
+          ACTUAL_PKG=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["applicationId"])' "$META_PATH")
+          if [ "$ACTUAL_PKG" != "$SYSTEM_PKG" ]; then
+            echo "ERROR: Expected system package '$SYSTEM_PKG' in output-metadata.json, got '$ACTUAL_PKG'" >&2
+            exit 1
+          fi
+
+          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+            BADGING_PKG=$("$AAPT2" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            if [ "$BADGING_PKG" != "$SYSTEM_PKG" ]; then
+              echo "ERROR: Expected system package '$SYSTEM_PKG' in APK manifest, got '$BADGING_PKG'" >&2
+              exit 1
+            fi
+          fi
 
           EXPECTED_LIBS=(
             "liboptica_core.so"
@@ -136,10 +152,10 @@ jobs:
             "$STAGE_DIR/Lancer_Optica_Injector.sh" \
             "$STAGE_DIR/Optica-Injector.desktop"
 
-          # Copy APK as OpticaCamera.apk
+          # Copy System ROM APK as OpticaCamera.apk
           cp "$APK_PATH" "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
 
-          # Extract all 10 ARM64 native libraries from the APK
+          # Extract and verify all 10 ARM64 native libraries + tucana profiles from System ROM APK
           TMP_UNZIP="$(mktemp -d)"
           trap 'rm -rf "$TMP_UNZIP"' EXIT
           unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" -d "$TMP_UNZIP"
@@ -150,11 +166,10 @@ jobs:
           {
             echo "## Optica Halcyon 2.0 — Build Summary"
             echo ""
-            echo "- **Package système** : \`org.lineageos.aperture\` (\`SYSTEM_CAMERA\`)"
+            echo "- **Package système (ZIP MIO Kitchen)** : \`$SYSTEM_PKG\` (\`SYSTEM_CAMERA\`) — $(du -h "$APK_PATH" | cut -f1)"
             echo "- **Sortie médias** : \`DCIM/OPTICA\`"
-            echo "- **APK size** : $(du -h "$APK_PATH" | cut -f1)"
             echo ""
-            echo "### Bibliothèques natives C++20/ARM64 NEON vérifiées"
+            echo "### Bibliothèques natives C++20/ARM64 NEON vérifiées (ZIP Système)"
             echo ""
             echo "| Bibliothèque | Taille |"
             echo "|---|---|"
@@ -163,7 +178,7 @@ jobs:
           for lib in "${EXPECTED_LIBS[@]}"; do
             SRC_SO="$TMP_UNZIP/lib/arm64-v8a/$lib"
             if [ ! -s "$SRC_SO" ]; then
-              echo "ERROR: Missing native library inside APK: lib/arm64-v8a/$lib" >&2
+              echo "ERROR: Missing native library inside system APK: lib/arm64-v8a/$lib" >&2
               MISSING=1
             else
               cp "$SRC_SO" "$LIB_OUT/$lib"
@@ -173,7 +188,7 @@ jobs:
           done
 
           if [ "$MISSING" -ne 0 ]; then
-            echo "Available .so files in APK:" >&2
+            echo "Available .so files in system APK:" >&2
             ls -la "$TMP_UNZIP/lib/arm64-v8a" || true
             exit 1
           fi
@@ -181,11 +196,73 @@ jobs:
           chmod 0644 "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
           (cd dist && zip -qry Optica-MIO-Kitchen-Overlay.zip Optica-MIO-Kitchen-Overlay)
 
+      - name: Build Standalone Dev APK (org.lineageos.aperture.dev) & Verify Contents
+        run: |
+          set -euo pipefail
+          DEV_PKG="org.lineageos.aperture.dev"
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          META_PATH="app/build/outputs/apk/debug/output-metadata.json"
+          DEV_OUT="dist/Optica-Standalone-Dev.apk"
+
+          ./gradlew assembleDebug -PopticaApplicationId="$DEV_PKG" --no-daemon --no-configuration-cache --stacktrace
+          test -s "$APK_PATH"
+          test -s "$META_PATH"
+
+          ACTUAL_PKG=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["applicationId"])' "$META_PATH")
+          if [ "$ACTUAL_PKG" != "$DEV_PKG" ]; then
+            echo "ERROR: Expected dev package '$DEV_PKG' in output-metadata.json, got '$ACTUAL_PKG'" >&2
+            exit 1
+          fi
+
+          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+            BADGING_PKG=$("$AAPT2" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            if [ "$BADGING_PKG" != "$DEV_PKG" ]; then
+              echo "ERROR: Expected dev package '$DEV_PKG' in APK manifest, got '$BADGING_PKG'" >&2
+              exit 1
+            fi
+          fi
+
+          EXPECTED_LIBS=(
+            "liboptica_core.so"
+            "liboptica_detail.so"
+            "liboptica_bokeh.so"
+            "liboptica_mfsr.so"
+            "liboptica_night.so"
+            "liboptica_flow.so"
+            "liboptica_isp.so"
+            "liboptica_lut3d.so"
+            "liboptica_hdr.so"
+            "liboptica_denoise.so"
+          )
+
+          TMP_UNZIP="$(mktemp -d)"
+          trap 'rm -rf "$TMP_UNZIP"' EXIT
+          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" -d "$TMP_UNZIP"
+          test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
+
+          MISSING=0
+          for lib in "${EXPECTED_LIBS[@]}"; do
+            if [ ! -s "$TMP_UNZIP/lib/arm64-v8a/$lib" ]; then
+              echo "ERROR: Missing native library inside dev APK: lib/arm64-v8a/$lib" >&2
+              MISSING=1
+            fi
+          done
+
+          if [ "$MISSING" -ne 0 ]; then
+            echo "Available .so files in dev APK:" >&2
+            ls -la "$TMP_UNZIP/lib/arm64-v8a" || true
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$APK_PATH" "$DEV_OUT"
+
           {
             echo ""
             echo "### Artefacts publiés"
-            echo "- **Optica-MIO-Kitchen-Overlay** : ZIP prêt à l'emploi incluant **l'injecteur graphique Ubuntu** (\`Lancer_Optica_Injector.sh\` / \`Optica-Injector.desktop\`), \`OpticaCamera.apk\`, les 10 \`.so\`, les XML, \`fs_config_optica.txt\`, \`file_contexts_optica.txt\` et \`README_SYSTEM_ROM.md\`"
-            echo "- **Optica-Standalone-APK** : \`app-debug.apk\`"
+            echo "- **Optica-MIO-Kitchen-Overlay** (\`org.lineageos.aperture\`) : ZIP complet pour injection ROM avec **l'injecteur graphique Ubuntu** (\`Lancer_Optica_Injector.sh\` / \`Optica-Injector.desktop\`), \`OpticaCamera.apk\`, les 10 \`.so\`, les XML, \`fs_config_optica.txt\`, \`file_contexts_optica.txt\` et \`README_SYSTEM_ROM.md\`"
+            echo "- **Optica-Standalone-APK** (\`$DEV_PKG\`) : \`Optica-Standalone-Dev.apk\` ($(du -h "$DEV_OUT" | cut -f1)) — build de test complet avec les 10 \`.so\` et les profils \`tucana\`"
             echo "- **Optica-Guide-Reproduction-PDF** : \`OPTICA_GUIDE_REPRODUCTION.pdf\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -205,7 +282,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Optica-Standalone-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: dist/Optica-Standalone-Dev.apk
           if-no-files-found: error
 
       - name: Upload Reproduction Guide PDF

@@ -521,103 +521,111 @@ object PhotoEffects {
         val halR = effect.halationTintR; val halG = effect.halationTintG; val halB = effect.halationTintB
         val rowSeedBase = effect.ordinal * 2654435761L
 
-        val row = IntArray(width)
+        val stripH = 64.coerceAtMost(height)
+        val stripBuf = IntArray(width * stripH)
         val bxScale = if (bloomW > 1) (bloomW - 1).toFloat() / max(1, width - 1).toFloat() else 0f
         val byScale = if (bloomH > 1) (bloomH - 1).toFloat() / max(1, height - 1).toFloat() else 0f
 
-        for (y in 0 until height) {
-            work.getPixels(row, 0, width, 0, y, width, 1)
-            val dy = (y - halfH) * invRadius
-            val dy2 = dy * dy
-            val ySeed = rowSeedBase xor (y.toLong() * 374761393L)
+        var yBase = 0
+        while (yBase < height) {
+            val rows = min(stripH, height - yBase)
+            work.getPixels(stripBuf, 0, width, 0, yBase, width, rows)
+            for (ly in 0 until rows) {
+                val y = yBase + ly
+                val rowOff = ly * width
+                val dy = (y - halfH) * invRadius
+                val dy2 = dy * dy
+                val ySeed = rowSeedBase xor (y.toLong() * 374761393L)
 
-            val byF = y * byScale
-            val by0 = byF.toInt().coerceIn(0, max(0, bloomH - 1))
-            val by1 = min(max(0, bloomH - 1), by0 + 1)
-            val bfy = byF - by0
+                val byF = y * byScale
+                val by0 = byF.toInt().coerceIn(0, max(0, bloomH - 1))
+                val by1 = min(max(0, bloomH - 1), by0 + 1)
+                val bfy = byF - by0
 
-            for (x in 0 until width) {
-                val p = row[x]
-                val a = p and -0x1000000
-                val sr = ((p ushr 16) and 0xFF).toFloat()
-                val sg = ((p ushr 8) and 0xFF).toFloat()
-                val sb = (p and 0xFF).toFloat()
+                for (x in 0 until width) {
+                    val p = stripBuf[rowOff + x]
+                    val a = p and -0x1000000
+                    val sr = ((p ushr 16) and 0xFF).toFloat()
+                    val sg = ((p ushr 8) and 0xFF).toFloat()
+                    val sb = (p and 0xFF).toFloat()
 
-                var r = m[0] * sr + m[1] * sg + m[2] * sb + m[4]
-                var g = m[5] * sr + m[6] * sg + m[7] * sb + m[9]
-                var b = m[10] * sr + m[11] * sg + m[12] * sb + m[14]
+                    var r = m[0] * sr + m[1] * sg + m[2] * sb + m[4]
+                    var g = m[5] * sr + m[6] * sg + m[7] * sb + m[9]
+                    var b = m[10] * sr + m[11] * sg + m[12] * sb + m[14]
 
-                r = toneLut[r.toInt().coerceIn(0, 255)]
-                g = toneLut[g.toInt().coerceIn(0, 255)]
-                b = toneLut[b.toInt().coerceIn(0, 255)]
+                    r = toneLut[r.toInt().coerceIn(0, 255)]
+                    g = toneLut[g.toInt().coerceIn(0, 255)]
+                    b = toneLut[b.toInt().coerceIn(0, 255)]
 
-                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                    val luma = 0.299f * r + 0.587f * g + 0.114f * b
 
-                if (shR != 0f || shG != 0f || shB != 0f || hiR != 0f || hiG != 0f || hiB != 0f) {
-                    val shW = (1f - luma).pow(1.6f)
-                    val hiW = luma.pow(1.5f)
-                    r += shR * shW + hiR * hiW
-                    g += shG * shW + hiG * hiW
-                    b += shB * shW + hiB * hiW
-                }
-
-                // Soft optical bright-pass bloom / halation / diffusion veil (screen-blended for natural highlight roll)
-                if (bloomField != null && bloomAmt > 0.01f) {
-                    val bxF = x * bxScale
-                    val bx0 = bxF.toInt().coerceIn(0, bloomW - 1)
-                    val bx1 = min(bloomW - 1, bx0 + 1)
-                    val bfx = bxF - bx0
-                    val bTop = bloomField[by0 * bloomW + bx0] * (1f - bfx) + bloomField[by0 * bloomW + bx1] * bfx
-                    val bBot = bloomField[by1 * bloomW + bx0] * (1f - bfx) + bloomField[by1 * bloomW + bx1] * bfx
-                    val glow = (bTop * (1f - bfy) + bBot * bfy) * bloomAmt
-                    if (glow > 0.002f) {
-                        val gr = (glow * halR).coerceAtMost(0.85f)
-                        val gg = (glow * halG).coerceAtMost(0.85f)
-                        val gb = (glow * halB).coerceAtMost(0.85f)
-                        r = 1f - (1f - r.coerceIn(0f, 1f)) * (1f - gr)
-                        g = 1f - (1f - g.coerceIn(0f, 1f)) * (1f - gg)
-                        b = 1f - (1f - b.coerceIn(0f, 1f)) * (1f - gb)
+                    if (shR != 0f || shG != 0f || shB != 0f || hiR != 0f || hiG != 0f || hiB != 0f) {
+                        val shW = (1f - luma).pow(1.6f)
+                        val hiW = luma.pow(1.5f)
+                        r += shR * shW + hiR * hiW
+                        g += shG * shW + hiG * hiW
+                        b += shB * shW + hiB * hiW
                     }
-                }
 
-                if (effect == OpticaPhotoEffect.CHROME_STREET) {
-                    val mx = max(r, max(g, b))
-                    val mn = min(r, min(g, b))
-                    val sat = mx - mn
-                    val boost = 0.14f * (1f - sat) * (1f - abs(luma - 0.5f) * 1.4f).coerceAtLeast(0f)
-                    r += (r - luma) * boost
-                    g += (g - luma) * boost
-                    b += (b - luma) * boost
-                }
-
-                if (vigStrength > 0.001f) {
-                    val dx = (x - halfW) * invRadius
-                    val d2 = dx * dx + dy2
-                    val vig = 1f - vigStrength * ((d2 - 0.18f).coerceAtLeast(0f) * 1.25f).coerceAtMost(1f)
-                    r *= vig
-                    g *= vig
-                    b *= vig
-                }
-
-                if (grainAmt > 0.001f) {
-                    var h = ySeed xor (x.toLong() * 668265263L)
-                    h = (h xor (h ushr 13)) * 1274126177L
-                    val n = (((h xor (h ushr 16)) and 0xFFFFL).toFloat() / 32768f) - 1f
-                    val midMask = (4f * luma * (1f - luma)).coerceIn(0.15f, 1f)
-                    val gVal = n * grainAmt * midMask
-                    if (mono) {
-                        r += gVal; g += gVal; b += gVal
-                    } else {
-                        r += gVal * 1.02f; g += gVal * 0.96f; b += gVal * 0.92f
+                    // Soft optical bright-pass bloom / halation / diffusion veil (screen-blended for natural highlight roll)
+                    if (bloomField != null && bloomAmt > 0.01f) {
+                        val bxF = x * bxScale
+                        val bx0 = bxF.toInt().coerceIn(0, bloomW - 1)
+                        val bx1 = min(bloomW - 1, bx0 + 1)
+                        val bfx = bxF - bx0
+                        val bTop = bloomField[by0 * bloomW + bx0] * (1f - bfx) + bloomField[by0 * bloomW + bx1] * bfx
+                        val bBot = bloomField[by1 * bloomW + bx0] * (1f - bfx) + bloomField[by1 * bloomW + bx1] * bfx
+                        val glow = (bTop * (1f - bfy) + bBot * bfy) * bloomAmt
+                        if (glow > 0.002f) {
+                            val gr = (glow * halR).coerceAtMost(0.85f)
+                            val gg = (glow * halG).coerceAtMost(0.85f)
+                            val gb = (glow * halB).coerceAtMost(0.85f)
+                            r = 1f - (1f - r.coerceIn(0f, 1f)) * (1f - gr)
+                            g = 1f - (1f - g.coerceIn(0f, 1f)) * (1f - gg)
+                            b = 1f - (1f - b.coerceIn(0f, 1f)) * (1f - gb)
+                        }
                     }
-                }
 
-                val ri = (r * 255f + 0.5f).toInt().coerceIn(0, 255)
-                val gi = (g * 255f + 0.5f).toInt().coerceIn(0, 255)
-                val bi = (b * 255f + 0.5f).toInt().coerceIn(0, 255)
-                row[x] = a or (ri shl 16) or (gi shl 8) or bi
+                    if (effect == OpticaPhotoEffect.CHROME_STREET) {
+                        val mx = max(r, max(g, b))
+                        val mn = min(r, min(g, b))
+                        val sat = mx - mn
+                        val boost = 0.14f * (1f - sat) * (1f - abs(luma - 0.5f) * 1.4f).coerceAtLeast(0f)
+                        r += (r - luma) * boost
+                        g += (g - luma) * boost
+                        b += (b - luma) * boost
+                    }
+
+                    if (vigStrength > 0.001f) {
+                        val dx = (x - halfW) * invRadius
+                        val d2 = dx * dx + dy2
+                        val vig = 1f - vigStrength * ((d2 - 0.18f).coerceAtLeast(0f) * 1.25f).coerceAtMost(1f)
+                        r *= vig
+                        g *= vig
+                        b *= vig
+                    }
+
+                    if (grainAmt > 0.001f) {
+                        var h = ySeed xor (x.toLong() * 668265263L)
+                        h = (h xor (h ushr 13)) * 1274126177L
+                        val n = (((h xor (h ushr 16)) and 0xFFFFL).toFloat() / 32768f) - 1f
+                        val midMask = (4f * luma * (1f - luma)).coerceIn(0.15f, 1f)
+                        val gVal = n * grainAmt * midMask
+                        if (mono) {
+                            r += gVal; g += gVal; b += gVal
+                        } else {
+                            r += gVal * 1.02f; g += gVal * 0.96f; b += gVal * 0.92f
+                        }
+                    }
+
+                    val ri = (r * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val gi = (g * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val bi = (b * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    stripBuf[rowOff + x] = a or (ri shl 16) or (gi shl 8) or bi
+                }
             }
-            work.setPixels(row, 0, width, 0, y, width, 1)
+            work.setPixels(stripBuf, 0, width, 0, yBase, width, rows)
+            yBase += rows
         }
 
         // Edge-aware micro-clarity & acutance pass for optical rendering styles (Clarté Pro, Argent pur, Low Key, Éditorial, High Key)
@@ -625,7 +633,9 @@ object PhotoEffects {
             if (!OpticaNativeEngine.isDetailLoaded ||
                 !OpticaNativeEngine.enhanceDetail(work, effect.clarityStrength, 0.35f)
             ) {
-                applyRowBufferedClarity(work, effect.clarityStrength)
+                if (width.toLong() * height.toLong() <= 12_000_000L) {
+                    applyRowBufferedClarity(work, effect.clarityStrength)
+                }
             }
         }
 
@@ -705,46 +715,47 @@ object PhotoEffects {
         val h = bitmap.height
         if (w < 8 || h < 8) return
         val amount = strength.coerceIn(0f, 0.85f)
-        var prev = IntArray(w)
-        var curr = IntArray(w)
-        var next = IntArray(w)
-        val out = IntArray(w)
-
-        bitmap.getPixels(prev, 0, w, 0, 0, w, 1)
-        bitmap.getPixels(curr, 0, w, 0, 1, w, 1)
-        for (y in 1 until h - 1) {
-            bitmap.getPixels(next, 0, w, 0, y + 1, w, 1)
-            out[0] = curr[0]
-            out[w - 1] = curr[w - 1]
-            for (x in 1 until w - 1) {
-                val c = curr[x]
-                val a = c and -0x1000000
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                val lc = (77 * r + 150 * g + 29 * b) / 256f
-                val lAvg = (
-                    lumaOf(curr[x - 1]) + lumaOf(curr[x + 1]) +
-                        lumaOf(prev[x]) + lumaOf(next[x])
-                    ) * 0.25f
-                val hf = lc - lAvg
-                val absHf = abs(hf)
-                if (absHf > 2.6f) {
-                    val edgeMask = ((absHf - 2.6f) / 14f).coerceIn(0f, 1f)
-                    val delta = (hf * amount * edgeMask).coerceIn(-20f, 20f).roundToInt()
-                    val rr = (r + delta).coerceIn(0, 255)
-                    val gg = (g + delta).coerceIn(0, 255)
-                    val bb = (b + delta).coerceIn(0, 255)
-                    out[x] = a or (rr shl 16) or (gg shl 8) or bb
-                } else {
-                    out[x] = c
+        val stripH = 64.coerceAtMost(h)
+        val inBuf = IntArray(w * (stripH + 2))
+        val outBuf = IntArray(w * stripH)
+        var yBase = 1
+        while (yBase < h - 1) {
+            val rows = min(stripH, (h - 1) - yBase)
+            bitmap.getPixels(inBuf, 0, w, 0, yBase - 1, w, rows + 2)
+            for (ly in 0 until rows) {
+                val upOff = ly * w
+                val curOff = (ly + 1) * w
+                val dnOff = (ly + 2) * w
+                val dstOff = ly * w
+                outBuf[dstOff] = inBuf[curOff]
+                outBuf[dstOff + w - 1] = inBuf[curOff + w - 1]
+                for (x in 1 until w - 1) {
+                    val c = inBuf[curOff + x]
+                    val a = c and -0x1000000
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    val lc = (77 * r + 150 * g + 29 * b) / 256f
+                    val lAvg = (
+                        lumaOf(inBuf[curOff + x - 1]) + lumaOf(inBuf[curOff + x + 1]) +
+                            lumaOf(inBuf[upOff + x]) + lumaOf(inBuf[dnOff + x])
+                        ) * 0.25f
+                    val hf = lc - lAvg
+                    val absHf = abs(hf)
+                    if (absHf > 2.6f) {
+                        val edgeMask = ((absHf - 2.6f) / 14f).coerceIn(0f, 1f)
+                        val delta = (hf * amount * edgeMask).coerceIn(-20f, 20f).roundToInt()
+                        val rr = (r + delta).coerceIn(0, 255)
+                        val gg = (g + delta).coerceIn(0, 255)
+                        val bb = (b + delta).coerceIn(0, 255)
+                        outBuf[dstOff + x] = a or (rr shl 16) or (gg shl 8) or bb
+                    } else {
+                        outBuf[dstOff + x] = c
+                    }
                 }
             }
-            bitmap.setPixels(out, 0, w, 0, y, w, 1)
-            val tmp = prev
-            prev = curr
-            curr = next
-            next = tmp
+            bitmap.setPixels(outBuf, 0, w, 0, yBase, w, rows)
+            yBase += rows
         }
     }
 

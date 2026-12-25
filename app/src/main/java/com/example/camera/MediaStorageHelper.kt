@@ -446,60 +446,60 @@ object MediaStorageHelper {
         ) {
             return
         }
+        // Avoid 15-40s pure-Kotlin freeze on 27-61 MP fallback frames when native liboptica_detail.so isn't loaded
+        if (w.toLong() * h.toLong() > 24_000_000L) return
         try {
-            var r0 = IntArray(w)
-            var r1 = IntArray(w)
-            var r2 = IntArray(w)
-            var r3 = IntArray(w)
-            var r4 = IntArray(w)
-            val out = IntArray(w)
-            bitmap.getPixels(r0, 0, w, 0, 0, w, 1)
-            bitmap.getPixels(r1, 0, w, 0, 1, w, 1)
-            bitmap.getPixels(r2, 0, w, 0, 2, w, 1)
-            bitmap.getPixels(r3, 0, w, 0, 3, w, 1)
-            for (y in 2 until h - 2) {
-                bitmap.getPixels(r4, 0, w, 0, y + 2, w, 1)
-                out[0] = r2[0]
-                out[1] = r2[1]
-                out[w - 2] = r2[w - 2]
-                out[w - 1] = r2[w - 1]
-                for (x in 2 until w - 2) {
-                    val c = r2[x]
-                    val a = c and -0x1000000
-                    val r = (c ushr 16) and 0xFF
-                    val g = (c ushr 8) and 0xFF
-                    val b = c and 0xFF
-                    val lc = (77 * r + 150 * g + 29 * b) / 256f
-                    val avg1 = (
-                        pixelLuma(r2[x - 1]) + pixelLuma(r2[x + 1]) +
-                            pixelLuma(r1[x]) + pixelLuma(r3[x])
-                        ) * 0.25f
-                    val avg2 = (
-                        pixelLuma(r2[x - 2]) + pixelLuma(r2[x + 2]) +
-                            pixelLuma(r0[x]) + pixelLuma(r4[x])
-                        ) * 0.25f
-                    val hf1 = lc - avg1
-                    val hf2 = lc - avg2
-                    val edgeE = maxOf(kotlin.math.abs(hf1), kotlin.math.abs(hf2))
-                    val coring = if (lc < 42f) 4.8f else 2.2f
-                    if (edgeE > coring) {
-                        val mask = ((edgeE - coring) / 11f).coerceIn(0f, 1f)
-                        val delta = ((hf1 * 0.54f + hf2 * 0.26f) * mask).coerceIn(-22f, 22f).roundToInt()
-                        val rr = (r + delta).coerceIn(0, 255)
-                        val gg = (g + delta).coerceIn(0, 255)
-                        val bb = (b + delta).coerceIn(0, 255)
-                        out[x] = a or (rr shl 16) or (gg shl 8) or bb
-                    } else {
-                        out[x] = c
+            val stripH = 64.coerceAtMost(h - 4)
+            val inBuf = IntArray(w * (stripH + 4))
+            val outBuf = IntArray(w * stripH)
+            var yBase = 2
+            while (yBase < h - 2) {
+                val rows = minOf(stripH, (h - 2) - yBase)
+                bitmap.getPixels(inBuf, 0, w, 0, yBase - 2, w, rows + 4)
+                for (ly in 0 until rows) {
+                    val o0 = ly * w
+                    val o1 = (ly + 1) * w
+                    val o2 = (ly + 2) * w
+                    val o3 = (ly + 3) * w
+                    val o4 = (ly + 4) * w
+                    val dstOff = ly * w
+                    outBuf[dstOff] = inBuf[o2]
+                    outBuf[dstOff + 1] = inBuf[o2 + 1]
+                    outBuf[dstOff + w - 2] = inBuf[o2 + w - 2]
+                    outBuf[dstOff + w - 1] = inBuf[o2 + w - 1]
+                    for (x in 2 until w - 2) {
+                        val c = inBuf[o2 + x]
+                        val a = c and -0x1000000
+                        val r = (c ushr 16) and 0xFF
+                        val g = (c ushr 8) and 0xFF
+                        val b = c and 0xFF
+                        val lc = (77 * r + 150 * g + 29 * b) / 256f
+                        val avg1 = (
+                            pixelLuma(inBuf[o2 + x - 1]) + pixelLuma(inBuf[o2 + x + 1]) +
+                                pixelLuma(inBuf[o1 + x]) + pixelLuma(inBuf[o3 + x])
+                            ) * 0.25f
+                        val avg2 = (
+                            pixelLuma(inBuf[o2 + x - 2]) + pixelLuma(inBuf[o2 + x + 2]) +
+                                pixelLuma(inBuf[o0 + x]) + pixelLuma(inBuf[o4 + x])
+                            ) * 0.25f
+                        val hf1 = lc - avg1
+                        val hf2 = lc - avg2
+                        val edgeE = maxOf(abs(hf1), abs(hf2))
+                        val coring = if (lc < 42f) 4.8f else 2.2f
+                        if (edgeE > coring) {
+                            val mask = ((edgeE - coring) / 11f).coerceIn(0f, 1f)
+                            val delta = ((hf1 * 0.54f + hf2 * 0.26f) * mask).coerceIn(-22f, 22f).roundToInt()
+                            val rr = (r + delta).coerceIn(0, 255)
+                            val gg = (g + delta).coerceIn(0, 255)
+                            val bb = (b + delta).coerceIn(0, 255)
+                            outBuf[dstOff + x] = a or (rr shl 16) or (gg shl 8) or bb
+                        } else {
+                            outBuf[dstOff + x] = c
+                        }
                     }
                 }
-                bitmap.setPixels(out, 0, w, 0, y, w, 1)
-                val tmp = r0
-                r0 = r1
-                r1 = r2
-                r2 = r3
-                r3 = r4
-                r4 = tmp
+                bitmap.setPixels(outBuf, 0, w, 0, yBase, w, rows)
+                yBase += rows
             }
         } catch (_: Throwable) {
             // Preserve bitmap untouched if memory is tight

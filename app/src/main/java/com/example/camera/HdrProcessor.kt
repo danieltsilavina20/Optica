@@ -44,25 +44,13 @@ object HdrProcessor {
         val n = w * h
         return try {
             if (n > 8_000_000) {
-                // Fast zero-huge-allocation row-by-row filmic HDR tone curve for 12–27 MP frames
-                val lut = IntArray(256) { i ->
-                    val lin = srgbToLinearLut[i] * 1.06f
-                    val mapped = toneMapFilmic(lin).coerceIn(0f, 1f)
-                    val srgb = (mapped.pow(1f / 2.2f) * 255f).roundToInt().coerceIn(0, 255)
-                    srgb
-                }
-                val rowBuf = IntArray(w)
-                for (ry in 0 until h) {
-                    work.getPixels(rowBuf, 0, w, 0, ry, w, 1)
-                    for (rx in 0 until w) {
-                        val c = rowBuf[rx]
-                        val a = c and (0xFF shl 24)
-                        val r = lut[(c shr 16) and 0xFF]
-                        val g = lut[(c shr 8) and 0xFF]
-                        val b = lut[c and 0xFF]
-                        rowBuf[rx] = a or (r shl 16) or (g shl 8) or b
-                    }
-                    work.setPixels(rowBuf, 0, w, 0, ry, w, 1)
+                // Fast heap-safe GCam + Leica HDR engine for 12–27 MP frames:
+                // 1) Compact guided illumination map (~200 KB) for halo-free local tone mapping
+                // 2) 64-row chunked strip linear-light GCam LTM + Leica color density & micro-contrast
+                // 3) Dual-scale noise-cored Leica texture pass (for <= 16 MP)
+                applyHighResGcamLeicaHdr(work, isMultiFrame = false)
+                if (n <= 16_000_000) {
+                    applyLeicaDualScaleTextureStrip(work, detailStrength = 0.24f)
                 }
                 work
             } else {
@@ -79,8 +67,8 @@ object HdrProcessor {
                 }
 
                 toneMapLinearHdrIntoPixels(linRgb, w, h, isMultiFrame = false, outPixels = pixels)
-                applyCoredDetailAndCaPolish(pixels, w, h, detailStrength = 0.28f)
                 work.setPixels(pixels, 0, w, 0, 0, w, h)
+                applyLeicaDualScaleTextureStrip(work, detailStrength = 0.26f)
                 work
             }
         } catch (_: OutOfMemoryError) {
@@ -126,6 +114,9 @@ object HdrProcessor {
                     if (pushed > 0) {
                         val outBmp = Bitmap.createBitmap(refW, refH, Bitmap.Config.ARGB_8888)
                         if (OpticaNativeEngine.executeHdrProMerge(proHandle, outBmp)) {
+                            if (OpticaNativeEngine.isDetailLoaded) {
+                                OpticaNativeEngine.enhanceDetail(outBmp, 0.22f, 0.52f)
+                            }
                             return outBmp
                         }
                         outBmp.recycle()
@@ -167,8 +158,13 @@ object HdrProcessor {
             }
         }
 
-        // Full Kotlin HDR+ algorithmic fallback
+        // Full Kotlin HDR+ algorithmic fallback (cap huge frames to prevent >600 MB GC stalls/hangs)
         val n = refW * refH
+        if (n > 4_500_000) {
+            val refIdxFast = valid.indices.minByOrNull { abs(valid[it].second) } ?: 0
+            val copy = valid[refIdxFast].first.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+            return applySingleFrameHdr(copy)
+        }
         val framePixels = Array(valid.size) { idx ->
             IntArray(n).also { valid[idx].first.getPixels(it, 0, refW, 0, 0, refW, refH) }
         }
@@ -351,9 +347,9 @@ object HdrProcessor {
 
     fun toneMapFilmic(x: Float): Float {
         if (x <= 0f) return 0f
-        // Asymptotic filmic shoulder: luminous white at 1.0 (0.864) with monotonic HDR headroom through 4.0+ (0.983)
-        val num = x * (2.85f * x + 0.46f)
-        val den = x * (2.85f * x + 0.56f) + 0.42f
+        // Neutral middle-grey anchored filmic curve: 0.18 -> 0.185 (+0.04 EV), crisp whites, monotonic HDR headroom past 4.0
+        val num = x * (2.65f * x + 0.22f)
+        val den = x * (2.65f * x + 0.28f) + 0.54f
         return (num / den).coerceIn(0f, 1f)
     }
 
@@ -415,10 +411,12 @@ object HdrProcessor {
 
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
-        val shadowGain = if (isMultiFrame) 0.24f else 0.18f
-        val hiGain = if (isMultiFrame) 0.26f else 0.18f
-        // Natural linear-light saturation (prevents cheap/over-colored neon HDR look!)
-        val satBase = if (isMultiFrame) 0.93f else 0.94f
+        val shadowGain = if (isMultiFrame) 0.18f else 0.12f
+        val hiGain = if (isMultiFrame) 0.28f else 0.22f
+        // Leica Authentic color discipline: rich dense midtones, neutral blacks, cream highlight roll-off
+        val satBase = if (isMultiFrame) 0.94f else 0.95f
+        val invHalfW = 1f / max(1f, w * 0.5f)
+        val invHalfH = 1f / max(1f, h * 0.5f)
 
         for (y in 0 until h) {
             val fyFull = y * syScale
@@ -428,6 +426,8 @@ object HdrProcessor {
             val r0 = iy0 * dsW
             val r1 = iy1 * dsW
             val rowOff = y * w
+            val ny = (y - h * 0.5f) * invHalfH
+            val ny2 = ny * ny
 
             for (x in 0 until w) {
                 val fxFull = x * sxScale
@@ -444,30 +444,54 @@ object HdrProcessor {
                 val b = linRgb[p3 + 2]
                 val lum = linLuma[i]
 
-                // Lift shadows gently while anchoring deep blacks so grain is never amplified
-                val shadowZone = (1f - smoothStep(0.03f, 0.22f, loc)) * smoothStep(0.02f, 0.08f, lum)
+                // Deep Leica black anchor prevents hazy phone shadows
+                val blackToe = 1f - 0.14f * (1f - smoothStep(0.0f, 0.045f, lum))
+                // Selective GCam backlit shadow recovery anchored strictly above black noise floor
+                val shadowZone = (1f - smoothStep(0.025f, 0.16f, loc)) * smoothStep(0.018f, 0.065f, lum)
                 val shadowMult = 1f + shadowZone * shadowGain
-                val hiZone = smoothStep(0.55f, 1.45f, loc)
+                // Silky GCam highlight roll-off (preserves clouds, windows, bright skin)
+                val hiZone = smoothStep(0.48f, 1.35f, loc)
                 val hiMult = 1f - hiZone * hiGain
-                // Crisp natural local contrast only above noise floor
-                val detailRatio = ((lum + 0.08f) / (loc + 0.08f)).coerceIn(0.88f, 1.15f)
-                val localContrast = 1f + (detailRatio - 1f) * 0.09f
+                val pxHiPull = 1f - 0.08f * smoothStep(0.66f, 1.30f, lum)
 
-                val adaptedLum = max(1e-5f, lum * shadowMult * hiMult * localContrast)
-                val mappedLum = if (isMultiFrame) {
-                    toneMapFilmic(adaptedLum)
-                } else {
-                    ((adaptedLum * (2.35f * adaptedLum + 0.52f)) / (adaptedLum * (2.35f * adaptedLum + 0.60f) + 0.46f)).coerceIn(0f, 1f)
-                }
+                // Leica 3D Pop: edge-aware medium-scale local contrast gated by SNR so skies/shadows stay spotless
+                val detailRatio = ((lum + 0.055f) / (loc + 0.055f)).coerceIn(0.82f, 1.20f)
+                val snrGate = smoothStep(0.025f, 0.095f, lum) * (1f - 0.50f * smoothStep(0.76f, 1.0f, lum))
+                val localContrast = 1f + (detailRatio - 1f) * (0.17f * snrGate)
 
-                val lumScale = mappedLum / max(1e-5f, lum)
-                // Smooth highlight & deep-shadow desaturation for Leica/GCam tonal realism
-                val hiDesat = 1f - 0.28f * smoothStep(0.62f, 1.0f, mappedLum)
-                val shDesat = 0.86f + 0.14f * smoothStep(0.02f, 0.22f, mappedLum)
+                val adaptedLum = max(1e-5f, lum * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
+                val mappedLum = toneMapFilmic(adaptedLum)
+
+                // Organic Summicron optical vignette (<= 4.5% extreme corners) for natural depth framing
+                val nx = (x - w * 0.5f) * invHalfW
+                val vigT = (((nx * nx + ny2) - 0.65f) / 1.35f).coerceIn(0f, 1f)
+                val vig = 1f - 0.045f * vigT
+                val vigLum = mappedLum * vig
+
+                val lumScale = vigLum / max(1e-5f, lum)
+                var outR = r * lumScale
+                var outG = g * lumScale
+                var outB = b * lumScale
+
+                // Leica chroma density: slightly richer deep midtones, neutral shadows, ivory highlight roll-off
+                val maxC = max(outR, max(outG, outB))
+                val minC = min(outR, min(outG, outB))
+                val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
+                val densityFactor = 1f - 0.06f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f)
+                val anchorLum = vigLum * densityFactor
+
+                val hiDesat = 1f - 0.30f * smoothStep(0.60f, 1.0f, vigLum)
+                val shDesat = 0.80f + 0.20f * smoothStep(0.015f, 0.16f, vigLum)
                 val satGain = satBase * hiDesat * shDesat
-                val outR = (mappedLum + (r * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
-                val outG = (mappedLum + (g * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
-                val outB = (mappedLum + (b * lumScale - mappedLum) * satGain).coerceIn(0f, 1f)
+
+                // Delicate Leica neutral-warm skin/midtone balance (keeps highlights crisp white)
+                val midWarmMask = smoothStep(0.14f, 0.35f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                outR *= (1f + 0.008f * midWarmMask)
+                outB *= (1f - 0.008f * midWarmMask)
+
+                outR = (anchorLum + (outR - anchorLum) * satGain).coerceIn(0f, 1f)
+                outG = (anchorLum + (outG - anchorLum) * satGain).coerceIn(0f, 1f)
+                outB = (anchorLum + (outB - anchorLum) * satGain).coerceIn(0f, 1f)
 
                 val sr = linearToSrgbLut[(outR * 4095f).roundToInt().coerceIn(0, 4095)]
                 val sg = linearToSrgbLut[(outG * 4095f).roundToInt().coerceIn(0, 4095)]
@@ -478,44 +502,199 @@ object HdrProcessor {
     }
 
     /**
-     * Edge-aware luminance detail sharpening with shadow-noise coring so zoomed HDR photos
-     * look crisp, natural, and grain-free without ringing halos.
+     * Heap-safe GCam HDR + Leica rendering engine for 12–27 MP frames in Kotlin fallback.
+     * Builds a tiny ~200 KB guided illumination map once, then processes the full image in
+     * 64-row strips so latency stays low and results have genuine LTM depth, black anchor,
+     * highlight roll-off, Leica chroma density, and optical vignette.
      */
-    private fun applyCoredDetailAndCaPolish(
-        pixels: IntArray,
-        w: Int,
-        h: Int,
-        detailStrength: Float,
-    ) {
-        if (w < 8 || h < 8 || pixels.size < w * h) return
-        val luma = extractLuma(pixels)
-        val out = pixels.copyOf()
-        val amount = detailStrength.coerceIn(0f, 0.65f)
-        for (y in 1 until h - 1) {
-            val row = y * w
-            val up = (y - 1) * w
-            val dn = (y + 1) * w
-            for (x in 1 until w - 1) {
-                val i = row + x
-                val lc = luma[i]
-                // Higher noise coring threshold in deep shadows so lifted dark areas stay spotless
-                val coring = if (lc < 42f) 5.2f else if (lc < 96f) 3.4f else 2.5f
-                val lAvg = (luma[i - 1] + luma[i + 1] + luma[up + x] + luma[dn + x]) * 0.25f
-                val hf = lc - lAvg
-                val absHf = abs(hf)
-                if (absHf > coring) {
-                    val edgeMask = ((absHf - coring) / 14f).coerceIn(0f, 1f)
-                    val delta = (hf * amount * edgeMask).coerceIn(-18f, 18f).roundToInt()
-                    val c = pixels[i]
-                    val r = (((c shr 16) and 0xFF) + delta).coerceIn(0, 255)
-                    val g = (((c shr 8) and 0xFF) + delta).coerceIn(0, 255)
-                    val b = ((c and 0xFF) + delta).coerceIn(0, 255)
-                    out[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    private fun applyHighResGcamLeicaHdr(bitmap: Bitmap, isMultiFrame: Boolean) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val longSide = max(w, h)
+        val dsScale = min(1f, 256f / longSide.toFloat())
+        val dsW = max(16, (w * dsScale).roundToInt())
+        val dsH = max(16, (h * dsScale).roundToInt())
+
+        val thumb = Bitmap.createScaledBitmap(bitmap, dsW, dsH, true)
+        val thumbPix = IntArray(dsW * dsH)
+        thumb.getPixels(thumbPix, 0, dsW, 0, 0, dsW, dsH)
+        if (thumb !== bitmap) thumb.recycle()
+
+        val ds = FloatArray(dsW * dsH) { i ->
+            val c = thumbPix[i]
+            val r = srgbToLinearLut[(c shr 16) and 0xFF]
+            val g = srgbToLinearLut[(c shr 8) and 0xFF]
+            val b = srgbToLinearLut[c and 0xFF]
+            0.2126f * r + 0.7152f * g + 0.0722f * b
+        }
+        val blurredDs = guidedSelfFilter(ds, dsW, dsH, min(dsW, dsH).div(10).coerceIn(5, 16), eps = 0.022f)
+
+        val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
+        val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
+        val shadowGain = if (isMultiFrame) 0.18f else 0.12f
+        val hiGain = if (isMultiFrame) 0.28f else 0.22f
+        val satBase = if (isMultiFrame) 0.94f else 0.95f
+        val invHalfW = 1f / max(1f, w * 0.5f)
+        val invHalfH = 1f / max(1f, h * 0.5f)
+
+        val stripH = 64.coerceAtMost(h)
+        val stripBuf = IntArray(w * stripH)
+        var yBase = 0
+        while (yBase < h) {
+            val rows = min(stripH, h - yBase)
+            bitmap.getPixels(stripBuf, 0, w, 0, yBase, w, rows)
+            for (ly in 0 until rows) {
+                val y = yBase + ly
+                val fyFull = y * syScale
+                val iy0 = fyFull.toInt().coerceIn(0, dsH - 1)
+                val iy1 = min(dsH - 1, iy0 + 1)
+                val fy = fyFull - iy0
+                val r0 = iy0 * dsW
+                val r1 = iy1 * dsW
+                val ny = (y - h * 0.5f) * invHalfH
+                val ny2 = ny * ny
+                val rowOff = ly * w
+
+                for (x in 0 until w) {
+                    val fxFull = x * sxScale
+                    val ix0 = fxFull.toInt().coerceIn(0, dsW - 1)
+                    val ix1 = min(dsW - 1, ix0 + 1)
+                    val fx = fxFull - ix0
+                    val loc = (blurredDs[r0 + ix0] * (1f - fx) + blurredDs[r0 + ix1] * fx) * (1f - fy) +
+                        (blurredDs[r1 + ix0] * (1f - fx) + blurredDs[r1 + ix1] * fx) * fy
+
+                    val c = stripBuf[rowOff + x]
+                    val a = c and -0x1000000
+                    val r = srgbToLinearLut[(c shr 16) and 0xFF]
+                    val g = srgbToLinearLut[(c shr 8) and 0xFF]
+                    val b = srgbToLinearLut[c and 0xFF]
+                    val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+
+                    val blackToe = 1f - 0.14f * (1f - smoothStep(0.0f, 0.045f, lum))
+                    val shadowZone = (1f - smoothStep(0.025f, 0.16f, loc)) * smoothStep(0.018f, 0.065f, lum)
+                    val shadowMult = 1f + shadowZone * shadowGain
+                    val hiZone = smoothStep(0.48f, 1.35f, loc)
+                    val hiMult = 1f - hiZone * hiGain
+                    val pxHiPull = 1f - 0.08f * smoothStep(0.66f, 1.30f, lum)
+
+                    val detailRatio = ((lum + 0.055f) / (loc + 0.055f)).coerceIn(0.82f, 1.20f)
+                    val snrGate = smoothStep(0.025f, 0.095f, lum) * (1f - 0.50f * smoothStep(0.76f, 1.0f, lum))
+                    val localContrast = 1f + (detailRatio - 1f) * (0.17f * snrGate)
+
+                    val adaptedLum = max(1e-5f, lum * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
+                    val mappedLum = toneMapFilmic(adaptedLum)
+
+                    val nx = (x - w * 0.5f) * invHalfW
+                    val vigT = (((nx * nx + ny2) - 0.65f) / 1.35f).coerceIn(0f, 1f)
+                    val vigLum = mappedLum * (1f - 0.045f * vigT)
+
+                    val lumScale = vigLum / max(1e-5f, lum)
+                    var outR = r * lumScale
+                    var outG = g * lumScale
+                    var outB = b * lumScale
+
+                    val maxC = max(outR, max(outG, outB))
+                    val minC = min(outR, min(outG, outB))
+                    val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
+                    val anchorLum = vigLum * (1f - 0.06f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f))
+
+                    val hiDesat = 1f - 0.30f * smoothStep(0.60f, 1.0f, vigLum)
+                    val shDesat = 0.80f + 0.20f * smoothStep(0.015f, 0.16f, vigLum)
+                    val satGain = satBase * hiDesat * shDesat
+
+                    val midWarmMask = smoothStep(0.14f, 0.35f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                    outR *= (1f + 0.008f * midWarmMask)
+                    outB *= (1f - 0.008f * midWarmMask)
+
+                    outR = (anchorLum + (outR - anchorLum) * satGain).coerceIn(0f, 1f)
+                    outG = (anchorLum + (outG - anchorLum) * satGain).coerceIn(0f, 1f)
+                    outB = (anchorLum + (outB - anchorLum) * satGain).coerceIn(0f, 1f)
+
+                    val sr = linearToSrgbLut[(outR * 4095f).roundToInt().coerceIn(0, 4095)]
+                    val sg = linearToSrgbLut[(outG * 4095f).roundToInt().coerceIn(0, 4095)]
+                    val sb = linearToSrgbLut[(outB * 4095f).roundToInt().coerceIn(0, 4095)]
+                    stripBuf[rowOff + x] = a or (sr shl 16) or (sg shl 8) or sb
                 }
             }
+            bitmap.setPixels(stripBuf, 0, w, 0, yBase, w, rows)
+            yBase += rows
         }
-        System.arraycopy(out, 0, pixels, 0, w * h)
     }
+
+    /**
+     * Strip-buffered dual-scale (1px fine + 2px medium) Leica optical texture pass with
+     * adaptive shadow-noise coring and highlight halo suppression.
+     */
+    private fun applyLeicaDualScaleTextureStrip(
+        bitmap: Bitmap,
+        detailStrength: Float,
+    ) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 12 || h < 12) return
+        val amount = detailStrength.coerceIn(0f, 0.55f)
+        val stripH = 64.coerceAtMost(h - 4)
+        val inBuf = IntArray(w * (stripH + 4))
+        val outBuf = IntArray(w * stripH)
+        var yBase = 2
+        while (yBase < h - 2) {
+            val rows = min(stripH, (h - 2) - yBase)
+            bitmap.getPixels(inBuf, 0, w, 0, yBase - 2, w, rows + 4)
+            for (ly in 0 until rows) {
+                val o0 = ly * w
+                val o1 = (ly + 1) * w
+                val o2 = (ly + 2) * w
+                val o3 = (ly + 3) * w
+                val o4 = (ly + 4) * w
+                val dstOff = ly * w
+                outBuf[dstOff] = inBuf[o2]
+                outBuf[dstOff + 1] = inBuf[o2 + 1]
+                outBuf[dstOff + w - 2] = inBuf[o2 + w - 2]
+                outBuf[dstOff + w - 1] = inBuf[o2 + w - 1]
+                for (x in 2 until w - 2) {
+                    val c = inBuf[o2 + x]
+                    val a = c and -0x1000000
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val lc = (77 * r + 150 * g + 29 * b) / 256f
+
+                    val lAvg1 = (
+                        pixelLuma(inBuf[o2 + x - 1]) + pixelLuma(inBuf[o2 + x + 1]) +
+                            pixelLuma(inBuf[o1 + x]) + pixelLuma(inBuf[o3 + x])
+                        ) * 0.25f
+                    val lAvg2 = (
+                        pixelLuma(inBuf[o2 + x - 2]) + pixelLuma(inBuf[o2 + x + 2]) +
+                            pixelLuma(inBuf[o0 + x]) + pixelLuma(inBuf[o4 + x])
+                        ) * 0.25f
+                    val hf1 = lc - lAvg1
+                    val hf2 = lc - lAvg2
+                    val edgeE = max(abs(hf1), abs(hf2))
+                    // Spotless shadows & flat skies, crisp optical grain-free edges
+                    val coring = if (lc < 42f) 5.4f else if (lc < 96f) 3.5f else 2.3f
+                    if (edgeE > coring) {
+                        val edgeMask = ((edgeE - coring) / 13f).coerceIn(0f, 1f)
+                        // Taper bright edge boost slightly to eliminate white ringing halos against bright skies
+                        val hiHaloGuard = 1f - 0.38f * smoothStep(195f, 248f, lc)
+                        val delta = ((hf1 * 0.72f + hf2 * 0.42f) * amount * edgeMask * hiHaloGuard)
+                            .coerceIn(-18f, 18f)
+                            .roundToInt()
+                        val rr = (r + delta).coerceIn(0, 255)
+                        val gg = (g + delta).coerceIn(0, 255)
+                        val bb = (b + delta).coerceIn(0, 255)
+                        outBuf[dstOff + x] = a or (rr shl 16) or (gg shl 8) or bb
+                    } else {
+                        outBuf[dstOff + x] = c
+                    }
+                }
+            }
+            bitmap.setPixels(outBuf, 0, w, 0, yBase, w, rows)
+            yBase += rows
+        }
+    }
+
+    private fun pixelLuma(p: Int): Float =
+        (77 * ((p shr 16) and 0xFF) + 150 * ((p shr 8) and 0xFF) + 29 * (p and 0xFF)) / 256f
 
     private fun guidedSelfFilter(src: FloatArray, w: Int, h: Int, r: Int, eps: Float): FloatArray {
         val n = w * h

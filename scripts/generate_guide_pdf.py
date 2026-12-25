@@ -601,8 +601,8 @@ def build_pages() -> List[PageBuilder]:
         MARGIN_X,
         y,
         "À chaque push sur GitHub (.github/workflows/build.yml), la CI exécute la suite complète de tests "
-        "unitaires, compile l'APK autonome avec les bibliothèques natives C++20/NEON, regénère ce guide PDF "
-        "et publie deux artefacts prêts à télécharger :",
+        "unitaires, compile les deux versions complètes avec les 10 bibliothèques natives C++20/NEON, regénère ce guide PDF "
+        "et publie trois artefacts prêts à télécharger :",
         max_w=CONTENT_W,
         size=9.1,
         leading=13.5,
@@ -612,10 +612,11 @@ def build_pages() -> List[PageBuilder]:
         y,
         [
             "Tests unitaires  : ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache",
-            "Compilation APK  : ./gradlew assembleDebug --no-daemon --no-configuration-cache",
-            "Génération PDF   : python3 scripts/generate_guide_pdf.py",
-            "Artefact 1       : Optica-Standalone-APK (app/build/outputs/apk/debug/app-debug.apk)",
-            "Artefact 2       : Optica-Guide-Reproduction-PDF (docs/OPTICA_GUIDE_REPRODUCTION.pdf)",
+            "APK Système ROM  : ./gradlew assembleDebug (org.lineageos.aperture)",
+            "APK Dev / Test   : ./gradlew assembleDebug -PopticaApplicationId=org.lineageos.aperture.dev",
+            "Artefact 1       : Optica-MIO-Kitchen-Overlay (dist/Optica-MIO-Kitchen-Overlay.zip)",
+            "Artefact 2       : Optica-Standalone-APK (dist/Optica-Standalone-Dev.apk)",
+            "Artefact 3       : Optica-Guide-Reproduction-PDF (docs/OPTICA_GUIDE_REPRODUCTION.pdf)",
         ],
     )
 

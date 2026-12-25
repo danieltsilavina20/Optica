@@ -1939,7 +1939,7 @@ class TucanaCameraController(
             var thumbBitmap: Bitmap? = null
 
             if (needsBitmapPostProcess) {
-                val processedPair = withTimeoutOrNull(30_000L) {
+                val processedPair = withTimeoutOrNull(16_000L) {
                     val oriented = try {
                         MediaStorageHelper.decodeOrientedBitmap(grab.rawJpegBytes, grab.decodeRotation)
                     } catch (_: OutOfMemoryError) {
@@ -2063,7 +2063,7 @@ class TucanaCameraController(
                         source = ratioProcessed,
                         isFront = grab.isFront,
                         lensId = grab.nodeId,
-                        applyIspMastering = !isBokehMode && !isOpticalPortrait && !alreadyNative108Mp,
+                        applyIspMastering = !isBokehMode && !isOpticalPortrait && !alreadyNative108Mp && !applyHdrSingle,
                     )
                     val sizeLbl = "${processed.width}×${processed.height}"
                     val jpegQuality = if (isBokehMode || isOpticalPortrait || applyHdrSingle) 98 else 97
@@ -2353,9 +2353,25 @@ class TucanaCameraController(
                 builder.set(CaptureRequest.JPEG_QUALITY, 96.toByte())
             }
 
-            session.capture(builder.build(), null, cameraHandler)
-            val rawBytes = withTimeout(5500L) { frameDeferred.await() }
-            pendingCaptureDeferred = null
+            val aiCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureFailed(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    failure: CaptureFailure,
+                ) {
+                    if (!frameDeferred.isCompleted) {
+                        frameDeferred.completeExceptionally(
+                            IllegalStateException("AI HAL capture failed (reason=${failure.reason})"),
+                        )
+                    }
+                }
+            }
+            val rawBytes = try {
+                session.capture(builder.build(), aiCaptureCallback, cameraHandler)
+                withTimeout(4500L) { frameDeferred.await() }
+            } finally {
+                pendingCaptureDeferred = null
+            }
 
             val oriented = MediaStorageHelper.decodeOrientedBitmap(rawBytes, decodeRot)
                 ?: error("Décodage bitmap AI Cam impossible")
@@ -2423,7 +2439,7 @@ class TucanaCameraController(
                 source = processed,
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
-                applyIspMastering = true,
+                applyIspMastering = false,
             )
             val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 97)
             val thumb = createScaledThumbnail(processed)
@@ -2674,9 +2690,27 @@ class TucanaCameraController(
                     builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
                 }
 
-                session.capture(builder.build(), null, cameraHandler)
-                val bytes = withTimeoutOrNull(3200L) { frameDeferred.await() }
-                pendingCaptureDeferred = null
+                val hdrCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureFailed(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        failure: CaptureFailure,
+                    ) {
+                        if (!frameDeferred.isCompleted) {
+                            frameDeferred.completeExceptionally(
+                                IllegalStateException("HDR+ HAL capture failed (reason=${failure.reason})"),
+                            )
+                        }
+                    }
+                }
+                val bytes = try {
+                    session.capture(builder.build(), hdrCaptureCallback, cameraHandler)
+                    withTimeoutOrNull(2400L) { frameDeferred.await() }
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    pendingCaptureDeferred = null
+                }
                 if (bytes != null) {
                     capturedBytes.add(bytes to evFloat)
                 }
@@ -2795,7 +2829,7 @@ class TucanaCameraController(
                 source = ratioBmp,
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
-                applyIspMastering = !isBokehMode && !isOpticalPortrait,
+                applyIspMastering = false,
             )
 
             val jpegQuality = if (isBokehMode || isOpticalPortrait) 98 else 97

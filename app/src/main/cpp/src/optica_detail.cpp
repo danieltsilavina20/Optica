@@ -250,12 +250,11 @@ void build_local_luma_map_ds4(
     });
 }
 
-// Natural Filmic S-curve: slope 1.0 near zero preserves true blacks, smooth shoulder compresses extended HDR highlights
+// Neutral middle-grey anchored Filmic curve: 0.18 -> 0.185 (+0.04 EV), smooth shoulder compresses extended HDR highlights
 inline float hdr_filmic_tonemap(float x) {
     if (x <= 0.0f) return 0.0f;
-    // Asymptotic filmic shoulder: luminous white at 1.0 (0.864) with monotonic HDR headroom through 4.0+ (0.983)
-    const float num = x * (2.85f * x + 0.46f);
-    const float den = x * (2.85f * x + 0.56f) + 0.42f;
+    const float num = x * (2.65f * x + 0.22f);
+    const float den = x * (2.65f * x + 0.28f) + 0.54f;
     return optica::clamp01(num / den);
 }
 
@@ -280,12 +279,16 @@ void tone_map_linear_hdr_rgba(
     build_local_luma_map_ds4(lin_luma.data(), width, height, local_luma);
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    const float shadow_lift_gain = is_multi_frame ? 0.24f : 0.18f;
-    const float highlight_pull_gain = is_multi_frame ? 0.26f : 0.18f;
+    const float shadow_lift_gain = is_multi_frame ? 0.18f : 0.12f;
+    const float highlight_pull_gain = is_multi_frame ? 0.28f : 0.22f;
+    const float inv_hw = 1.0f / std::max(1.0f, width * 0.5f);
+    const float inv_hh = 1.0f / std::max(1.0f, height * 0.5f);
 
     optica::parallel_for(0, height, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             uint8_t* dst = out_rgba + y * out_stride_bytes;
+            const float ny = (static_cast<float>(y) - height * 0.5f) * inv_hh;
+            const float ny2 = ny * ny;
             for (int x = 0; x < width; ++x) {
                 const int i = y * width + x;
                 const int p3 = i * 3;
@@ -297,37 +300,56 @@ void tone_map_linear_hdr_rgba(
                 const float lum = lin_luma[i];
                 const float loc = local_luma[i];
 
-                // Rich-black anchored shadow recovery (preserves deep contrast & suppresses noise amplification)
-                const float shadow_zone = (1.0f - optica::smoothstep(0.03f, 0.22f, loc)) *
-                    optica::smoothstep(0.02f, 0.08f, lum);
+                // Deep Leica black anchor prevents hazy phone shadows
+                const float black_toe = 1.0f - 0.14f * (1.0f - optica::smoothstep(0.0f, 0.045f, lum));
+
+                // Selective GCam backlit shadow recovery above black noise floor
+                const float shadow_zone = (1.0f - optica::smoothstep(0.025f, 0.16f, loc)) *
+                    optica::smoothstep(0.018f, 0.065f, lum);
                 const float shadow_mult = 1.0f + shadow_zone * shadow_lift_gain;
 
-                // Natural highlight shoulder pull when local illumination is intense
-                const float hi_zone = optica::smoothstep(0.55f, 1.45f, loc);
+                // Silky GCam highlight roll-off (preserves clouds, windows, bright skin)
+                const float hi_zone = optica::smoothstep(0.48f, 1.35f, loc);
                 const float hi_mult = 1.0f - hi_zone * highlight_pull_gain;
+                const float px_hi = 1.0f - 0.08f * optica::smoothstep(0.66f, 1.30f, lum);
 
-                // Subtle organic tonal micro-contrast around guided local luminance
-                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.88f, 1.15f);
-                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * 0.09f;
+                // Leica 3D Pop: edge-aware medium-scale local contrast gated by SNR
+                const float detail_ratio = std::clamp((lum + 0.055f) / (loc + 0.055f), 0.82f, 1.20f);
+                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) *
+                    (1.0f - 0.50f * optica::smoothstep(0.76f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * (0.17f * snr_gate);
 
-                const float exposure_gain = shadow_mult * hi_mult * local_contrast;
-                const float adapted_lum = std::max(1e-5f, lum * exposure_gain);
-                const float mapped_lum = is_multi_frame
-                    ? hdr_filmic_tonemap(adapted_lum)
-                    : optica::clamp01((adapted_lum * (2.35f * adapted_lum + 0.52f)) / (adapted_lum * (2.35f * adapted_lum + 0.60f) + 0.46f));
+                const float adapted_lum = std::max(1e-5f, lum * black_toe * shadow_mult * hi_mult * px_hi * local_contrast);
+                const float mapped_lum = hdr_filmic_tonemap(adapted_lum);
 
-                const float lum_scale = mapped_lum / std::max(1e-5f, lum);
+                // Subtle Summicron optical vignette (<= 4.5% extreme corners)
+                const float nx = (static_cast<float>(x) - width * 0.5f) * inv_hw;
+                const float vig_t = optica::clamp01(((nx * nx + ny2) - 0.65f) / 1.35f);
+                const float vig_lum = mapped_lum * (1.0f - 0.045f * vig_t);
+
+                const float lum_scale = vig_lum / std::max(1e-5f, lum);
                 float out_r = r * lum_scale;
                 float out_g = g * lum_scale;
                 float out_b = b * lum_scale;
 
-                // Photographic color fidelity: natural linear-light saturation with shadow & highlight roll-off
-                const float hi_desat = 1.0f - 0.28f * optica::smoothstep(0.62f, 1.0f, mapped_lum);
-                const float sh_desat = 0.86f + 0.14f * optica::smoothstep(0.02f, 0.22f, mapped_lum);
-                const float sat_gain = (is_multi_frame ? 0.93f : 0.94f) * hi_desat * sh_desat;
-                out_r = optica::clamp01(mapped_lum + (out_r - mapped_lum) * sat_gain);
-                out_g = optica::clamp01(mapped_lum + (out_g - mapped_lum) * sat_gain);
-                out_b = optica::clamp01(mapped_lum + (out_b - mapped_lum) * sat_gain);
+                // Leica chroma density + neutral shadows + ivory highlight roll-off + delicate midtone warmth
+                const float max_c = std::max(out_r, std::max(out_g, out_b));
+                const float min_c = std::min(out_r, std::min(out_g, out_b));
+                const float chroma_norm = (max_c > 1e-4f) ? (max_c - min_c) / max_c : 0.0f;
+                const float anchor_lum = vig_lum * (1.0f - 0.06f * chroma_norm * optica::clamp01(1.0f - vig_lum));
+
+                const float hi_desat = 1.0f - 0.30f * optica::smoothstep(0.60f, 1.0f, vig_lum);
+                const float sh_desat = 0.80f + 0.20f * optica::smoothstep(0.015f, 0.16f, vig_lum);
+                const float sat_gain = (is_multi_frame ? 0.94f : 0.95f) * hi_desat * sh_desat;
+
+                const float warm_mask = optica::smoothstep(0.14f, 0.35f, vig_lum) *
+                    (1.0f - optica::smoothstep(0.62f, 0.88f, vig_lum));
+                out_r *= (1.0f + 0.008f * warm_mask);
+                out_b *= (1.0f - 0.008f * warm_mask);
+
+                out_r = optica::clamp01(anchor_lum + (out_r - anchor_lum) * sat_gain);
+                out_g = optica::clamp01(anchor_lum + (out_g - anchor_lum) * sat_gain);
+                out_b = optica::clamp01(anchor_lum + (out_b - anchor_lum) * sat_gain);
 
                 dst[p4] = linear_to_srgb_u8(l2s, out_r);
                 dst[p4 + 1] = linear_to_srgb_u8(l2s, out_g);
@@ -427,20 +449,31 @@ void optica_detail_enhance_rgba(
                     }
                 }
 
-                // Anisotropic edge-directed micro-contrast (skips flat noise floor)
+                // Dual-scale Leica tactile micro-contrast (1px fine + 2px structure) with highlight halo limiter
                 const float l_center = l_c[x];
-                const float l_blur = (
+                const float l_blur1 = (
                     l_c[x - 1] + l_c[x + 1] + l_u[x] + l_d[x] +
                     0.5f * (l_u[x - 1] + l_u[x + 1] + l_d[x - 1] + l_d[x + 1])
                 ) / 6.0f;
+                const int xm2 = std::max(0, x - 2);
+                const int xp2 = std::min(width - 1, x + 2);
+                const float* l_u2 = luma.data() + std::max(0, y - 2) * width;
+                const float* l_d2 = luma.data() + std::min(height - 1, y + 2) * width;
+                const float l_blur2 = 0.25f * (l_c[xm2] + l_c[xp2] + l_u2[x] + l_d2[x]);
 
-                const float high_freq = l_center - l_blur;
-                const float abs_hf = std::abs(high_freq);
-                // Shadow-adaptive noise coring: crisp edges in light, zero grain amplification in darks
-                const float coring = (l_center < 42.0f) ? 5.2f : ((l_center < 96.0f) ? 3.5f : 2.6f);
-                if (amount > 0.01f && abs_hf > coring) {
-                    const float edge_mask = std::clamp((abs_hf - coring) / 14.0f, 0.0f, 1.0f);
-                    const float delta = std::clamp(high_freq * amount * edge_mask, -22.0f, 22.0f);
+                const float hf1 = l_center - l_blur1;
+                const float hf2 = l_center - l_blur2;
+                const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
+                // Shadow-adaptive noise coring: spotless darks & flat skies, crisp optical glass texture on edges
+                const float coring = (l_center < 42.0f) ? 5.4f : ((l_center < 96.0f) ? 3.5f : 2.3f);
+                if (amount > 0.01f && edge_e > coring) {
+                    const float edge_mask = std::clamp((edge_e - coring) / 13.0f, 0.0f, 1.0f);
+                    const float hi_halo_guard = 1.0f - 0.38f * optica::smoothstep(195.0f, 248.0f, l_center);
+                    const float delta = std::clamp(
+                        (hf1 * 0.72f + hf2 * 0.42f) * amount * edge_mask * hi_halo_guard,
+                        -18.0f,
+                        18.0f
+                    );
                     r = static_cast<int>(std::lround(r + delta));
                     g = static_cast<int>(std::lround(g + delta));
                     b = static_cast<int>(std::lround(b + delta));
@@ -534,7 +567,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplySingleFrameHdrBitmap(
     });
 
     tone_map_linear_hdr_rgba(lin_rgb, w, h, false, rgba, stride);
-    optica_detail_enhance_rgba(rgba, w, h, stride, 0.16f, 0.46f);
+    optica_detail_enhance_rgba(rgba, w, h, stride, 0.24f, 0.50f);
 
     AndroidBitmap_unlockPixels(env, bitmap);
     return JNI_TRUE;
@@ -754,7 +787,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
     uint8_t* dst = static_cast<uint8_t*>(out_pix);
     const int out_stride = static_cast<int>(out_info.stride);
     tone_map_linear_hdr_rgba(fused_lin, w, h, true, dst, out_stride);
-    optica_detail_enhance_rgba(dst, w, h, out_stride, 0.18f, 0.50f);
+    optica_detail_enhance_rgba(dst, w, h, out_stride, 0.24f, 0.54f);
 
     AndroidBitmap_unlockPixels(env, out_bitmap);
     return JNI_TRUE;

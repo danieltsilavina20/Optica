@@ -100,6 +100,8 @@ class OpticaComputationalTest {
     @Test
     fun `filmic tone mapping preserves zero and compresses extended highlights monotonically`() {
         assertEquals(0f, HdrProcessor.toneMapFilmic(0f), 0.0001f)
+        val midGrey = HdrProcessor.toneMapFilmic(0.18f)
+        assertTrue("Expected neutral middle grey near 0.18, got $midGrey", midGrey in 0.16f..0.21f)
         val a = HdrProcessor.toneMapFilmic(0.25f)
         val b = HdrProcessor.toneMapFilmic(1.0f)
         val c = HdrProcessor.toneMapFilmic(2.5f)

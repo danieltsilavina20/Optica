@@ -268,11 +268,11 @@ object OpticaPdfGuideExporter {
         var ciy = y + 19f
         c2.drawText("Workflow : .github/workflows/build.yml (déclenché à chaque push)", MARGIN_X + 12f, ciy, bodyPaint)
         ciy += 16f
-        c2.drawText("1. Tests unitaires complets (dont OpticaComputationalTest)", MARGIN_X + 12f, ciy, mutedPaint)
+        c2.drawText("1. Overlay ROM : Optica-MIO-Kitchen-Overlay.zip (org.lineageos.aperture)", MARGIN_X + 12f, ciy, mutedPaint)
         ciy += 14f
-        c2.drawText("2. Artefact APK : Optica-Standalone-APK (app-debug.apk)", MARGIN_X + 12f, ciy, mutedPaint)
+        c2.drawText("2. APK Test Dev : Optica-Standalone-Dev.apk (org.lineageos.aperture.dev)", MARGIN_X + 12f, ciy, mutedPaint)
         ciy += 14f
-        c2.drawText("3. Artefact PDF : Optica-Guide-Reproduction-PDF (OPTICA_GUIDE_REPRODUCTION.pdf)", MARGIN_X + 12f, ciy, mutedPaint)
+        c2.drawText("3. Guide PDF : Optica-Guide-Reproduction-PDF (OPTICA_GUIDE_REPRODUCTION.pdf)", MARGIN_X + 12f, ciy, mutedPaint)
         y += 96f
 
         y = drawWrappedParagraph(

@@ -12,15 +12,6 @@
 
 namespace {
 
-// Leica-inspired filmic curve preserving shadow detail & smooth highlight shoulder
-inline float filmic_curve(float x, float highlight_recover) {
-    if (x <= 0.0f) return 0.0f;
-    const float shoulder = 0.42f + highlight_recover * 0.45f;
-    const float num = x * (2.10f * x + shoulder);
-    const float den = x * (2.10f * x + shoulder + 0.24f) + shoulder;
-    return optica::clamp01(num / (den > 1e-5f ? den : 1e-5f));
-}
-
 inline int percentile_from_hist(const int hist[256], int total, float frac) {
     if (total <= 0) return 128;
     const int target = std::clamp(static_cast<int>(total * frac), 1, total);
@@ -99,30 +90,32 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
     const float p95 = static_cast<float>(percentile_from_hist(hist, samples, 0.95f)) / 255.0f;
 
     const float adapt_shadow = std::clamp(
-        shadowLiftParam * 0.55f + (0.42f - mean_luma) * 0.36f + std::max(0.0f, 0.08f - p05) * 0.45f,
-        0.04f,
-        0.28f
+        shadowLiftParam * 0.28f + std::max(0.0f, 0.36f - mean_luma) * 0.30f + std::max(0.0f, 0.06f - p05) * 0.35f,
+        0.0f,
+        0.12f
     );
     const float adapt_hi = std::clamp(
-        highlightRecoverParam * 0.60f + std::max(0.0f, p95 - 0.82f) * 0.55f + 0.05f,
-        0.06f,
-        0.32f
+        highlightRecoverParam * 0.50f + std::max(0.0f, p95 - 0.80f) * 0.55f + 0.04f,
+        0.04f,
+        0.26f
     );
 
-    // Precompute normalized linear-light filmic tone LUT (4097 entries)
-    // Dividing by filmic_curve(1.04) restores bright sparkling whites instead of dulling highlights at 0.778!
-    const float white_point = std::max(0.10f, filmic_curve(1.04f, adapt_hi));
-    const float inv_wp = 1.0f / white_point;
+    // Precompute neutral-exposure linear-light tone LUT (4097 entries) — zero midtone overexposure!
     std::vector<float> tone_lut(4097);
     for (int i = 0; i <= 4096; ++i) {
         const float x = static_cast<float>(i) / 4096.0f;
-        // Shadow toe recovery without lifting pure black noise floor
-        const float lifted = x + adapt_shadow * x * std::pow(1.0f - x, 2.0f) * 2.4f;
-        // White-point-normalized filmic shoulder (preserves bright skies & crisp highlights)
-        const float mapped = optica::clamp01(filmic_curve(lifted * 1.04f, adapt_hi) * inv_wp);
-        // Gentle S-curve midtone snap for Leica/GCam dimensional depth
+        // Subtle shadow toe recovery only for genuinely dark frames
+        const float lifted = x + adapt_shadow * x * std::pow(1.0f - x, 2.5f) * 1.30f;
+        // Gentle highlight shoulder compression strictly above 0.55 linear without lifting midtones
+        float mapped = lifted;
+        if (mapped > 0.55f) {
+            const float t = optica::clamp01((mapped - 0.55f) / 0.45f);
+            mapped = 0.55f + 0.45f * (t / (1.0f + t * adapt_hi * 0.42f)) * (1.0f + adapt_hi * 0.42f * 0.72f);
+        }
+        mapped = optica::clamp01(mapped);
+        // Delicate S-curve midtone snap faded in above shadows for crisp Leica depth
         const float s = mapped * mapped * (3.0f - 2.0f * mapped);
-        const float sw = 0.18f * optica::clamp01((mapped - 0.08f) / 0.36f);
+        const float sw = 0.12f * optica::clamp01((mapped - 0.10f) / 0.36f);
         tone_lut[i] = optica::clamp01(mapped * (1.0f - sw) + s * sw);
     }
 

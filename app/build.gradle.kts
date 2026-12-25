@@ -13,7 +13,11 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "org.lineageos.aperture"
+    val opticaAppId = (project.findProperty("opticaApplicationId") as String?)
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "org.lineageos.aperture"
+    applicationId = opticaAppId
     minSdk = 24
     targetSdk = 36
     versionCode = 2

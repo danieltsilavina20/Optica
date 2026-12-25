@@ -107,37 +107,33 @@ object AiCamPostProcessor {
         val strengthFactor = if (nativeAlreadyApplied) 0.42f else 1.0f
 
         try {
-            // Fast sampled histogram for adaptive backlit/exposure intelligence (max ~4000 samples)
-            val stepX = max(1, w / 64)
-            val stepY = max(1, h / 64)
+            // Fast sampled histogram via tiny 64x64 bitmap (1 JNI call instead of ~96 row copies)
             val hist = IntArray(64)
             var total = 0
             var rSum = 0.0
             var gSum = 0.0
             var bSum = 0.0
             var brightCount = 0
-            val sampleRow = IntArray(w)
-            var y = 0
-            while (y < h) {
-                bitmap.getPixels(sampleRow, 0, w, 0, y, w, 1)
-                var x = 0
-                while (x < w) {
-                    val c = sampleRow[x]
-                    val r = (c ushr 16) and 0xFF
-                    val g = (c ushr 8) and 0xFF
-                    val b = c and 0xFF
-                    val lum = (77 * r + 150 * g + 29 * b) ushr 8
-                    hist[(lum ushr 2).coerceIn(0, 63)]++
-                    if (lum >= 185) {
-                        rSum += r
-                        gSum += g
-                        bSum += b
-                        brightCount++
-                    }
-                    total++
-                    x += stepX
+            val sw = min(64, w)
+            val sh = min(64, h)
+            val thumb = Bitmap.createScaledBitmap(bitmap, sw, sh, false)
+            val thumbPix = IntArray(sw * sh)
+            thumb.getPixels(thumbPix, 0, sw, 0, 0, sw, sh)
+            if (thumb !== bitmap) thumb.recycle()
+            for (i in thumbPix.indices) {
+                val c = thumbPix[i]
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                val lum = (77 * r + 150 * g + 29 * b) ushr 8
+                hist[(lum ushr 2).coerceIn(0, 63)]++
+                if (lum >= 185) {
+                    rSum += r
+                    gSum += g
+                    bSum += b
+                    brightCount++
                 }
-                y += stepY
+                total++
             }
 
             // Adaptive document paper neutralization (removes yellow lamp cast on scanned pages)
@@ -196,12 +192,16 @@ object AiCamPostProcessor {
                 v.coerceIn(0f, 1f)
             }
 
-            // Row-buffer tonal mastering + adaptive WB + natural saturation
-            val row = IntArray(w)
-            for (ry in 0 until h) {
-                bitmap.getPixels(row, 0, w, 0, ry, w, 1)
-                for (rx in 0 until w) {
-                    val c = row[rx]
+            // Chunked 64-row strip tonal mastering + adaptive WB + natural saturation (64x fewer JNI calls)
+            val stripH = 64.coerceAtMost(h)
+            val strip = IntArray(w * stripH)
+            var ry = 0
+            while (ry < h) {
+                val rows = min(stripH, h - ry)
+                bitmap.getPixels(strip, 0, w, 0, ry, w, rows)
+                val count = w * rows
+                for (idx in 0 until count) {
+                    val c = strip[idx]
                     val a = c and -0x1000000
                     var r = toneLut[(c ushr 16) and 0xFF] * docWbR * wR
                     var g = toneLut[(c ushr 8) and 0xFF] * docWbG
@@ -215,9 +215,10 @@ object AiCamPostProcessor {
                     val ri = (r * 255f + 0.5f).toInt().coerceIn(0, 255)
                     val gi = (g * 255f + 0.5f).toInt().coerceIn(0, 255)
                     val bi = (b * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    row[rx] = a or (ri shl 16) or (gi shl 8) or bi
+                    strip[idx] = a or (ri shl 16) or (gi shl 8) or bi
                 }
-                bitmap.setPixels(row, 0, w, 0, ry, w, 1)
+                bitmap.setPixels(strip, 0, w, 0, ry, w, rows)
+                ry += rows
             }
 
             // Scene-tuned edge-aware optical clarity with shadow-noise coring
@@ -226,7 +227,9 @@ object AiCamPostProcessor {
                 if (!OpticaNativeEngine.isDetailLoaded ||
                     !OpticaNativeEngine.enhanceDetail(bitmap, clarity, 0.40f)
                 ) {
-                    applyRowBufferedSceneClarity(bitmap, clarity, tune.shadowCoring)
+                    if (w.toLong() * h.toLong() <= 8_000_000L) {
+                        applyStripBufferedSceneClarity(bitmap, clarity, tune.shadowCoring)
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -235,7 +238,7 @@ object AiCamPostProcessor {
         return bitmap
     }
 
-    private fun applyRowBufferedSceneClarity(
+    private fun applyStripBufferedSceneClarity(
         bitmap: Bitmap,
         strength: Float,
         shadowCoring: Float,
@@ -244,46 +247,48 @@ object AiCamPostProcessor {
         val h = bitmap.height
         if (w < 8 || h < 8) return
         val amount = strength.coerceIn(0f, 0.75f)
-        var prev = IntArray(w)
-        var curr = IntArray(w)
-        var next = IntArray(w)
-        val out = IntArray(w)
-        bitmap.getPixels(prev, 0, w, 0, 0, w, 1)
-        bitmap.getPixels(curr, 0, w, 0, 1, w, 1)
-        for (y in 1 until h - 1) {
-            bitmap.getPixels(next, 0, w, 0, y + 1, w, 1)
-            out[0] = curr[0]
-            out[w - 1] = curr[w - 1]
-            for (x in 1 until w - 1) {
-                val c = curr[x]
-                val a = c and -0x1000000
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                val lc = (77 * r + 150 * g + 29 * b) / 256f
-                val coring = if (lc < 48f) shadowCoring else min(shadowCoring, 2.8f)
-                val lAvg = (
-                    lumaOf(curr[x - 1]) + lumaOf(curr[x + 1]) +
-                        lumaOf(prev[x]) + lumaOf(next[x])
-                    ) * 0.25f
-                val hf = lc - lAvg
-                val absHf = abs(hf)
-                if (absHf > coring) {
-                    val mask = ((absHf - coring) / 13f).coerceIn(0f, 1f)
-                    val delta = (hf * amount * mask).coerceIn(-20f, 20f).roundToInt()
-                    val rr = (r + delta).coerceIn(0, 255)
-                    val gg = (g + delta).coerceIn(0, 255)
-                    val bb = (b + delta).coerceIn(0, 255)
-                    out[x] = a or (rr shl 16) or (gg shl 8) or bb
-                } else {
-                    out[x] = c
+        val stripH = 64.coerceAtMost(h)
+        val inBuf = IntArray(w * (stripH + 2))
+        val outBuf = IntArray(w * stripH)
+        var yBase = 1
+        while (yBase < h - 1) {
+            val rows = min(stripH, (h - 1) - yBase)
+            bitmap.getPixels(inBuf, 0, w, 0, yBase - 1, w, rows + 2)
+            for (ly in 0 until rows) {
+                val upOff = ly * w
+                val curOff = (ly + 1) * w
+                val dnOff = (ly + 2) * w
+                val dstOff = ly * w
+                outBuf[dstOff] = inBuf[curOff]
+                outBuf[dstOff + w - 1] = inBuf[curOff + w - 1]
+                for (x in 1 until w - 1) {
+                    val c = inBuf[curOff + x]
+                    val a = c and -0x1000000
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    val lc = (77 * r + 150 * g + 29 * b) / 256f
+                    val coring = if (lc < 48f) shadowCoring else min(shadowCoring, 2.8f)
+                    val lAvg = (
+                        lumaOf(inBuf[curOff + x - 1]) + lumaOf(inBuf[curOff + x + 1]) +
+                            lumaOf(inBuf[upOff + x]) + lumaOf(inBuf[dnOff + x])
+                        ) * 0.25f
+                    val hf = lc - lAvg
+                    val absHf = abs(hf)
+                    if (absHf > coring) {
+                        val mask = ((absHf - coring) / 13f).coerceIn(0f, 1f)
+                        val delta = (hf * amount * mask).coerceIn(-20f, 20f).roundToInt()
+                        val rr = (r + delta).coerceIn(0, 255)
+                        val gg = (g + delta).coerceIn(0, 255)
+                        val bb = (b + delta).coerceIn(0, 255)
+                        outBuf[dstOff + x] = a or (rr shl 16) or (gg shl 8) or bb
+                    } else {
+                        outBuf[dstOff + x] = c
+                    }
                 }
             }
-            bitmap.setPixels(out, 0, w, 0, y, w, 1)
-            val tmp = prev
-            prev = curr
-            curr = next
-            next = tmp
+            bitmap.setPixels(outBuf, 0, w, 0, yBase, w, rows)
+            yBase += rows
         }
     }
 
