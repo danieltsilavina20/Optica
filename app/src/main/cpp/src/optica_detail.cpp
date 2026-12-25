@@ -48,25 +48,28 @@ float hdr_mean_mid_luma(const HdrFrame& f) {
 }
 
 float hdr_empirical_gain(const HdrFrame& ref, const HdrFrame& alt, float ev_offset) {
+    const float* s2l = optica_srgb_to_linear_lut();
     double sum_r = 0.0;
     double sum_a = 0.0;
     int cnt = 0;
     for (size_t i = 0; i < ref.luma.size(); i += 12) {
         const float rl = ref.luma[i];
         const float al = alt.luma[i];
-        if (rl >= 24.0f && rl <= 218.0f && al >= 16.0f && al <= 230.0f) {
-            sum_r += rl;
-            sum_a += al;
+        if (rl >= 24.0f && rl <= 216.0f && al >= 16.0f && al <= 228.0f) {
+            sum_r += s2l[std::clamp(static_cast<int>(rl + 0.5f), 0, 255)];
+            sum_a += s2l[std::clamp(static_cast<int>(al + 0.5f), 0, 255)];
             ++cnt;
         }
     }
-    if (cnt >= 64 && sum_a > 1.0) {
-        return std::clamp(static_cast<float>(sum_r / sum_a), 0.22f, 4.5f);
+    if (cnt >= 64 && sum_a > 0.25) {
+        return std::clamp(static_cast<float>(sum_r / sum_a), 0.18f, 6.0f);
     }
     if (std::abs(ev_offset) > 0.05f) {
-        return std::clamp(std::pow(2.0f, -ev_offset), 0.22f, 4.5f);
+        return std::clamp(std::pow(2.0f, -ev_offset), 0.18f, 6.0f);
     }
-    return std::clamp(hdr_mean_mid_luma(ref) / std::max(6.0f, hdr_mean_mid_luma(alt)), 0.22f, 4.5f);
+    const float rm = s2l[std::clamp(static_cast<int>(hdr_mean_mid_luma(ref) + 0.5f), 0, 255)];
+    const float am = std::max(1e-3f, s2l[std::clamp(static_cast<int>(hdr_mean_mid_luma(alt) + 0.5f), 0, 255)]);
+    return std::clamp(rm / am, 0.18f, 6.0f);
 }
 
 void hdr_estimate_coarse_translation(
@@ -222,8 +225,8 @@ void build_local_luma_map_ds4(
 
     std::vector<float> blurred(static_cast<size_t>(ds_w) * ds_h);
     const int rad = std::clamp(std::min(ds_w, ds_h) / 10, 4, 18);
-    // Edge-aware self-guided illumination eliminates dark/bright halos around high-contrast boundaries
-    optica_guided_filter(ds.data(), ds.data(), blurred.data(), ds_w, ds_h, rad, 0.025f);
+    // Unclamped edge-aware guided illumination prevents posterizing linear HDR highlights > 1.0
+    optica_guided_filter_unclamped(ds.data(), ds.data(), blurred.data(), ds_w, ds_h, rad, 0.048f);
 
     out_local_luma.resize(static_cast<size_t>(width) * height);
     const float sx_scale = static_cast<float>(ds_w - 1) / std::max(1, width - 1);
@@ -279,9 +282,9 @@ void tone_map_linear_hdr_rgba(
     build_local_luma_map_ds4(lin_luma.data(), width, height, local_luma);
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    const float ev_open_gain = is_multi_frame ? 1.12f : 1.09f;
-    const float shadow_lift_gain = is_multi_frame ? 0.42f : 0.28f;
-    const float highlight_pull_gain = is_multi_frame ? 0.29f : 0.22f;
+    const float ev_open_gain = is_multi_frame ? 1.04f : 1.02f;
+    const float shadow_lift_gain = is_multi_frame ? 0.24f : 0.16f;
+    const float highlight_pull_gain = is_multi_frame ? 0.22f : 0.18f;
     const float inv_hw = 1.0f / std::max(1.0f, width * 0.5f);
     const float inv_hh = 1.0f / std::max(1.0f, height * 0.5f);
 
@@ -314,11 +317,11 @@ void tone_map_linear_hdr_rgba(
                 const float hi_mult = 1.0f - hi_zone * highlight_pull_gain;
                 const float px_hi = 1.0f - 0.07f * optica::smoothstep(0.68f, 1.32f, lum);
 
-                // Edge-aware local micro-contrast gated by SNR
-                const float detail_ratio = std::clamp((lum + 0.06f) / (loc + 0.06f), 0.84f, 1.24f);
-                const float snr_gate = optica::smoothstep(0.015f, 0.075f, lum) *
-                    (1.0f - 0.45f * optica::smoothstep(0.76f, 1.0f, lum));
-                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * ((is_multi_frame ? 0.19f : 0.17f) * snr_gate);
+                // Restrained edge-aware local micro-contrast avoids watercolor halos & splatter
+                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.12f);
+                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) *
+                    (1.0f - 0.55f * optica::smoothstep(0.72f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * ((is_multi_frame ? 0.06f : 0.05f) * snr_gate);
 
                 const float adapted_lum = std::max(1e-5f, lum * ev_open_gain * black_toe * shadow_mult * hi_mult * px_hi * local_contrast);
                 const float mapped_lum = hdr_filmic_tonemap(adapted_lum);
@@ -464,15 +467,15 @@ void optica_detail_enhance_rgba(
                 const float hf1 = l_center - l_blur1;
                 const float hf2 = l_center - l_blur2;
                 const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
-                // Shadow-adaptive noise coring: spotless darks & flat skies, crisp optical glass texture on edges
-                const float coring = (l_center < 42.0f) ? 5.4f : ((l_center < 96.0f) ? 3.5f : 2.3f);
+                // Shadow-adaptive noise coring: spotless darks & flat skies, crisp subtle texture on edges
+                const float coring = (l_center < 46.0f) ? 6.2f : ((l_center < 104.0f) ? 4.2f : 3.0f);
                 if (amount > 0.01f && edge_e > coring) {
-                    const float edge_mask = std::clamp((edge_e - coring) / 13.0f, 0.0f, 1.0f);
-                    const float hi_halo_guard = 1.0f - 0.38f * optica::smoothstep(195.0f, 248.0f, l_center);
+                    const float edge_mask = std::clamp((edge_e - coring) / 14.0f, 0.0f, 1.0f);
+                    const float hi_halo_guard = 1.0f - 0.45f * optica::smoothstep(190.0f, 246.0f, l_center);
                     const float delta = std::clamp(
-                        (hf1 * 0.72f + hf2 * 0.42f) * amount * edge_mask * hi_halo_guard,
-                        -18.0f,
-                        18.0f
+                        (hf1 * 0.68f + hf2 * 0.36f) * amount * edge_mask * hi_halo_guard,
+                        -10.0f,
+                        10.0f
                     );
                     r = static_cast<int>(std::lround(r + delta));
                     g = static_cast<int>(std::lround(g + delta));
@@ -567,7 +570,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplySingleFrameHdrBitmap(
     });
 
     tone_map_linear_hdr_rgba(lin_rgb, w, h, false, rgba, stride);
-    optica_detail_enhance_rgba(rgba, w, h, stride, 0.24f, 0.50f);
+    optica_detail_enhance_rgba(rgba, w, h, stride, 0.09f, 0.42f);
 
     AndroidBitmap_unlockPixels(env, bitmap);
     return JNI_TRUE;
@@ -683,6 +686,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
 
     std::vector<int> alt_indices;
     std::vector<float> alt_gains;
+    std::vector<float> alt_srgb_gains;
     std::vector<std::vector<HdrTileVec>> alt_grids;
     for (int i = 0; i < static_cast<int>(valid.size()); ++i) {
         if (i == ref_idx) continue;
@@ -690,10 +694,12 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
         int gdy = 0;
         hdr_estimate_coarse_translation(*ref, *valid[i], gdx, gdy);
         const float gain = hdr_empirical_gain(*ref, *valid[i], valid[i]->ev_offset);
+        const float srgb_gain = std::pow(gain, 1.0f / 2.2f);
         std::vector<HdrTileVec> grid;
-        hdr_align_local_tiles(*ref, *valid[i], gdx, gdy, gain, kTileSize, grid_w, grid_h, grid);
+        hdr_align_local_tiles(*ref, *valid[i], gdx, gdy, srgb_gain, kTileSize, grid_w, grid_h, grid);
         alt_indices.push_back(i);
         alt_gains.push_back(gain);
+        alt_srgb_gains.push_back(srgb_gain);
         alt_grids.push_back(std::move(grid));
     }
 
@@ -702,14 +708,17 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
 
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
-            const int gy = std::clamp(y / kTileSize, 0, grid_h - 1);
+            const float fgy = (static_cast<float>(y) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+            const int gy0 = std::clamp(static_cast<int>(std::floor(fgy)), 0, grid_h - 1);
+            const int gy1 = std::min(grid_h - 1, gy0 + 1);
+            const float ty = optica::clamp01(fgy - static_cast<float>(gy0));
             for (int x = 0; x < w; ++x) {
                 const int idx = y * w + x;
                 const int p4 = idx * 4;
                 const int p3 = idx * 3;
                 const float rl = ref->luma[idx];
 
-                // Reference contribution drops gracefully in clipped highlights (>230) so -EV pulls real texture
+                // Reference contribution drops gracefully in clipped highlights (>224) so -EV pulls real texture
                 float w_ref = 1.0f;
                 if (rl > 224.0f) {
                     w_ref = 1.0f - 0.86f * optica::smoothstep(224.0f, 252.0f, rl);
@@ -720,56 +729,56 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
                 float acc_b = s2l[ref->rgba[p4 + 2]] * w_ref;
                 float acc_w = w_ref;
 
-                const int gx = std::clamp(x / kTileSize, 0, grid_w - 1);
-                const int tidx = gy * grid_w + gx;
+                const float fgx = (static_cast<float>(x) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+                const int gx0 = std::clamp(static_cast<int>(std::floor(fgx)), 0, grid_w - 1);
+                const int gx1 = std::min(grid_w - 1, gx0 + 1);
+                const float tx = optica::clamp01(fgx - static_cast<float>(gx0));
 
                 for (size_t k = 0; k < alt_indices.size(); ++k) {
                     const HdrFrame* alt = valid[alt_indices[k]];
-                    const HdrTileVec& tv = alt_grids[k][tidx];
-                    const int sx = x + tv.dx;
-                    const int sy = y + tv.dy;
+                    const auto& g = alt_grids[k];
+                    const HdrTileVec& v00 = g[gy0 * grid_w + gx0];
+                    const HdrTileVec& v10 = g[gy0 * grid_w + gx1];
+                    const HdrTileVec& v01 = g[gy1 * grid_w + gx0];
+                    const HdrTileVec& v11 = g[gy1 * grid_w + gx1];
+                    // Bilinearly interpolated tile shift eliminates hard 64x64 square alignment seams
+                    const float fdx = (v00.dx * (1.0f - tx) + v10.dx * tx) * (1.0f - ty) +
+                        (v01.dx * (1.0f - tx) + v11.dx * tx) * ty;
+                    const float fdy = (v00.dy * (1.0f - tx) + v10.dy * tx) * (1.0f - ty) +
+                        (v01.dy * (1.0f - tx) + v11.dy * tx) * ty;
+                    const int sx = x + static_cast<int>(std::lround(fdx));
+                    const int sy = y + static_cast<int>(std::lround(fdy));
                     if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
 
                     const int sidx = sy * w + sx;
                     const int ap = sidx * 4;
                     const float al = alt->luma[sidx];
                     const float gain = alt_gains[k];
+                    const float srgb_gain = alt_srgb_gains[k];
                     const float ev = alt->ev_offset;
 
-                    // Ghost rejection in overlapping valid dynamic range
-                    const float diff = std::abs(al * gain - rl);
+                    // Continuous Gaussian ghost weight prevents patchy blotches from hard cutoffs
+                    const float diff = std::abs(al * srgb_gain - rl);
+                    const float ghost_sigma = (ev < -0.15f) ? 20.0f : 16.0f;
+                    const float gw = std::exp(-(diff * diff) / (2.0f * ghost_sigma * ghost_sigma));
+                    float w_m = 0.0f;
                     if (ev < -0.15f) {
-                        // Underexposed (-EV): highlight recovery power
-                        if (al > 250.0f) continue;
-                        const bool ref_clipped = rl >= 238.0f;
-                        if (!ref_clipped && diff >= 36.0f) continue;
-                        const float ghost_w = ref_clipped ? 1.0f : (diff <= 14.0f ? 1.0f : (36.0f - diff) / 22.0f);
-                        const float hi_boost = 0.25f + 2.40f * optica::smoothstep(150.0f, 240.0f, rl);
-                        const float w_m = ghost_w * hi_boost;
-                        // Recover extended linear HDR intensity (> 1.0) cleanly
-                        acc_r += (s2l[alt->rgba[ap]] * gain) * w_m;
-                        acc_g += (s2l[alt->rgba[ap + 1]] * gain) * w_m;
-                        acc_b += (s2l[alt->rgba[ap + 2]] * gain) * w_m;
-                        acc_w += w_m;
+                        const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
+                        const float clip_pull = optica::smoothstep(220.0f, 248.0f, rl);
+                        const float g_eff = std::max(gw, clip_pull);
+                        w_m = valid_alt * g_eff * (0.20f + 1.85f * optica::smoothstep(148.0f, 242.0f, rl));
                     } else if (ev > 0.15f) {
-                        // Overexposed (+EV): shadow detail & low-noise lift
-                        if (al > 246.0f || rl > 195.0f) continue;
-                        if (diff >= 30.0f) continue;
-                        const float ghost_w = (diff <= 12.0f) ? 1.0f : (30.0f - diff) / 18.0f;
-                        const float sh_boost = 0.35f + 1.85f * (1.0f - optica::smoothstep(28.0f, 145.0f, rl));
-                        const float w_m = ghost_w * sh_boost;
-                        acc_r += (s2l[alt->rgba[ap]] * gain) * w_m;
-                        acc_g += (s2l[alt->rgba[ap + 1]] * gain) * w_m;
-                        acc_b += (s2l[alt->rgba[ap + 2]] * gain) * w_m;
-                        acc_w += w_m;
+                        const float valid_alt = 1.0f - optica::smoothstep(232.0f, 250.0f, al);
+                        const float shadow_zone = 1.0f - optica::smoothstep(32.0f, 168.0f, rl);
+                        w_m = valid_alt * gw * (0.25f + 1.35f * shadow_zone);
                     } else {
-                        if (diff >= 28.0f) continue;
-                        const float w_m = (diff <= 10.0f) ? 1.0f : (28.0f - diff) / 18.0f;
-                        acc_r += (s2l[alt->rgba[ap]] * gain) * w_m;
-                        acc_g += (s2l[alt->rgba[ap + 1]] * gain) * w_m;
-                        acc_b += (s2l[alt->rgba[ap + 2]] * gain) * w_m;
-                        acc_w += w_m;
+                        w_m = gw;
                     }
+                    if (w_m <= 0.005f) continue;
+                    acc_r += (s2l[alt->rgba[ap]] * gain) * w_m;
+                    acc_g += (s2l[alt->rgba[ap + 1]] * gain) * w_m;
+                    acc_b += (s2l[alt->rgba[ap + 2]] * gain) * w_m;
+                    acc_w += w_m;
                 }
 
                 const float inv_w = 1.0f / std::max(0.05f, acc_w);
@@ -787,7 +796,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
     uint8_t* dst = static_cast<uint8_t*>(out_pix);
     const int out_stride = static_cast<int>(out_info.stride);
     tone_map_linear_hdr_rgba(fused_lin, w, h, true, dst, out_stride);
-    optica_detail_enhance_rgba(dst, w, h, out_stride, 0.24f, 0.54f);
+    optica_detail_enhance_rgba(dst, w, h, out_stride, 0.08f, 0.42f);
 
     AndroidBitmap_unlockPixels(env, out_bitmap);
     return JNI_TRUE;
@@ -1033,8 +1042,8 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyAiSceneGradingBitmap(
         }
     });
 
-    const float detail_amt = (scene_ordinal == 9) ? 0.28f : (scene_ordinal == 7 ? 0.26f : 0.22f);
-    optica_detail_enhance_rgba(rgba, w, h, stride, detail_amt, 0.50f);
+    const float detail_amt = (scene_ordinal == 9) ? 0.14f : (scene_ordinal == 7 ? 0.12f : 0.09f);
+    optica_detail_enhance_rgba(rgba, w, h, stride, detail_amt, 0.42f);
 
     AndroidBitmap_unlockPixels(env, bitmap);
     return JNI_TRUE;

@@ -999,8 +999,8 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
                 GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
                 GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
-                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo + 0.06f).coerceIn(0.14f, 0.24f))
-                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi - 0.04f).coerceIn(0.76f, 0.88f))
+                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo).coerceIn(0.05f, 0.14f))
+                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi).coerceIn(0.86f, 0.96f))
                 GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
                 val effectiveRackBlur = if (animRackBlur > 0.01f) animRackBlur.coerceIn(0f, 1f) else 0f
                 val rackTexel = 1.0f / minOf(viewWidth, viewHeight).coerceAtLeast(1).toFloat()
@@ -1296,10 +1296,9 @@ class PortraitPreviewGLRenderer(
                     fragColor = vec4(rgb, 1.0);
                     return;
                 }
-                // Premultiplied soft background encoding: rgb * bgW in RGB, bgW in A.
-                // Tighter suppression prevents foreground hair/skin bleed into Kawase blur.
+                // Premultiplied soft background encoding with wide feather (no contour blotch)
                 float fg = texture(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.18, 0.68, fg);
+                float bgW = 1.0 - smoothstep(0.08, 0.78, fg);
                 fragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1429,21 +1428,21 @@ class PortraitPreviewGLRenderer(
                     float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
                     float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
 
-                    // Guard un-premultiplication smoothly to avoid 8-bit division noise & hair halos
+                    // Smooth un-premultiplication avoids dark/sharp contour rings
                     vec4 farP = texture(uFarBlurTex, vScreenUv);
                     vec4 nearP = texture(uNearBlurTex, vScreenUv);
-                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.06), 0.0, 1.0);
-                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.06, 0.24, farP.a));
-                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.06), 0.0, 1.0);
-                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.06, 0.24, nearP.a));
+                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.04), 0.0, 1.0);
+                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.02, 0.18, farP.a));
+                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.04), 0.0, 1.0);
+                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.02, 0.18, nearP.a));
 
-                    // Blend in linear light with a gentle optical highlight lift & shoulder roll-off
+                    // Blend in linear light with restrained optical highlight lift
                     vec3 linSharp = sharp * sharp;
                     vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farRgb * farRgb;
                     float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                    if (farLum > 0.54) {
-                        linFar *= (1.0 + (farLum - 0.54) * (0.18 * uLiveStrength));
+                    if (farLum > 0.60) {
+                        linFar *= (1.0 + (farLum - 0.60) * (0.10 * uLiveStrength));
                     }
 
                     float nearT = smoothstep(0.01, 0.38, coc);
@@ -1598,7 +1597,7 @@ class PortraitPreviewGLRenderer(
                     return;
                 }
                 float fg = texture2D(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.18, 0.68, fg);
+                float bgW = 1.0 - smoothstep(0.08, 0.78, fg);
                 gl_FragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1724,17 +1723,17 @@ class PortraitPreviewGLRenderer(
 
                     vec4 farP = texture2D(uFarBlurTex, vScreenUv);
                     vec4 nearP = texture2D(uNearBlurTex, vScreenUv);
-                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.06), 0.0, 1.0);
-                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.06, 0.24, farP.a));
-                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.06), 0.0, 1.0);
-                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.06, 0.24, nearP.a));
+                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.04), 0.0, 1.0);
+                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.02, 0.18, farP.a));
+                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.04), 0.0, 1.0);
+                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.02, 0.18, nearP.a));
 
                     vec3 linSharp = sharp * sharp;
                     vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farRgb * farRgb;
                     float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                    if (farLum > 0.54) {
-                        linFar *= (1.0 + (farLum - 0.54) * (0.18 * uLiveStrength));
+                    if (farLum > 0.60) {
+                        linFar *= (1.0 + (farLum - 0.60) * (0.10 * uLiveStrength));
                     }
 
                     float nearT = smoothstep(0.01, 0.38, coc);

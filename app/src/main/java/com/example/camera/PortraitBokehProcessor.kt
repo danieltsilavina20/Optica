@@ -668,8 +668,8 @@ class PortraitBokehProcessor(
                     src = coarseAnalysis,
                     w = aW,
                     h = aH,
-                    radius = (min(aW, aH) / 52).coerceIn(4, 10),
-                    eps = 0.00070f,
+                    radius = (min(aW, aH) / 48).coerceIn(5, 11),
+                    eps = 0.0022f,
                 )
                 val mattedAlpha = FloatArray(fineAlpha.size)
                 val nativeMatted = OpticaNativeEngine.refinePortraitMatte(
@@ -685,24 +685,24 @@ class PortraitBokehProcessor(
                     refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
                 }
 
-                // Hair-strand alpha refinement reusing fineAlpha (avoids redundant second guided filter!)
+                // Hair-strand alpha refinement preserving soft feathered transitions (no hard sticker cutout!)
                 val rawHair = segData.hairAlpha
                 val hairPolished = if (engineUsed != "LiveMaskReuse" && rawHair != null && rawHair.size >= segData.width * segData.height) {
                     val coarseHair = bilinearUpscaleMask(rawHair, segData.width, segData.height, aW, aH)
                     FloatArray(colorPolished.size) { i ->
                         val hProb = coarseHair[i]
                         if (hProb > 0.08f) {
-                            val blend = smoothStep(0.08f, 0.48f, hProb)
+                            val blend = smoothStep(0.08f, 0.52f, hProb)
                             val strandAlpha = fineAlpha[i].coerceIn(0f, 1f)
-                            val bodyPolished = smoothStep(lensProfile.edgeFeatherLo, lensProfile.edgeFeatherHi, colorPolished[i])
-                            bodyPolished * (1f - blend * 0.72f) + strandAlpha * (blend * 0.72f)
+                            val bodyPolished = colorPolished[i].coerceIn(0f, 1f)
+                            bodyPolished * (1f - blend * 0.65f) + strandAlpha * (blend * 0.65f)
                         } else {
-                            smoothStep(0.08f, 0.84f, colorPolished[i])
+                            colorPolished[i].coerceIn(0f, 1f)
                         }
                     }
                 } else {
                     FloatArray(colorPolished.size) { i ->
-                        smoothStep(0.08f, 0.84f, colorPolished[i])
+                        colorPolished[i].coerceIn(0f, 1f)
                     }
                 }
                 val outAlpha = hairPolished
@@ -1487,13 +1487,13 @@ class PortraitBokehProcessor(
             var r = lut[(c shr 16) and 0xFF]
             var g = lut[(c shr 8) and 0xFF]
             var b = lut[c and 0xFF]
-            val bgW = 1f - smoothStep(0.05f, 0.34f, fgAlpha[i])
+            val bgW = 1f - smoothStep(0.08f, 0.72f, fgAlpha[i])
             bgWeight[i] = bgW
-            validBg[i] = bgW > 0.20f
-            if (highlightBloom && bgW > 0.28f) {
+            validBg[i] = bgW > 0.16f
+            if (highlightBloom && bgW > 0.06f) {
                 val lum = r * 0.2126f + g * 0.7152f + b * 0.0722f
-                if (lum > 0.42f) {
-                    val boost = 1f + (lum - 0.42f) * 2.65f
+                if (lum > 0.56f) {
+                    val boost = 1f + (lum - 0.56f) * 0.58f * bgW
                     r *= boost
                     g *= boost
                     b *= boost
@@ -1812,7 +1812,7 @@ class PortraitBokehProcessor(
                         sumW += wk
                     }
                 }
-                out[idx] = smoothStep(0.05f, 0.95f, sumA / sumW.coerceAtLeast(0.001f))
+                out[idx] = (sumA / sumW.coerceAtLeast(0.001f)).coerceIn(0f, 1f)
             }
         }
         return out

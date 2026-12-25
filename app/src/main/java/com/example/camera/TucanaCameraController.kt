@@ -2914,17 +2914,6 @@ class TucanaCameraController(
 
             when {
                 isBokehMode -> {
-                    val masteredHdr = GcamPortraitPostProcessor.process(
-                        source = hdrBitmap,
-                        isFront = node.facing == CameraFacingKind.FRONT,
-                        applyVignette = false,
-                        lensId = node.id,
-                        sensorProfile = TucanaProfileManager.profileForLens(node.id),
-                    )
-                    if (masteredHdr !== hdrBitmap) {
-                        hdrBitmap.recycle()
-                        hdrBitmap = masteredHdr
-                    }
                     val (fx, fy) = activeFocusDisplayNorm
                     val pRes = portraitBokehProcessor.processStillPortraitWithData(
                         fullResBitmap = hdrBitmap,

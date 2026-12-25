@@ -35,54 +35,54 @@ object AiCamPostProcessor {
 
     fun tuneFor(scene: AiCamScene): SceneTune = when (scene) {
         AiCamScene.STANDARD -> SceneTune(
-            contrastS = 0.10f, shadowLift = 0.08f, highlightRolloff = 0.14f,
+            contrastS = 0.08f, shadowLift = 0.06f, highlightRolloff = 0.14f,
             satScale = 1.00f, warmthR = 1.00f, warmthB = 1.00f,
-            clarityStrength = 0.24f, shadowCoring = 4.2f,
+            clarityStrength = 0.10f, shadowCoring = 5.2f,
         )
         AiCamScene.PORTRAIT -> SceneTune(
-            contrastS = 0.08f, shadowLift = 0.10f, highlightRolloff = 0.18f,
+            contrastS = 0.07f, shadowLift = 0.08f, highlightRolloff = 0.18f,
             satScale = 0.98f, warmthR = 1.02f, warmthB = 0.985f,
-            clarityStrength = 0.16f, shadowCoring = 4.8f,
+            clarityStrength = 0.08f, shadowCoring = 5.8f,
         )
         AiCamScene.PORTRAIT_NIGHT -> SceneTune(
-            contrastS = 0.08f, shadowLift = 0.14f, highlightRolloff = 0.20f,
+            contrastS = 0.07f, shadowLift = 0.10f, highlightRolloff = 0.20f,
             satScale = 0.96f, warmthR = 1.02f, warmthB = 0.98f,
-            clarityStrength = 0.14f, shadowCoring = 6.0f,
+            clarityStrength = 0.07f, shadowCoring = 6.8f,
         )
         AiCamScene.NIGHT -> SceneTune(
-            contrastS = 0.10f, shadowLift = 0.10f, highlightRolloff = 0.24f,
+            contrastS = 0.08f, shadowLift = 0.08f, highlightRolloff = 0.22f,
             satScale = 0.96f, warmthR = 1.00f, warmthB = 1.00f,
-            clarityStrength = 0.20f, shadowCoring = 6.2f,
+            clarityStrength = 0.09f, shadowCoring = 7.0f,
         )
         AiCamScene.LANDSCAPE -> SceneTune(
-            contrastS = 0.12f, shadowLift = 0.11f, highlightRolloff = 0.20f,
-            satScale = 1.03f, warmthR = 1.00f, warmthB = 1.01f,
-            clarityStrength = 0.34f, shadowCoring = 3.8f,
+            contrastS = 0.10f, shadowLift = 0.08f, highlightRolloff = 0.18f,
+            satScale = 1.02f, warmthR = 1.00f, warmthB = 1.01f,
+            clarityStrength = 0.15f, shadowCoring = 4.6f,
         )
         AiCamScene.SUNSET -> SceneTune(
-            contrastS = 0.14f, shadowLift = 0.07f, highlightRolloff = 0.24f,
-            satScale = 1.02f, warmthR = 1.035f, warmthB = 0.965f,
-            clarityStrength = 0.24f, shadowCoring = 4.2f,
+            contrastS = 0.11f, shadowLift = 0.06f, highlightRolloff = 0.22f,
+            satScale = 1.02f, warmthR = 1.03f, warmthB = 0.97f,
+            clarityStrength = 0.11f, shadowCoring = 5.0f,
         )
         AiCamScene.ARCHITECTURE -> SceneTune(
-            contrastS = 0.16f, shadowLift = 0.09f, highlightRolloff = 0.18f,
-            satScale = 0.97f, warmthR = 1.00f, warmthB = 1.005f,
-            clarityStrength = 0.44f, shadowCoring = 3.4f,
+            contrastS = 0.12f, shadowLift = 0.07f, highlightRolloff = 0.16f,
+            satScale = 0.98f, warmthR = 1.00f, warmthB = 1.005f,
+            clarityStrength = 0.18f, shadowCoring = 4.2f,
         )
         AiCamScene.MACRO -> SceneTune(
-            contrastS = 0.12f, shadowLift = 0.08f, highlightRolloff = 0.16f,
-            satScale = 1.02f, warmthR = 1.005f, warmthB = 0.995f,
-            clarityStrength = 0.40f, shadowCoring = 3.8f,
+            contrastS = 0.10f, shadowLift = 0.06f, highlightRolloff = 0.16f,
+            satScale = 1.01f, warmthR = 1.005f, warmthB = 0.995f,
+            clarityStrength = 0.16f, shadowCoring = 4.6f,
         )
         AiCamScene.FOOD -> SceneTune(
-            contrastS = 0.10f, shadowLift = 0.09f, highlightRolloff = 0.16f,
-            satScale = 1.04f, warmthR = 1.03f, warmthB = 0.975f,
-            clarityStrength = 0.30f, shadowCoring = 4.0f,
+            contrastS = 0.09f, shadowLift = 0.07f, highlightRolloff = 0.16f,
+            satScale = 1.03f, warmthR = 1.025f, warmthB = 0.978f,
+            clarityStrength = 0.13f, shadowCoring = 4.8f,
         )
         AiCamScene.DOCUMENT -> SceneTune(
-            contrastS = 0.34f, shadowLift = 0.0f, highlightRolloff = 0.08f,
-            satScale = 0.72f, warmthR = 1.00f, warmthB = 1.00f,
-            clarityStrength = 0.56f, shadowCoring = 2.6f,
+            contrastS = 0.28f, shadowLift = 0.0f, highlightRolloff = 0.08f,
+            satScale = 0.74f, warmthR = 1.00f, warmthB = 1.00f,
+            clarityStrength = 0.24f, shadowCoring = 3.2f,
         )
     }
 
@@ -221,14 +221,13 @@ object AiCamPostProcessor {
                 ry += rows
             }
 
-            // Scene-tuned edge-aware optical clarity with shadow-noise coring
-            val clarity = tune.clarityStrength * if (nativeAlreadyApplied) 0.55f else 1.0f
-            if (clarity > 0.04f) {
+            // Apply scene-tuned edge-aware optical clarity only when native grading did not already sharpen
+            if (!nativeAlreadyApplied && tune.clarityStrength > 0.04f) {
                 if (!OpticaNativeEngine.isDetailLoaded ||
-                    !OpticaNativeEngine.enhanceDetail(bitmap, clarity, 0.40f)
+                    !OpticaNativeEngine.enhanceDetail(bitmap, tune.clarityStrength, 0.35f)
                 ) {
                     if (w.toLong() * h.toLong() <= 8_000_000L) {
-                        applyStripBufferedSceneClarity(bitmap, clarity, tune.shadowCoring)
+                        applyStripBufferedSceneClarity(bitmap, tune.clarityStrength, tune.shadowCoring)
                     }
                 }
             }
@@ -276,8 +275,8 @@ object AiCamPostProcessor {
                     val hf = lc - lAvg
                     val absHf = abs(hf)
                     if (absHf > coring) {
-                        val mask = ((absHf - coring) / 13f).coerceIn(0f, 1f)
-                        val delta = (hf * amount * mask).coerceIn(-20f, 20f).roundToInt()
+                        val mask = ((absHf - coring) / 14f).coerceIn(0f, 1f)
+                        val delta = (hf * amount * mask).coerceIn(-10f, 10f).roundToInt()
                         val rr = (r + delta).coerceIn(0, 255)
                         val gg = (g + delta).coerceIn(0, 255)
                         val bb = (b + delta).coerceIn(0, 255)

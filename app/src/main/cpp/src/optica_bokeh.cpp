@@ -275,7 +275,7 @@ void refine_alpha_contours_rgb(
                 }
 
                 const float smoothed = sum_a / std::max(0.001f, sum_w);
-                out_alpha[idx] = optica::smoothstep(0.04f, 0.96f, smoothed);
+                out_alpha[idx] = optica::clamp01(smoothed);
             }
         }
     });
@@ -676,14 +676,14 @@ void render_foreground_excluded_bokeh(
                 float b = srgb_lut[row[p + 2]];
 
                 const float fg = fg_alpha[off + x];
-                // Strict foreground rejection threshold prevents skin/hair edge color from polluting background map
-                const float bg_w = 1.0f - optica::smoothstep(0.05f, 0.34f, fg);
+                // Smooth background rejection ramp eliminates hard visible contour seams
+                const float bg_w = 1.0f - optica::smoothstep(0.08f, 0.72f, fg);
                 bg_weight[off + x] = bg_w;
 
-                if (highlight_bloom && bg_w > 0.25f) {
+                if (highlight_bloom && bg_w > 0.05f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.40f) {
-                        const float boost = 1.0f + (lum - 0.40f) * 3.10f;
+                    if (lum > 0.56f) {
+                        const float boost = 1.0f + (lum - 0.56f) * 0.58f * bg_w;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -717,7 +717,7 @@ void render_foreground_excluded_bokeh(
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                const float fg_edge = optica::smoothstep(0.06f, 0.94f, fg);
+                const float fg_edge = optica::smoothstep(0.04f, 0.96f, fg);
                 const float bg_mix = 1.0f - fg_edge;
                 const float coc_norm = optica::clamp01(bg_mix * depth * strength);
 

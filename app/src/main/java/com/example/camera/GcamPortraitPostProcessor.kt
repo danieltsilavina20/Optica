@@ -49,15 +49,8 @@ object GcamPortraitPostProcessor {
                     if (OpticaNativeEngine.isDenoiseLoaded) {
                         OpticaNativeEngine.applyChromaLumaDenoise(
                             bitmap = work,
-                            chromaStrength = (profile.denoiseChroma * 0.62f).coerceIn(0.28f, 0.48f),
-                            lumaStrength = (profile.denoiseLuma * 0.28f).coerceIn(0.06f, 0.14f),
-                        )
-                    }
-                    if (OpticaNativeEngine.isDetailLoaded) {
-                        OpticaNativeEngine.enhanceDetail(
-                            bitmap = work,
-                            detailStrength = if (isFront) 0.12f else 0.18f,
-                            caSuppressStrength = 0.24f,
+                            chromaStrength = (profile.denoiseChroma * 0.34f).coerceIn(0.14f, 0.26f),
+                            lumaStrength = (profile.denoiseLuma * 0.12f).coerceIn(0.02f, 0.06f),
                         )
                     }
                     return work
@@ -161,9 +154,9 @@ object GcamPortraitPostProcessor {
             luma[idx] = l.toByte()
         }
 
-        val denoiseStrength = if (meanLuma < 0.32f) 0.56f else if (isFront) 0.42f else 0.34f
-        val sharpenAmount = if (isFront) 0.28f else 0.40f
-        val edgeThresh = if (meanLuma < 0.32f) 24 else 18
+        val denoiseStrength = if (meanLuma < 0.32f) 0.26f else if (isFront) 0.20f else 0.16f
+        val sharpenAmount = if (isFront) 0.14f else 0.20f
+        val edgeThresh = if (meanLuma < 0.32f) 14 else 10
 
         // Optional lightweight local contrast anchor
         val invHalfW = 1f / (width * 0.5f)
@@ -243,18 +236,19 @@ object GcamPortraitPostProcessor {
                 // Subtle detail extraction (suppresses flat-area noise via coring)
                 val lap = lCenter - 0.25f * (lLeft + lRight + lUp + lDown)
                 val absLap = abs(lap)
-                val sharpDelta = if (absLap > 3.2f) {
-                    val gain = ((absLap - 3.2f) / 14f).coerceIn(0f, 1f) * sharpenAmount
-                    (lap * gain).coerceIn(-16f, 16f)
+                val sharpDelta = if (absLap > 4.2f) {
+                    val gain = ((absLap - 4.2f) / 14f).coerceIn(0f, 1f) * sharpenAmount
+                    (lap * gain).coerceIn(-8f, 8f)
                 } else {
                     0f
                 }
 
-                // Target luminance combines tone-mapped LUT + denoise + crisp micro-detail
+                // Tone LUT evaluated smoothly on pixel luma + gentle additive denoise delta (zero banding/ratio distortion)
                 val srcL = if (lCenter > 1) lCenter.toFloat() else 1f
-                val targetLNorm = lut[denoisedL.toInt().coerceIn(0, 255)]
-                val targetL = (targetLNorm * 255f + sharpDelta).coerceIn(0f, 255f)
-                val lScale = targetL / srcL
+                val targetLNorm = lut[lCenter.coerceIn(0, 255)]
+                val dnDelta = (denoisedL - lCenter) * 0.40f
+                val targetL = (targetLNorm * 255f + dnDelta + sharpDelta).coerceIn(0f, 255f)
+                val lScale = (targetL / srcL).coerceIn(0.25f, 3.0f)
 
                 var rOut = rIn * lScale
                 var gOut = gIn * lScale

@@ -21,6 +21,16 @@ OPTICA_EXPORT void optica_guided_filter(
     float eps
 );
 
+OPTICA_EXPORT void optica_guided_filter_unclamped(
+    const float* guide,
+    const float* src,
+    float* out,
+    int width,
+    int height,
+    int radius,
+    float eps
+);
+
 OPTICA_EXPORT void optica_box_mean(
     const float* src,
     float* tmp,

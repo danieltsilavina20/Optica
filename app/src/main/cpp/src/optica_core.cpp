@@ -119,14 +119,15 @@ void optica_box_mean(
     });
 }
 
-void optica_guided_filter(
+static void guided_filter_impl(
     const float* guide,
     const float* src,
     float* out,
     int width,
     int height,
     int radius,
-    float eps
+    float eps,
+    bool clamp_unit
 ) {
     const int n = width * height;
     if (n <= 0) return;
@@ -161,9 +162,39 @@ void optica_guided_filter(
     optica_box_mean(a.data(), tmp.data(), meanA.data(), width, height, radius);
     optica_box_mean(b.data(), tmp.data(), meanB.data(), width, height, radius);
 
-    for (int i = 0; i < n; ++i) {
-        out[i] = optica::clamp01(meanA[i] * guide[i] + meanB[i]);
+    if (clamp_unit) {
+        for (int i = 0; i < n; ++i) {
+            out[i] = optica::clamp01(meanA[i] * guide[i] + meanB[i]);
+        }
+    } else {
+        for (int i = 0; i < n; ++i) {
+            out[i] = std::max(0.0f, meanA[i] * guide[i] + meanB[i]);
+        }
     }
+}
+
+void optica_guided_filter(
+    const float* guide,
+    const float* src,
+    float* out,
+    int width,
+    int height,
+    int radius,
+    float eps
+) {
+    guided_filter_impl(guide, src, out, width, height, radius, eps, true);
+}
+
+void optica_guided_filter_unclamped(
+    const float* guide,
+    const float* src,
+    float* out,
+    int width,
+    int height,
+    int radius,
+    float eps
+) {
+    guided_filter_impl(guide, src, out, width, height, radius, eps, false);
 }
 
 void optica_separable_gaussian_3ch(

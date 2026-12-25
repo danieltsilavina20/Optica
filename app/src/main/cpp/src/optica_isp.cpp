@@ -151,15 +151,15 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
         }
     });
 
-    const float sharp_gain = std::clamp(sharpenParam * (isFront ? 0.72f : 1.0f), 0.12f, 0.52f);
-    const float warmth_r = std::clamp(warmthParam, 0.96f, 1.06f);
+    const float sharp_gain = std::clamp(sharpenParam * (isFront ? 0.42f : 0.56f), 0.06f, 0.24f);
+    const float warmth_r = std::clamp(warmthParam, 0.97f, 1.05f);
     const float warmth_b = 1.0f / std::sqrt(warmth_r);
-    const float base_sat = std::clamp(saturationParam, 0.92f, 1.14f);
+    const float base_sat = std::clamp(saturationParam, 0.94f, 1.10f);
     const float inv_hw = 1.0f / std::max(1.0f, w * 0.5f);
     const float inv_hh = 1.0f / std::max(1.0f, h * 0.5f);
-    const float edge_span = (mean_luma < 0.30f) ? 46.0f : 34.0f;
+    const float edge_span = (mean_luma < 0.30f) ? 20.0f : 14.0f;
     const float inv_edge = 1.0f / edge_span;
-    const float dn_strength = (mean_luma < 0.30f) ? 0.52f : (isFront ? 0.40f : 0.30f);
+    const float dn_strength = (mean_luma < 0.30f) ? 0.22f : (isFront ? 0.16f : 0.12f);
 
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
@@ -182,7 +182,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
                 const int lu = l_up[x];
                 const int ld = l_dn[x];
 
-                // Edge-aware 5-tap luma denoise
+                // Gentle edge-aware 5-tap luma denoise delta (preserves natural micro-texture)
                 float ws = 1.0f;
                 float ls = static_cast<float>(lc);
                 const auto accumulate = [&](int v) {
@@ -198,25 +198,26 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
                 accumulate(lu);
                 accumulate(ld);
                 const float l_smooth = ls / ws;
+                const float dn_delta_lin = ((l_smooth - static_cast<float>(lc)) / 255.0f) * 0.55f;
 
                 // Cored micro-contrast detail (zero noise amplification in flat skies/skin)
                 const float lap = static_cast<float>(lc) - 0.25f * static_cast<float>(ll + lr + lu + ld);
                 const float abs_lap = std::abs(lap);
                 float sharp_lin = 0.0f;
-                if (abs_lap > 3.0f) {
-                    const float g_w = optica::clamp01((abs_lap - 3.0f) / 14.0f) * sharp_gain;
-                    sharp_lin = std::clamp((lap * g_w) / 255.0f, -0.055f, 0.055f);
+                if (abs_lap > 4.0f) {
+                    const float g_w = optica::clamp01((abs_lap - 4.0f) / 14.0f) * sharp_gain;
+                    sharp_lin = std::clamp((lap * g_w) / 255.0f, -0.028f, 0.028f);
                 }
 
-                // Linear-light tone curve + warmth balance
+                // Linear-light tone curve mapped directly from pixel luminance + bounded additive deltas
                 const float rl = s2l[r_in] * warmth_r;
                 const float gl = s2l[g_in];
                 const float bl = s2l[b_in] * warmth_b;
                 const float lin_l = std::max(1e-5f, 0.2126f * rl + 0.7152f * gl + 0.0722f * bl);
 
-                const int idx_l = std::clamp(static_cast<int>(s2l[std::clamp(static_cast<int>(l_smooth), 0, 255)] * 4096.0f), 0, 4096);
-                const float target_l = optica::clamp01(tone_lut[idx_l] + sharp_lin);
-                const float scale = target_l / lin_l;
+                const int idx_l = std::clamp(static_cast<int>(lin_l * 4096.0f + 0.5f), 0, 4096);
+                const float target_l = optica::clamp01(tone_lut[idx_l] + dn_delta_lin * std::max(0.15f, lin_l * 2.0f) + sharp_lin);
+                const float scale = std::clamp(target_l / lin_l, 0.25f, 3.0f);
 
                 float ro = rl * scale;
                 float go = gl * scale;

@@ -65,13 +65,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyChromaLumaDenoise(
         }
     });
 
-    const float c_str = std::clamp(chromaStrength, 0.0f, 1.0f);
-    const float l_str = std::clamp(lumaStrength, 0.0f, 0.75f);
+    const float c_str = std::clamp(chromaStrength, 0.0f, 0.75f);
+    const float l_str = std::clamp(lumaStrength, 0.0f, 0.35f);
 
-    // Stronger edge-preserving guided smooth on chroma channels only (normalized [0,1] for optica_guided_filter)
+    // Gentle edge-preserving guided smooth on chroma channels only (normalized [0,1] for optica_guided_filter)
     if (c_str > 0.02f) {
-        const float eps = (80.0f + c_str * 160.0f) / (255.0f * 255.0f);
-        const int radius = 3;
+        const float eps = (16.0f + c_str * 44.0f) / (255.0f * 255.0f);
+        const int radius = 2;
         optica_guided_filter(y_norm.data(), cb_norm.data(), cb_out.data(), w, h, radius, eps);
         optica_guided_filter(y_norm.data(), cr_norm.data(), cr_out.data(), w, h, radius, eps);
     }
@@ -86,12 +86,12 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyChromaLumaDenoise(
                 const int i = off + x;
                 const float y_c = y_buf[i];
 
-                // Gentle 5-tap edge-aware luma denoise gated to darker/flatter pixels
+                // Very light 5-tap edge-aware luma denoise gated to genuinely dark, flat pixels
                 float y_final = y_c;
                 if (l_str > 0.02f) {
-                    const float shadow_gate = 1.0f - 0.55f * optica::smoothstep(60.0f, 195.0f, y_c);
+                    const float shadow_gate = 1.0f - 0.72f * optica::smoothstep(48.0f, 165.0f, y_c);
                     const float eff_l = l_str * shadow_gate;
-                    const float thresh = 16.0f + eff_l * 24.0f;
+                    const float thresh = 7.0f + eff_l * 14.0f;
                     float ws = 1.0f, ys = y_c;
                     const auto add = [&](float v) {
                         const float d = std::abs(v - y_c);
@@ -108,14 +108,15 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyChromaLumaDenoise(
                     y_final = ys / ws;
                 }
 
-                // Shadow-boosted chroma cleanup eliminates green/magenta shadow blotches
+                // Restrained shadow-biased chroma cleanup prevents green/magenta speckles without color bleeding
                 const float cb_sm = (cb_out[i] - 0.5f) * 255.0f;
                 const float cr_sm = (cr_out[i] - 0.5f) * 255.0f;
+                const float c_blend = std::clamp(c_str * (1.0f - 0.40f * (y_c / 255.0f)), 0.0f, 0.75f);
                 const float cb_val = (c_str > 0.02f)
-                    ? (cb_buf[i] + (cb_sm - cb_buf[i]) * std::clamp(c_str * (1.15f - 0.35f * (y_c / 255.0f)), 0.0f, 1.0f))
+                    ? (cb_buf[i] + (cb_sm - cb_buf[i]) * c_blend)
                     : cb_buf[i];
                 const float cr_val = (c_str > 0.02f)
-                    ? (cr_buf[i] + (cr_sm - cr_buf[i]) * std::clamp(c_str * (1.15f - 0.35f * (y_c / 255.0f)), 0.0f, 1.0f))
+                    ? (cr_buf[i] + (cr_sm - cr_buf[i]) * c_blend)
                     : cr_buf[i];
 
                 const float r = y_final + 1.402f * cr_val;
