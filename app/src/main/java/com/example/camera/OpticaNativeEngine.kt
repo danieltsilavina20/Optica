@@ -423,9 +423,14 @@ object OpticaNativeEngine {
         return runCatching { nativePushHdrProFrame(handle, bitmap, evOffset) }.getOrDefault(false)
     }
 
-    fun executeHdrProMerge(handle: Long, outBitmap: Bitmap): Boolean {
+    fun executeHdrProMerge(handle: Long, outBitmap: Bitmap): Boolean =
+        executeHdrProMerge(handle, outBitmap, modeTier = 1)
+
+    fun executeHdrProMerge(handle: Long, outBitmap: Bitmap, modeTier: Int): Boolean {
         if (!isHdrProLoaded || handle <= 0L) return false
-        return runCatching { nativeExecuteHdrProMerge(handle, outBitmap) }.getOrDefault(false)
+        return runCatching {
+            nativeExecuteHdrProMergeWithMode(handle, outBitmap, modeTier.coerceIn(0, 2))
+        }.getOrDefault(false)
     }
 
     fun releaseHdrProSession(handle: Long) {
@@ -580,6 +585,7 @@ object OpticaNativeEngine {
     private external fun nativeCreateHdrProSession(): Long
     private external fun nativePushHdrProFrame(handle: Long, bitmap: Bitmap, evOffset: Float): Boolean
     private external fun nativeExecuteHdrProMerge(handle: Long, outBitmap: Bitmap): Boolean
+    private external fun nativeExecuteHdrProMergeWithMode(handle: Long, outBitmap: Bitmap, modeTier: Int): Boolean
     private external fun nativeReleaseHdrProSession(handle: Long)
 
     private external fun nativeGetDenoiseVersion(): Int

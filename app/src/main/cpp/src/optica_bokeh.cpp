@@ -33,15 +33,16 @@ std::vector<DiscTap> make_9blade_optical_disc(int count) {
 float aperture_strength(float f_stop) {
     const float clamped = std::clamp(f_stop, 1.4f, 16.0f);
     const float norm = 1.0f - (clamped - 1.4f) / 14.6f;
-    return std::clamp(0.22f + 0.78f * (norm * norm * 0.52f + norm * 0.48f), 0.16f, 0.98f);
+    return std::clamp(0.18f + 0.72f * (norm * norm * 0.56f + norm * 0.44f), 0.14f, 0.90f);
 }
 
 float aperture_to_radius(float f_stop, int width) {
     const float clamped = std::clamp(f_stop, 1.4f, 16.0f);
     const float norm = 1.0f - (clamped - 1.4f) / 14.6f;
-    const float curved = norm * norm * 0.60f + norm * 0.40f;
-    const float frac = 0.0028f + curved * 0.0180f;
-    return std::clamp(width * frac, 2.5f, 48.0f);
+    const float curved = norm * norm * 0.62f + norm * 0.38f;
+    // Calibrated Summilux optical CoC radius (avoids heavy fake smartphone blur soup on 27mm)
+    const float frac = 0.0020f + curved * 0.0138f;
+    return std::clamp(width * frac, 2.0f, 38.0f);
 }
 
 // Fast 4-sweep Geodesic Color-Barrier Subject Segmentation:
@@ -404,14 +405,42 @@ void build_continuous_depth_falloff(
     std::vector<float>& out_depth
 ) {
     const int n = w * h;
-    const float max_dist = std::max(18.0f, std::min(w, h) * 0.24f);
+    const float max_dist = std::max(22.0f, std::min(w, h) * 0.28f);
     std::vector<float> dist(n);
+
+    // Estimate subject vertical contact band (feet/chair/bottom edge) for real ground-plane continuity
+    int fg_rows_total = 0;
+    std::vector<int> row_fg(h, 0);
+    for (int y = 0; y < h; ++y) {
+        const int row = y * w;
+        int rc = 0;
+        for (int x = 0; x < w; x += 2) {
+            if (alpha[row + x] >= 0.65f) ++rc;
+        }
+        row_fg[y] = rc;
+        fg_rows_total += rc;
+    }
+    int bottom_y = static_cast<int>(h * 0.85f);
+    if (fg_rows_total > 16) {
+        int acc = 0;
+        const int target = static_cast<int>(fg_rows_total * 0.95f);
+        for (int y = 0; y < h; ++y) {
+            acc += row_fg[y];
+            if (acc >= target) {
+                bottom_y = y;
+                break;
+            }
+        }
+    }
+    const float subj_bottom_norm = static_cast<float>(bottom_y) / static_cast<float>(std::max(1, h));
+    const float focal_plane_y = std::clamp(std::max(focus_norm_y, subj_bottom_norm * 0.72f), 0.35f, 0.82f);
+
     for (int i = 0; i < n; ++i) {
         const float a = alpha[i];
-        if (a >= 0.80f) {
+        if (a >= 0.82f) {
             dist[i] = 0.0f;
-        } else if (a > 0.14f) {
-            dist[i] = ((0.80f - a) / 0.66f) * (max_dist * 0.12f);
+        } else if (a > 0.12f) {
+            dist[i] = ((0.82f - a) / 0.70f) * (max_dist * 0.14f);
         } else {
             dist[i] = max_dist;
         }
@@ -445,23 +474,29 @@ void build_continuous_depth_falloff(
     std::vector<float> raw_depth(n);
     for (int y = 0; y < h; ++y) {
         const float y_norm = static_cast<float>(y) / static_cast<float>(std::max(1, h));
-        // Perspective ground-plane continuity: keep waist/arm backdrops richly blurred while grounding gently
-        const float ground_bias = std::clamp(
-            1.0f - std::clamp(y_norm - focus_norm_y, 0.0f, 0.65f) * 0.28f,
-            0.72f,
-            1.0f
-        );
+        // Real perspective DoF falloff:
+        // - Upper walls/ceiling/far background reach full creamy blur (1.0)
+        // - Floor tiles beside feet/chair stay grounded and melt gradually toward the horizon
+        // - Immediate foreground below subject base gets gentle near-field bokeh (<= 0.68)
+        float persp = 1.0f;
+        if (y_norm > focal_plane_y) {
+            const float down_t = std::clamp((y_norm - focal_plane_y) / std::max(0.18f, 1.0f - focal_plane_y), 0.0f, 1.0f);
+            const float ground_sharp = 0.24f + 0.76f * (1.0f - optica::smoothstep(0.0f, 0.72f, down_t));
+            const float near_fg = 0.68f * optica::smoothstep(subj_bottom_norm - 0.04f, std::min(1.0f, subj_bottom_norm + 0.14f), y_norm);
+            persp = std::max(ground_sharp, near_fg);
+        }
         const int row = y * w;
         for (int x = 0; x < w; ++x) {
-            // Optical background floor (0.34) eliminates the unblurred contour aura around subject edges
-            const float contour = 0.34f + 0.66f * optica::smoothstep(0.0f, max_dist * 0.85f, dist[row + x]);
-            raw_depth[row + x] = optica::clamp01(contour * ground_bias);
+            // Smooth optical contour progression eliminates the pasted-on sticker cutout aura
+            const float d_norm = optica::smoothstep(0.0f, max_dist * 0.92f, dist[row + x]);
+            const float contour = 0.16f + 0.84f * (d_norm * 0.78f + (1.0f - optica::smoothstep(0.0f, 1.0f, y_norm)) * 0.22f);
+            raw_depth[row + x] = optica::clamp01(contour * persp);
         }
     }
 
     out_depth.resize(n);
     std::vector<float> tmp(n);
-    const int smooth_r = std::clamp(std::min(w, h) / 56, 2, 6);
+    const int smooth_r = std::clamp(std::min(w, h) / 42, 3, 9);
     optica_box_mean(raw_depth.data(), tmp.data(), out_depth.data(), w, h, smooth_r);
 }
 
@@ -676,15 +711,16 @@ void render_foreground_excluded_bokeh(
                 float b = srgb_lut[row[p + 2]];
 
                 const float fg = fg_alpha[off + x];
-                // Smooth background rejection ramp eliminates hard visible contour seams
-                const float bg_w = 1.0f - optica::smoothstep(0.08f, 0.72f, fg);
+                // Conservative background weight protects fluffy hair wisps & eliminates dark bleed halos
+                const float bg_w = 1.0f - optica::smoothstep(0.14f, 0.68f, fg);
                 bg_weight[off + x] = bg_w;
 
-                if (highlight_bloom && bg_w > 0.05f) {
+                if (highlight_bloom && bg_w > 0.10f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.44f) {
-                        const float hi_norm = (lum - 0.44f) / 0.56f;
-                        const float boost = 1.0f + std::pow(hi_norm, 1.30f) * 1.85f * bg_w;
+                    // Gate specular bokeh lift strictly to true bright highlights (avoid washing flat white walls)
+                    if (lum > 0.58f) {
+                        const float hi_norm = (lum - 0.58f) / 0.42f;
+                        const float boost = 1.0f + std::pow(hi_norm, 1.65f) * 2.10f * bg_w;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -718,23 +754,22 @@ void render_foreground_excluded_bokeh(
                 const float fg = fg_alpha[idx];
                 const float depth = depth_map[idx];
 
-                const float fg_edge = optica::smoothstep(0.04f, 0.96f, fg);
+                const float fg_edge = optica::smoothstep(0.06f, 0.96f, fg);
                 const float bg_mix = 1.0f - fg_edge;
                 const float coc_norm = optica::clamp01(bg_mix * depth * strength);
 
                 // Subtle Leica natural optical vignetting on wide apertures
                 const float cx_norm = x * inv_half_w - 1.0f;
                 const float r2_center = cx_norm * cx_norm + cy_norm * cy_norm;
-                const float vig = 1.0f - std::clamp(r2_center * 0.032f * strength, 0.0f, 0.075f);
+                const float vig = 1.0f - std::clamp(r2_center * 0.026f * strength, 0.0f, 0.065f);
 
-                if (fg >= 0.94f || coc_norm <= 0.008f) {
+                if (fg >= 0.96f || coc_norm <= 0.006f) {
                     if (overlay_mode) {
                         dst_row[x * 4] = 0;
                         dst_row[x * 4 + 1] = 0;
                         dst_row[x * 4 + 2] = 0;
                         dst_row[x * 4 + 3] = 0;
                     } else {
-                        // Gentle Leica optical tone curve without harsh halo-inducing edge sharpening
                         const int p4 = x * 4;
                         float lr = srgb_lut[src_row[p4]] * vig;
                         float lg = srgb_lut[src_row[p4 + 1]] * vig;
@@ -752,11 +787,12 @@ void render_foreground_excluded_bokeh(
 
                 // Optical cat's-eye corner aperture shaping (gentle prime lens mechanical vignetting)
                 const float r_center = std::sqrt(r2_center);
-                const float cats_eye = std::clamp(r_center * 0.22f, 0.0f, 0.24f);
+                const float cats_eye = std::clamp(r_center * 0.20f, 0.0f, 0.22f);
                 const float dir_x = (r_center > 0.02f) ? (cx_norm / r_center) : 0.0f;
                 const float dir_y = (r_center > 0.02f) ? (cy_norm / r_center) : 0.0f;
 
-                const float local_r = std::max(1.2f, max_radius * std::max(0.18f, depth * strength));
+                // True zero-floor optical CoC radius eliminates the hard step right beside subject feet/hair
+                const float local_r = std::max(0.5f, max_radius * depth * strength);
                 float sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f, sum_w = 0.0f;
 
                 for (int t = 0; t < tap_count; ++t) {
@@ -770,10 +806,12 @@ void render_foreground_excluded_bokeh(
                     const int sy = std::clamp(static_cast<int>(std::lround(y + oy * local_r)), 0, max_y);
                     const int sidx = sy * w + sx;
 
-                    // Crisp Leica spherical-aberration aperture disc profile (clear orbs, zero icy haze)
+                    // Creamy Leica Summilux aperture disc (smooth outer feather, zero onion-ring artifacts)
                     const float r_norm = std::sqrt(tx * tx + ty * ty);
-                    const float rim_w = 0.80f + 0.42f * optica::smoothstep(0.60f, 0.96f, r_norm);
-                    const float ap_w = rim_w * (bg_weight[sidx] > 0.25f ? 1.0f : 0.60f);
+                    const float disc_soft = (0.94f + 0.12f * optica::smoothstep(0.62f, 0.88f, r_norm)) *
+                        (1.0f - 0.18f * optica::smoothstep(0.90f, 1.02f, r_norm));
+                    // Strictly exclude foreground color from leaking out into background bokeh discs
+                    const float ap_w = disc_soft * std::clamp(bg_weight[sidx], 0.04f, 1.0f);
                     sum_r += lin_r[sidx] * ap_w;
                     sum_g += lin_g[sidx] * ap_w;
                     sum_b += lin_b[sidx] * ap_w;
@@ -799,11 +837,24 @@ void render_foreground_excluded_bokeh(
                     dst_row[x * 4 + 2] = optica::clamp_u8(static_cast<int>(std::lround(bb * a_f)));
                     dst_row[x * 4 + 3] = optica::clamp_u8(static_cast<int>(std::lround(a_f * 255.0f)));
                 } else {
-                    // Composite strictly in linear light so foreground/background hair transitions never darken or glow
+                    // Composite strictly in linear light with smooth background feathering & hair edge decontamination
                     const int p4 = x * 4;
-                    const float sr_lin = srgb_lut[src_row[p4]] * vig;
-                    const float sg_lin = srgb_lut[src_row[p4 + 1]] * vig;
-                    const float sb_lin = srgb_lut[src_row[p4 + 2]] * vig;
+                    float sr_lin = srgb_lut[src_row[p4]] * vig;
+                    float sg_lin = srgb_lut[src_row[p4 + 1]] * vig;
+                    float sb_lin = srgb_lut[src_row[p4 + 2]] * vig;
+
+                    // Soft edge decontamination pulls bright wall bleed out of semi-transparent dark hair fringes
+                    if (fg > 0.14f && fg < 0.82f) {
+                        const float bg_l = ar * 0.2126f + ag * 0.7152f + ab * 0.0722f;
+                        const float s_l = sr_lin * 0.2126f + sg_lin * 0.7152f + sb_lin * 0.0722f;
+                        if (bg_l > s_l + 0.12f) {
+                            const float decon = std::min(0.42f, (1.0f - fg) * 0.52f);
+                            sr_lin = std::max(0.0f, sr_lin + (sr_lin - ar) * decon * 0.28f);
+                            sg_lin = std::max(0.0f, sg_lin + (sg_lin - ag) * decon * 0.28f);
+                            sb_lin = std::max(0.0f, sb_lin + (sb_lin - ab) * decon * 0.28f);
+                        }
+                    }
+
                     const float out_r = optica::clamp01(sr_lin + (ar - sr_lin) * bg_mix);
                     const float out_g = optica::clamp01(sg_lin + (ag - sg_lin) * bg_mix);
                     const float out_b = optica::clamp01(sb_lin + (ab - sb_lin) * bg_mix);
@@ -1366,9 +1417,14 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
     bilinear_upscale_mask(mask_ptr, mask_w, mask_h, coarse.data(), w, h);
     env->ReleaseFloatArrayElements(mask_array, mask_ptr, JNI_ABORT);
 
-    const int guide_r = std::clamp(std::min(w, h) / 50, 4, 14);
+    const int guide_r = std::clamp(std::min(w, h) / 48, 4, 14);
     optica_guided_filter(guide.data(), coarse.data(), guided.data(), w, h, guide_r, 0.0009f);
-    refine_alpha_contours_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h, 3);
+    // Use real color-line RGB trimap hair matting on still captures (prevents fluffy hair halos)
+    if (live_overlay_mode == JNI_TRUE) {
+        refine_alpha_contours_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h, 3);
+    } else {
+        refine_portrait_matte_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h);
+    }
 
     std::vector<float> depth_map;
     build_continuous_depth_falloff(refined.data(), w, h, focus_norm_y, depth_map);

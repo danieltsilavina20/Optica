@@ -28,11 +28,13 @@ struct HdrProSession {
 
 inline float hdr_filmic(float x) {
     if (x <= 0.0f) return 0.0f;
-    // C1-smooth white-preserving shoulder: preserves Normal ISP contrast & whites below 0.75 linear,
-    // rolls off extended HDR highlights (>0.75) smoothly with zero dulling or greying.
-    if (x <= 0.75f) return x;
-    const float over = x - 0.75f;
-    return optica::clamp01(0.75f + 0.25f * (1.0f - std::exp(-over / 0.25f)));
+    // Black-point toe anchor kills lifted milky indoor haze while preserving deep shadow detail.
+    const float toe = 1.0f - 0.14f * (1.0f - optica::smoothstep(0.0f, 0.10f, x));
+    const float y = x * toe;
+    // C1-smooth white-preserving rational shoulder starting at 0.62 linear keeps highlight texture.
+    if (y <= 0.62f) return y;
+    const float over = y - 0.62f;
+    return optica::clamp01(0.62f + 0.38f * (over / (over + 0.38f)));
 }
 
 std::pair<int, int> estimate_global_shift(const HdrProFrame& ref, const HdrProFrame& alt) {
@@ -262,16 +264,16 @@ Java_com_example_camera_OpticaNativeEngine_nativePushHdrProFrame(
     return JNI_TRUE;
 }
 
-OPTICA_EXPORT jboolean JNICALL
-Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
+static jboolean execute_hdr_pro_merge_impl(
     JNIEnv* env,
-    jobject,
     jlong handle,
-    jobject outBitmap
+    jobject outBitmap,
+    int mode_tier
 ) {
     auto* sess = reinterpret_cast<HdrProSession*>(handle);
     if (!sess || sess->frames.empty() || !outBitmap) return JNI_FALSE;
 
+    const int tier = std::clamp(mode_tier, 0, 2); // 0=HDR, 1=HDR+, 2=ENHANCED_HDR
     const int w = sess->frames.front().width;
     const int h = sess->frames.front().height;
     const int n = w * h;
@@ -313,7 +315,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
         }
     });
 
-    // GCam HDR+ tile-level local alignment + bilinear shift interpolation + Cauchy/Wiener merge
+    // GCam HDR+ tile-level local alignment + bilinear sub-pixel RGB/luma resampling + Cauchy/Wiener merge
     constexpr int kTileSize = 64;
     const int grid_w = std::max(1, (w + kTileSize - 1) / kTileSize);
     const int grid_h = std::max(1, (h + kTileSize - 1) / kTileSize);
@@ -352,19 +354,36 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
                     const float fdy = (v00.dy * (1.0f - tx) + v10.dy * tx) * (1.0f - ty) +
                         (v01.dy * (1.0f - tx) + v11.dy * tx) * ty;
 
-                    const int sx = x + static_cast<int>(std::lround(fdx));
-                    const int sy = y + static_cast<int>(std::lround(fdy));
-                    if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+                    // Bilinear sub-pixel sampling prevents multi-frame stacking softness on wood/tile/edges
+                    const float fsx = static_cast<float>(x) + fdx;
+                    const float fsy = static_cast<float>(y) + fdy;
+                    if (fsx < 0.0f || fsx >= static_cast<float>(w - 1) ||
+                        fsy < 0.0f || fsy >= static_cast<float>(h - 1)) {
+                        continue;
+                    }
+                    const int sx0 = static_cast<int>(std::floor(fsx));
+                    const int sy0 = static_cast<int>(std::floor(fsy));
+                    const float fx = fsx - static_cast<float>(sx0);
+                    const float fy = fsy - static_cast<float>(sy0);
+                    const float w00 = (1.0f - fx) * (1.0f - fy);
+                    const float w10 = fx * (1.0f - fy);
+                    const float w01 = (1.0f - fx) * fy;
+                    const float w11 = fx * fy;
+
+                    const int i00 = sy0 * w + sx0;
+                    const int i10 = i00 + 1;
+                    const int i01 = i00 + w;
+                    const int i11 = i01 + 1;
 
                     const int ri = r_row + x;
-                    const int ai = sy * w + sx;
-
                     const float rl = ref.luma[ri];
-                    const float al = alt.luma[ai];
+                    const float al = w00 * alt.luma[i00] + w10 * alt.luma[i10] +
+                        w01 * alt.luma[i01] + w11 * alt.luma[i11];
                     const float diff = std::abs(al * srgb_gain - rl);
-                    // GCam Sabre/Wiener Cauchy robustness kernel with shadow-adaptive noise floor
-                    const float noise_floor = std::max(8.0f, 20.0f - 0.045f * rl);
-                    const float sigma = (alt.ev < -0.15f) ? std::max(18.0f, noise_floor) : noise_floor;
+
+                    // Tighter Cauchy ghost/blur rejection keeps micro-texture razor sharp
+                    const float noise_floor = std::max(6.5f, 14.5f - 0.035f * rl);
+                    const float sigma = (alt.ev < -0.15f) ? std::max(14.0f, noise_floor) : noise_floor;
                     const float r_diff = diff / sigma;
                     const float gw = 1.0f / (1.0f + r_diff * r_diff);
 
@@ -377,27 +396,33 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
                         const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
                         const float clip_pull = optica::smoothstep(218.0f, 248.0f, rl);
                         const float g_eff = std::max(gw, clip_pull);
-                        wm = valid_alt * g_eff * (0.08f + 2.25f * optica::smoothstep(192.0f, 248.0f, rl));
+                        wm = valid_alt * g_eff * (0.08f + 2.30f * optica::smoothstep(192.0f, 248.0f, rl));
                     } else if (alt.ev > 0.15f) {
-                        const float valid_alt = 1.0f - optica::smoothstep(230.0f, 248.0f, al);
-                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 152.0f, rl);
-                        wm = valid_alt * gw * (0.14f + 1.45f * shadow_zone) * (0.65f + 0.35f * well_exp);
+                        const float valid_alt = 1.0f - optica::smoothstep(228.0f, 246.0f, al);
+                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 148.0f, rl);
+                        wm = valid_alt * gw * (0.12f + 1.45f * shadow_zone) * (0.65f + 0.35f * well_exp);
                     } else {
                         wm = gw * (0.65f + 0.35f * well_exp);
                     }
 
                     if (wm <= 0.005f) continue;
-                    const uint8_t* ap = alt.rgba.data() + ai * 4;
-                    acc_r[ri] += s2l[ap[0]] * gain * wm;
-                    acc_g[ri] += s2l[ap[1]] * gain * wm;
-                    acc_b[ri] += s2l[ap[2]] * gain * wm;
+                    const uint8_t* p00 = alt.rgba.data() + i00 * 4;
+                    const uint8_t* p10 = alt.rgba.data() + i10 * 4;
+                    const uint8_t* p01 = alt.rgba.data() + i01 * 4;
+                    const uint8_t* p11 = alt.rgba.data() + i11 * 4;
+                    const float ar = w00 * s2l[p00[0]] + w10 * s2l[p10[0]] + w01 * s2l[p01[0]] + w11 * s2l[p11[0]];
+                    const float ag = w00 * s2l[p00[1]] + w10 * s2l[p10[1]] + w01 * s2l[p01[1]] + w11 * s2l[p11[1]];
+                    const float ab = w00 * s2l[p00[2]] + w10 * s2l[p10[2]] + w01 * s2l[p01[2]] + w11 * s2l[p11[2]];
+                    acc_r[ri] += ar * gain * wm;
+                    acc_g[ri] += ag * gain * wm;
+                    acc_b[ri] += ab * gain * wm;
                     acc_w[ri] += wm;
                 }
             }
         });
     }
 
-    // Build linear luminance + downsampled guided local tone base
+    // Build linear luminance + normalize merged RGB
     std::vector<float> lin_luma(n);
     optica::parallel_for(0, n, [&](int i0, int i1) {
         for (int i = i0; i < i1; ++i) {
@@ -408,6 +433,38 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
             lin_luma[i] = 0.2126f * acc_r[i] + 0.7152f * acc_g[i] + 0.0722f * acc_b[i];
         }
     });
+
+    // Gentle neutral-midtone WB nudge calms indoor magenta/pink/green cast on white walls/doors
+    double wb_r_sum = 0.0, wb_g_sum = 0.0, wb_b_sum = 0.0;
+    int wb_cnt = 0;
+    const int wb_step = std::max(4, n / 12000);
+    for (int i = 0; i < n; i += wb_step) {
+        const float lum = lin_luma[i];
+        if (lum < 0.15f || lum > 0.85f) continue;
+        const float r = acc_r[i];
+        const float g = acc_g[i];
+        const float b = acc_b[i];
+        const float hi = std::max(r, std::max(g, b));
+        const float lo = std::min(r, std::min(g, b));
+        if ((hi - lo) / std::max(0.05f, lum) < 0.14f) {
+            wb_r_sum += r;
+            wb_g_sum += g;
+            wb_b_sum += b;
+            wb_cnt++;
+        }
+    }
+    float wb_r = 1.0f, wb_g = 1.0f, wb_b = 1.0f;
+    if (wb_cnt >= 48) {
+        const float avg_r = static_cast<float>(wb_r_sum / wb_cnt);
+        const float avg_g = static_cast<float>(wb_g_sum / wb_cnt);
+        const float avg_b = static_cast<float>(wb_b_sum / wb_cnt);
+        const float avg_m = (avg_r + avg_g + avg_b) / 3.0f;
+        if (avg_m > 0.05f) {
+            wb_r = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_r), 0.95f, 1.05f) - 1.0f) * 0.45f;
+            wb_g = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_g), 0.95f, 1.05f) - 1.0f) * 0.45f;
+            wb_b = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_b), 0.95f, 1.05f) - 1.0f) * 0.45f;
+        }
+    }
 
     const int ds_w = std::max(8, w / 4);
     const int ds_h = std::max(8, h / 4);
@@ -426,8 +483,18 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
         ds_w,
         ds_h,
         std::clamp(std::min(ds_w, ds_h) / 10, 4, 18),
-        0.048f
+        0.044f
     );
+
+    // Distinct 3-tier Leica/GCam HDR progression
+    // 0 = HDR (clean balanced), 1 = HDR+ (richer S-curve & depth), 2 = ENHANCED_HDR (widest latitude & crisp detail)
+    const float ev_open_gain = (tier == 2) ? 1.03f : ((tier == 1) ? 1.015f : 1.00f);
+    const float sh_gain = (tier == 2) ? 0.32f : ((tier == 1) ? 0.25f : 0.18f);
+    const float hi_gain = (tier == 2) ? 0.30f : ((tier == 1) ? 0.24f : 0.18f);
+    const float loc_gain = (tier == 2) ? 0.32f : ((tier == 1) ? 0.24f : 0.18f);
+    const float s_snap = (tier == 2) ? 0.068f : ((tier == 1) ? 0.050f : 0.032f);
+    const float sat_base = (tier == 2) ? 1.11f : ((tier == 1) ? 1.08f : 1.05f);
+    const float sharp_gain = (tier == 2) ? 0.36f : ((tier == 1) ? 0.22f : 0.08f);
 
     void* out_ptr = nullptr;
     if (AndroidBitmap_lockPixels(env, outBitmap, &out_ptr) != ANDROID_BITMAP_RESULT_SUCCESS || !out_ptr) {
@@ -437,6 +504,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
     auto* out_base = static_cast<uint8_t*>(out_ptr);
     const float sx_s = static_cast<float>(ds_w - 1) / std::max(1, w - 1);
     const float sy_s = static_cast<float>(ds_h - 1) / std::max(1, h - 1);
+
+    // Track mapped luma only when dual-scale sharpening pass is active (HDR+ / Enhanced)
+    std::vector<uint8_t> sharp_luma;
+    const bool do_sharpen = (sharp_gain > 0.05f && w >= 12 && h >= 12);
+    if (do_sharpen) {
+        sharp_luma.resize(n);
+    }
 
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
@@ -455,54 +529,133 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
                     (ds_blur[iy1 * ds_w + ix0] * (1.0f - fx) + ds_blur[iy1 * ds_w + ix1] * fx) * fy;
 
                 const int i = y * w + x;
-                const float lum = lin_luma[i];
+                const float r_wb = acc_r[i] * wb_r;
+                const float g_wb = acc_g[i] * wb_g;
+                const float b_wb = acc_b[i] * wb_b;
+                const float lum = std::max(1e-5f, 0.2126f * r_wb + 0.7152f * g_wb + 0.0722f * b_wb);
 
-                // Crisp natural GCam HDR+ response: luminous shadows, white-preserving highlights, rich color
-                const float ev_open_gain = 1.02f;
-                const float black_toe = 1.0f - 0.02f * (1.0f - optica::smoothstep(0.0f, 0.022f, lum));
-                const float sh_z = (1.0f - optica::smoothstep(0.04f, 0.28f, loc)) * optica::smoothstep(0.006f, 0.035f, lum);
-                const float hi_z = optica::smoothstep(0.56f, 1.42f, loc);
-                const float px_hi = 1.0f - 0.05f * optica::smoothstep(0.76f, 1.42f, lum);
+                // Clean black-point anchor + subtle midtone S-curve snap scaled by tier
+                const float black_toe = 1.0f - 0.10f * (1.0f - optica::smoothstep(0.0f, 0.07f, lum));
+                const float s_mid = 1.0f + s_snap * (optica::smoothstep(0.22f, 0.62f, lum) - (1.0f - optica::smoothstep(0.03f, 0.20f, lum)));
+                const float sh_z = (1.0f - optica::smoothstep(0.04f, 0.26f, loc)) * optica::smoothstep(0.012f, 0.055f, lum);
+                const float hi_z = optica::smoothstep(0.52f, 1.40f, loc);
+                const float px_hi = 1.0f - 0.06f * optica::smoothstep(0.68f, 1.36f, lum);
 
-                // Clean edge-aware micro-contrast restores crispness after multi-frame alignment
-                const float detail = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.14f);
-                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) * (1.0f - 0.50f * optica::smoothstep(0.74f, 1.0f, lum));
-                const float local_contrast = 1.0f + (detail - 1.0f) * (0.14f * snr_gate);
+                // Edge-aware local micro-contrast gives real 3D pop on wood, tiles, and fabric
+                const float detail = std::clamp((lum + 0.07f) / (loc + 0.07f), 0.86f, 1.18f);
+                const float snr_gate = optica::smoothstep(0.022f, 0.09f, lum) * (1.0f - 0.45f * optica::smoothstep(0.76f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail - 1.0f) * (loc_gain * snr_gate);
 
-                const float adapted = std::max(1e-5f, lum * ev_open_gain * black_toe * (1.0f + sh_z * 0.28f) * (1.0f - hi_z * 0.20f) * px_hi * local_contrast);
+                const float adapted = std::max(1e-5f, lum * ev_open_gain * black_toe * s_mid * (1.0f + sh_z * sh_gain) * (1.0f - hi_z * hi_gain) * px_hi * local_contrast);
                 const float mapped = hdr_filmic(adapted);
 
-                const float vig_lum = mapped;
+                const float ls = mapped / lum;
+                float rr = r_wb * ls;
+                float gg = g_wb * ls;
+                float bb = b_wb * ls;
 
-                const float ls = vig_lum / std::max(1e-5f, lum);
-                float rr = acc_r[i] * ls;
-                float gg = acc_g[i] * ls;
-                float bb = acc_b[i] * ls;
+                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, mapped);
+                const float sh_desat = 0.94f + 0.06f * optica::smoothstep(0.02f, 0.14f, mapped);
+                const float sat = sat_base * hi_desat * sh_desat;
 
-                const float anchor_lum = vig_lum;
-                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, vig_lum);
-                const float sh_desat = 0.95f + 0.05f * optica::smoothstep(0.015f, 0.12f, vig_lum);
-                const float sat = 1.07f * hi_desat * sh_desat;
+                rr = optica::clamp01(mapped + (rr - mapped) * sat);
+                gg = optica::clamp01(mapped + (gg - mapped) * sat);
+                bb = optica::clamp01(mapped + (bb - mapped) * sat);
 
-                const float warm_mask = optica::smoothstep(0.16f, 0.38f, vig_lum) * (1.0f - optica::smoothstep(0.64f, 0.88f, vig_lum));
-                rr *= (1.0f + 0.008f * warm_mask);
-                bb *= (1.0f - 0.008f * warm_mask);
-
-                rr = optica::clamp01(anchor_lum + (rr - anchor_lum) * sat);
-                gg = optica::clamp01(anchor_lum + (gg - anchor_lum) * sat);
-                bb = optica::clamp01(anchor_lum + (bb - anchor_lum) * sat);
-
+                const uint8_t sr = l2s[std::clamp(static_cast<int>(rr * 4095.0f + 0.5f), 0, 4095)];
+                const uint8_t sg = l2s[std::clamp(static_cast<int>(gg * 4095.0f + 0.5f), 0, 4095)];
+                const uint8_t sb = l2s[std::clamp(static_cast<int>(bb * 4095.0f + 0.5f), 0, 4095)];
                 uint8_t* p = out_row + x * 4;
-                p[0] = l2s[std::clamp(static_cast<int>(rr * 4095.0f + 0.5f), 0, 4095)];
-                p[1] = l2s[std::clamp(static_cast<int>(gg * 4095.0f + 0.5f), 0, 4095)];
-                p[2] = l2s[std::clamp(static_cast<int>(bb * 4095.0f + 0.5f), 0, 4095)];
+                p[0] = sr;
+                p[1] = sg;
+                p[2] = sb;
                 p[3] = 255;
+                if (do_sharpen) {
+                    sharp_luma[i] = static_cast<uint8_t>((77 * sr + 150 * sg + 29 * sb) >> 8);
+                }
             }
         }
     });
 
+    // Noise-cored overshoot-clamped dual-scale luma sharpening pass (makes Enhanced visibly crisper than HDR)
+    if (do_sharpen) {
+        std::vector<int8_t> deltas(n, 0);
+        optica::parallel_for(2, h - 2, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                const uint8_t* l0 = sharp_luma.data() + (y - 2) * w;
+                const uint8_t* l1 = sharp_luma.data() + (y - 1) * w;
+                const uint8_t* l2 = sharp_luma.data() + y * w;
+                const uint8_t* l3 = sharp_luma.data() + (y + 1) * w;
+                const uint8_t* l4 = sharp_luma.data() + (y + 2) * w;
+                int8_t* drow = deltas.data() + y * w;
+                for (int x = 2; x < w - 2; ++x) {
+                    const float lc = static_cast<float>(l2[x]);
+                    const float l_l = static_cast<float>(l2[x - 1]);
+                    const float l_r = static_cast<float>(l2[x + 1]);
+                    const float l_u = static_cast<float>(l1[x]);
+                    const float l_d = static_cast<float>(l3[x]);
+                    const float avg1 = 0.25f * (l_l + l_r + l_u + l_d);
+                    const float avg2 = 0.25f * (
+                        static_cast<float>(l2[x - 2]) + static_cast<float>(l2[x + 2]) +
+                        static_cast<float>(l0[x]) + static_cast<float>(l4[x])
+                    );
+                    const float hf1 = lc - avg1;
+                    const float hf2 = lc - avg2;
+                    const float edge = std::max(std::abs(hf1), std::abs(hf2));
+                    const float coring = (lc < 42.0f) ? 6.0f : ((lc < 100.0f) ? 3.8f : 2.6f);
+                    if (edge <= coring) continue;
+
+                    const float mask = std::clamp((edge - coring) / 14.0f, 0.0f, 1.0f);
+                    const float hi_guard = 1.0f - 0.45f * optica::smoothstep(192.0f, 246.0f, lc);
+                    const float local_min = std::min(lc, std::min(std::min(l_l, l_r), std::min(l_u, l_d))) - 2.0f;
+                    const float local_max = std::max(lc, std::max(std::max(l_l, l_r), std::max(l_u, l_d))) + 2.0f;
+                    float target = lc + (hf1 * 0.72f + hf2 * 0.34f) * sharp_gain * mask * hi_guard;
+                    target = std::clamp(target, local_min, local_max);
+                    const int d = std::clamp(static_cast<int>(std::lround(target - lc)), -12, 12);
+                    drow[x] = static_cast<int8_t>(d);
+                }
+            }
+        });
+
+        optica::parallel_for(2, h - 2, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                uint8_t* out_row = out_base + y * out_stride;
+                const int8_t* drow = deltas.data() + y * w;
+                for (int x = 2; x < w - 2; ++x) {
+                    const int d = drow[x];
+                    if (d == 0) continue;
+                    uint8_t* p = out_row + x * 4;
+                    p[0] = static_cast<uint8_t>(std::clamp(static_cast<int>(p[0]) + d, 0, 255));
+                    p[1] = static_cast<uint8_t>(std::clamp(static_cast<int>(p[1]) + d, 0, 255));
+                    p[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(p[2]) + d, 0, 255));
+                }
+            }
+        });
+    }
+
     AndroidBitmap_unlockPixels(env, outBitmap);
     return JNI_TRUE;
+}
+
+OPTICA_EXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMergeWithMode(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jobject outBitmap,
+    jint modeTier
+) {
+    return execute_hdr_pro_merge_impl(env, handle, outBitmap, static_cast<int>(modeTier));
+}
+
+OPTICA_EXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
+    JNIEnv* env,
+    jobject,
+    jlong handle,
+    jobject outBitmap
+) {
+    return execute_hdr_pro_merge_impl(env, handle, outBitmap, 1);
 }
 
 OPTICA_EXPORT void JNICALL

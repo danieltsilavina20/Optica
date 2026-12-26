@@ -256,11 +256,11 @@ object StillBokehGLRenderer {
             if (isoProg == 0 || downProg == 0 || fillProg == 0 || discProg == 0 || compProg == 0) return null
 
             val normAp = 1f - ((apertureFStop.coerceIn(1.4f, 8.0f) - 1.4f) / 6.6f)
-            val curvedAp = normAp.pow(1.05f)
-            val dofScale = (focusDistanceGain.coerceIn(0.75f, 1.32f) * lensProfile.bokehScale).coerceIn(0.72f, 1.50f)
-            val discRadiusPx = ((2.6f + curvedAp * 26.0f) * (bw / 768f).coerceIn(0.75f, 1.80f) * dofScale).coerceIn(2.0f, 48f)
-            val bloomGain = if (apertureFStop <= 4.5f) 2.35f * (0.35f + 0.65f * curvedAp) else 0.35f
-            val strength = (0.24f + 0.76f * (normAp * normAp * 0.32f + normAp * 0.68f)).coerceIn(0.22f, 1.0f)
+            val curvedAp = normAp.pow(1.08f)
+            val dofScale = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.65f, 1.42f)
+            val discRadiusPx = ((2.0f + curvedAp * 19.5f) * (bw / 768f).coerceIn(0.75f, 1.65f) * dofScale).coerceIn(1.8f, 38f)
+            val bloomGain = if (apertureFStop <= 4.5f) 2.10f * (0.35f + 0.65f * curvedAp) else 0.30f
+            val strength = (0.18f + 0.72f * (normAp * normAp * 0.35f + normAp * 0.65f)).coerceIn(0.14f, 0.90f)
 
             // Pass 1: Premultiplied soft background isolation (rgb * bgW, bgW) — zero sparse ring artifacts
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgIsoFbo.fboId)
@@ -514,8 +514,8 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture(uSharpTex, vUv).rgb;
             float fg0 = texture(uMaskTex, vUv).r;
-            // Smooth feathered background weight prevents hard contour cutout rings
-            float bgW = 1.0 - smoothstep(0.08, 0.72, fg0);
+            // Conservative feathered weight protects fluffy hair wisps from leaking into background fill
+            float bgW = 1.0 - smoothstep(0.14, 0.68, fg0);
             fragColor = vec4(c0 * bgW, bgW);
         }
     """
@@ -529,7 +529,7 @@ object StillBokehGLRenderer {
         void main() {
             vec3 c0 = texture2D(uSharpTex, vUv).rgb;
             float fg0 = texture2D(uMaskTex, vUv).r;
-            float bgW = 1.0 - smoothstep(0.08, 0.72, fg0);
+            float bgW = 1.0 - smoothstep(0.14, 0.68, fg0);
             gl_FragColor = vec4(c0 * bgW, bgW);
         }
     """
@@ -654,11 +654,11 @@ object StillBokehGLRenderer {
                 vec2 suv = clamp(vUv + shaped * uTexelRadius, vec2(0.001), vec2(0.999));
                 vec3 lin = toLinear(texture(uBgTex, suv).rgb);
                 float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                // Authentic optical specular expansion: bright highlights blossom into luminous circular discs
-                float hi = max(lum - 0.40, 0.0);
-                float specBoost = (hi > 0.0) ? (1.0 + pow(hi / 0.60, 1.32) * uBloomGain) : 1.0;
-                // Subtle Leica spherical-aberration disc rim creates crisp circular bokeh edges (no icy haze)
-                float rimW = 0.80 + 0.44 * smoothstep(0.60, 0.96, rNorm);
+                // Specular highlight lift strictly gated above 0.58 linear so matte white walls stay clean
+                float hi = max(lum - 0.58, 0.0);
+                float specBoost = (hi > 0.0) ? (1.0 + pow(hi / 0.42, 1.65) * uBloomGain) : 1.0;
+                // Creamy Leica Summilux disc profile: soft luminous rim, feathered outer edge (no harsh onion ring)
+                float rimW = (0.94 + 0.12 * smoothstep(0.62, 0.88, rNorm)) * (1.0 - 0.18 * smoothstep(0.90, 1.02, rNorm));
                 float sampleW = rimW * specBoost;
                 sumLin += lin * sampleW;
                 sumW += rimW;
@@ -703,9 +703,9 @@ object StillBokehGLRenderer {
                 vec2 suv = clamp(vUv + shaped * uTexelRadius, vec2(0.001), vec2(0.999));
                 vec3 lin = toLinear(texture2D(uBgTex, suv).rgb);
                 float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                float hi = max(lum - 0.40, 0.0);
-                float specBoost = (hi > 0.0) ? (1.0 + pow(hi / 0.60, 1.32) * uBloomGain) : 1.0;
-                float rimW = 0.80 + 0.44 * smoothstep(0.60, 0.96, rNorm);
+                float hi = max(lum - 0.58, 0.0);
+                float specBoost = (hi > 0.0) ? (1.0 + pow(hi / 0.42, 1.65) * uBloomGain) : 1.0;
+                float rimW = (0.94 + 0.12 * smoothstep(0.62, 0.88, rNorm)) * (1.0 - 0.18 * smoothstep(0.90, 1.02, rNorm));
                 float sampleW = rimW * specBoost;
                 sumLin += lin * sampleW;
                 sumW += rimW;
@@ -739,11 +739,11 @@ object StillBokehGLRenderer {
             vec3 sharp = texture(uSharpTex, vUv).rgb;
             vec2 mask = texture(uMaskTex, vUv).rg;
 
-            // Single smooth optical feather transition — zero hard sticker edge, zero core sharpening seam
-            float bgMix = 1.0 - smoothstep(0.04, 0.96, mask.r);
-            float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
-            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.90 + focusDist * 0.14, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uStrength, 0.0, 1.0);
+            // Smooth optical feather transition honoring grounded floor-plane depth falloff
+            float bgMix = 1.0 - smoothstep(0.06, 0.96, mask.r);
+            float focusDist = smoothstep(0.0, 0.72, length((vUv - uFocusUv) * vec2(uAspect * 0.64, 0.80)));
+            float depthRamp = clamp(mix(uBgFloor * 0.45, 1.0, mask.g) + focusDist * 0.08, 0.0, 1.0);
+            float coc = clamp(bgMix * smoothstep(0.03, 0.96, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
             vec3 outLin;
@@ -787,10 +787,10 @@ object StillBokehGLRenderer {
             vec3 sharp = texture2D(uSharpTex, vUv).rgb;
             vec2 mask = texture2D(uMaskTex, vUv).rg;
 
-            float bgMix = 1.0 - smoothstep(0.04, 0.96, mask.r);
-            float focusDist = smoothstep(0.0, 0.65, length((vUv - uFocusUv) * vec2(uAspect * 0.68, 0.85)));
-            float depthRamp = clamp(max(mask.g, uBgFloor) * 0.90 + focusDist * 0.14, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uStrength, 0.0, 1.0);
+            float bgMix = 1.0 - smoothstep(0.06, 0.96, mask.r);
+            float focusDist = smoothstep(0.0, 0.72, length((vUv - uFocusUv) * vec2(uAspect * 0.64, 0.80)));
+            float depthRamp = clamp(mix(uBgFloor * 0.45, 1.0, mask.g) + focusDist * 0.08, 0.0, 1.0);
+            float coc = clamp(bgMix * smoothstep(0.03, 0.96, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
             vec3 outLin;

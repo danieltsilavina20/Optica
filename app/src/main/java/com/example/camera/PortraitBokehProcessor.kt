@@ -62,38 +62,38 @@ enum class PortraitOpticalLens(
     MAIN_27MM(
         lensId = "0",
         focalEqMm = 27f,
-        bokehScale = 1.12f,
-        bgFloor = 0.46f,
-        vignetteStrength = 0.055f,
-        edgeFeatherLo = 0.08f,
-        edgeFeatherHi = 0.92f,
+        bokehScale = 0.88f,
+        bgFloor = 0.16f,
+        vignetteStrength = 0.042f,
+        edgeFeatherLo = 0.06f,
+        edgeFeatherHi = 0.94f,
     ),
     TELE_50MM(
         lensId = "2",
         focalEqMm = 50f,
-        bokehScale = 1.32f,
-        bgFloor = 0.56f,
-        vignetteStrength = 0.072f,
-        edgeFeatherLo = 0.08f,
-        edgeFeatherHi = 0.92f,
+        bokehScale = 1.12f,
+        bgFloor = 0.24f,
+        vignetteStrength = 0.056f,
+        edgeFeatherLo = 0.06f,
+        edgeFeatherHi = 0.94f,
     ),
     FRONT_SELFIE(
         lensId = "1",
         focalEqMm = 26f,
-        bokehScale = 0.96f,
-        bgFloor = 0.40f,
-        vignetteStrength = 0.045f,
-        edgeFeatherLo = 0.06f,
-        edgeFeatherHi = 0.94f,
+        bokehScale = 0.84f,
+        bgFloor = 0.14f,
+        vignetteStrength = 0.036f,
+        edgeFeatherLo = 0.05f,
+        edgeFeatherHi = 0.95f,
     ),
     AI_OBJECT(
         lensId = "ai",
         focalEqMm = 35f,
-        bokehScale = 1.14f,
-        bgFloor = 0.44f,
-        vignetteStrength = 0.050f,
-        edgeFeatherLo = 0.10f,
-        edgeFeatherHi = 0.90f,
+        bokehScale = 0.94f,
+        bgFloor = 0.16f,
+        vignetteStrength = 0.040f,
+        edgeFeatherLo = 0.08f,
+        edgeFeatherHi = 0.92f,
     );
 
     companion object {
@@ -1423,8 +1423,34 @@ class PortraitBokehProcessor(
         focusNormY: Float,
     ): FloatArray {
         val n = w * h
-        val maxDist = (min(w, h) * 0.22f).coerceAtLeast(16f)
-        val dist = FloatArray(n) { i -> if (alpha[i] >= 0.48f) 0f else maxDist }
+        val maxDist = (min(w, h) * 0.24f).coerceAtLeast(16f)
+        val dist = FloatArray(n) { i -> if (alpha[i] >= 0.50f) 0f else maxDist }
+
+        // Estimate vertical subject contact band (feet/base of seated subject) for true ground-plane falloff
+        val rowCounts = IntArray(h)
+        var totalFg = 0
+        for (y in 0 until h) {
+            val row = y * w
+            var c = 0
+            for (x in 0 until w) {
+                if (alpha[row + x] >= 0.65f) c++
+            }
+            rowCounts[y] = c
+            totalFg += c
+        }
+        var subjBottomNorm = focusNormY.coerceIn(0.45f, 0.85f)
+        if (totalFg > 32) {
+            val target95 = (totalFg * 0.95f).toInt()
+            var acc = 0
+            for (y in 0 until h) {
+                acc += rowCounts[y]
+                if (acc >= target95) {
+                    subjBottomNorm = (y.toFloat() / h.coerceAtLeast(1)).coerceIn(0.38f, 0.95f)
+                    break
+                }
+            }
+        }
+        val focalPlaneY = maxOf(focusNormY, subjBottomNorm * 0.72f).coerceIn(0.35f, 0.82f)
 
         for (y in 0 until h) {
             val row = y * w
@@ -1451,13 +1477,28 @@ class PortraitBokehProcessor(
             }
         }
 
-        return FloatArray(n) { i ->
+        val raw = FloatArray(n) { i ->
             val yNorm = (i / w).toFloat() / h.coerceAtLeast(1)
-            val contourFactor = smoothStep(maxDist * 0.02f, maxDist * 0.85f, dist[i])
-            val separatedFloor = 0.34f + 0.66f * contourFactor
-            val groundBias = (1f - (yNorm - focusNormY).coerceIn(0f, 0.65f) * 0.28f).coerceIn(0.72f, 1f)
-            (separatedFloor * groundBias).coerceIn(0f, 1f)
+            val contourFactor = smoothStep(maxDist * 0.02f, maxDist * 0.78f, dist[i])
+            val separatedFloor = 0.16f + 0.84f * contourFactor
+
+            // Real perspective falloff:
+            // - Around subject contact plane on floor -> keeps floor tiles grounded
+            // - Near foreground below contact band -> gentle near-field bokeh (<= 0.68)
+            // - Upper walls & ceiling -> smoothly ramps to 1.0 full optical CoC
+            val vertWeight = if (yNorm <= focalPlaneY) {
+                val t = ((focalPlaneY - yNorm) / focalPlaneY.coerceAtLeast(0.18f)).coerceIn(0f, 1f)
+                0.42f + 0.58f * smoothStep(0f, 0.78f, t)
+            } else {
+                val below = ((yNorm - focalPlaneY) / (1f - focalPlaneY).coerceAtLeast(0.18f)).coerceIn(0f, 1f)
+                val groundSharp = 1f - 0.56f * (1f - smoothStep(0.08f, 0.85f, below))
+                val nearFg = 0.68f * smoothStep(0.28f, 0.96f, below)
+                maxOf(groundSharp * 0.62f, nearFg).coerceIn(0.22f, 0.68f)
+            }
+            (separatedFloor * vertWeight).coerceIn(0f, 1f)
         }
+        val smoothRad = (min(w, h) / 42).coerceIn(3, 9)
+        return boxMean(raw, w, h, smoothRad)
     }
 
     /**

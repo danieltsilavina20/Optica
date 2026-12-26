@@ -1,0 +1,248 @@
+====================================================
+OPTICA - RAPPORT DIAGNOSTIC CAMERA2 (TUCANA STEP 1)
+====================================================
+Package      : org.lineageos.aperture.dev
+Device       : Xiaomi Mi Note 10 (tucana / sm6150)
+Android      : 17 (SDK 37)
+Build ID     : CP2A.260605.016
+Total IDs    : 15 (6 avec aperçu)
+CamX Privilege: Espace utilisateur
+CamX SAT IDs  : CamX SAT 6,8,10,11 (PrivApp requis)
+Dual Bokeh ID : CamX Bokeh 7,9 + Optique
+Concurrent    : Non exposé (handover rapide)
+
+--- RESUME DES TESTS PAR ID ---
+[ID 0 ] Principal 108/27MP     | Erreur HAL  | Apercu=true | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+       -> Erreur: Erreur CameraDevice (2): Limite matérielle atteinte
+[ID 1 ] Frontale 32MP          | Non testé   | Apercu=true | Role=- | LType=- | 3,85mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3280×2464 | YUV=3280×2464
+[ID 2 ] Téléobjectif 2x        | Non testé   | Apercu=true | Role=- | LType=- | 8,16mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 3 ] Ultra Grand-Angle      | Non testé   | Apercu=true | Role=- | LType=- | 2,35mm f/2,20 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 4 ] Macro 2MP              | Non testé   | Apercu=true | Role=- | LType=- | 1,94mm f/2,40 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=1600×1200 | YUV=1600×1200
+[ID 5 ] Téléobjectif 5x OIS    | Non testé   | Apercu=true | Role=- | LType=- | 8,74mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3264×2448 | YUV=3264×2448
+[ID 6 ] Logique SAT #6         | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 7 ] Dual Bokeh #7          | Non testé   | Apercu=false | Role=- | LType=- | 8,16mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 8 ] Logique SAT #8         | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 9 ] Dual Bokeh #9          | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 10] Logique SAT #10        | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 11] Logique SAT #11        | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 12] Spéciale Type6 #12     | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 13] Frontale Type6 #13     | Non testé   | Apercu=false | Role=- | LType=- | 3,85mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3280×2464 | YUV=3280×2464
+[ID 14] Spéciale Type6 #14     | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+
+--- DETAILS TECHNIQUES DES CAPTEURS ---
+Camera ID 0 (Principal 108/27MP — s5khmx_tucana • OIS f/1.69)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 1 (Frontale 32MP — s5kgd1_tucana • Active 3280×2464)
+  ActiveArray : 3280x2464 (8,1 MP)
+  MinFocusDist: 0.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  YUV Sizes   : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  RAW Sizes   : 3280×2464
+  RAW10 Sizes : 3280×2464
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 2 (Téléobjectif 2x — s5k2l7 • 12MP Portrait 8.16mm)
+  ActiveArray : 4032x3024 (12,2 MP)
+  MinFocusDist: 3.3333333 dioptres | OIS=false | ZslCtrl=true | RAW=false
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 4032×3024
+  RAW10 Sizes : 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 3 (Ultra Grand-Angle — imx350_tucana • 20MP 2.35mm)
+  ActiveArray : 5184x3880 (20,1 MP)
+  MinFocusDist: 66.666664 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, HFR_VIDEO, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 5184×3880
+  RAW10 Sizes : 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 4 (Macro 2MP — ov02a10_tucana • 1.94mm AF proche)
+  ActiveArray : 1600x1200 (1,9 MP)
+  MinFocusDist: 50.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 1600×1200, 1440×1080, 1280×960, 1560×720, 1440×720, 1280×720, 800×600, 720×480
+  YUV Sizes   : 1600×1200, 1440×1080, 1280×960, 1560×720, 1440×720, 1280×720, 800×600, 720×480
+  RAW Sizes   : 1600×1200
+  RAW10 Sizes : 1600×1200
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 5 (Téléobjectif 5x OIS — ov08a10_tucana • 8MP OIS 8.74mm)
+  ActiveArray : 3264x2448 (8,0 MP)
+  MinFocusDist: 2.0 dioptres | OIS=true | ZslCtrl=true | RAW=false
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080, 1920×1080
+  YUV Sizes   : 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080, 1920×1080
+  RAW Sizes   : 3264×2448
+  RAW10 Sizes : 3264×2448
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 6 (Logique SAT #6 — CamX role 60 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 4032×3024
+  RAW10 Sizes : 6016×4512, 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 7 (Dual Bokeh #7 — CamX role 61 • Dual Bokeh logique (MIUI))
+  ActiveArray : 4032x3024 (12,2 MP)
+  MinFocusDist: 3.3333333 dioptres | OIS=false | ZslCtrl=true | RAW=false
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 4032×3024
+  RAW10 Sizes : 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 8 (Logique SAT #8 — CamX role 62 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880
+  RAW10 Sizes : 6016×4512, 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 9 (Dual Bokeh #9 — CamX role 63 • Dual Bokeh logique (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 10 (Logique SAT #10 — CamX role 120 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880, 4032×3024
+  RAW10 Sizes : 6016×4512, 5184×3880, 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 11 (Logique SAT #11 — CamX role 180 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880, 4032×3024, 3264×2448
+  RAW10 Sizes : 6016×4512, 5184×3880, 4032×3024, 3264×2448
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 12 (Spéciale Type6 #12 — CamX role 100 • logical_camera_type=6)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 13 (Frontale Type6 #13 — CamX role 101 • logical_camera_type=6)
+  ActiveArray : 3280x2464 (8,1 MP)
+  MinFocusDist: 0.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  YUV Sizes   : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  RAW Sizes   : 3280×2464
+  RAW10 Sizes : 3280×2464
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 14 (Spéciale Type6 #14 — CamX role 102 • logical_camera_type=6)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880
+  RAW10 Sizes : 6016×4512, 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+--- JOURNAL D'EXECUTION (20 entrees) ---
+20:41:05.748 [INFO] [ID:0] Détecté (public): Principal 108/27MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:05.883 [INFO] [ID:1] Détecté (public): Frontale 32MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3280×2464, Flash=false, RAW=3280×2464]
+20:41:05.978 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Photo]…
+20:41:06.026 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+20:41:09.040 [ERROR] [ID:0] CameraDevice.onError(2): Limite matérielle atteinte
+20:41:09.041 [ERROR] [ID:0] IllegalStateException: Erreur CameraDevice (2): Limite matérielle atteinte
+20:41:06.095 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=4032×3024]
+20:41:09.077 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=5184×3880]
+20:41:09.097 [INFO] [ID:4] Détecté (public): Macro 2MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=1600×1200, Flash=true, RAW=1600×1200]
+20:41:09.118 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3264×2448, Flash=true, RAW=3264×2448]
+20:41:09.138 [INFO] [ID:6] Détecté (public): Logique SAT #6 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.157 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=4032×3024]
+20:41:09.178 [INFO] [ID:8] Détecté (public): Logique SAT #8 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.198 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.218 [INFO] [ID:10] Détecté (public): Logique SAT #10 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.238 [INFO] [ID:11] Détecté (public): Logique SAT #11 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.258 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.276 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=3280×2464, Flash=false, RAW=3280×2464]
+20:41:09.295 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+20:41:09.296 [SUCCESS] [ID:-] 15 IDs inventoriés (4 auxiliaires aperçu).

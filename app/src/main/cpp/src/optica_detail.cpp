@@ -253,13 +253,14 @@ void build_local_luma_map_ds4(
     });
 }
 
-// C1-smooth white-preserving shoulder: preserves Normal ISP contrast & whites below 0.75 linear,
-// rolls off extended HDR highlights (>0.75) smoothly with zero dulling or greying.
+// Black-point toe anchor + C1-smooth white-preserving rational shoulder at 0.62 linear.
 inline float hdr_filmic_tonemap(float x) {
     if (x <= 0.0f) return 0.0f;
-    if (x <= 0.75f) return x;
-    const float over = x - 0.75f;
-    return optica::clamp01(0.75f + 0.25f * (1.0f - std::exp(-over / 0.25f)));
+    const float toe = 1.0f - 0.14f * (1.0f - optica::smoothstep(0.0f, 0.10f, x));
+    const float y = x * toe;
+    if (y <= 0.62f) return y;
+    const float over = y - 0.62f;
+    return optica::clamp01(0.62f + 0.38f * (over / (over + 0.38f)));
 }
 
 void tone_map_linear_hdr_rgba(
@@ -279,74 +280,98 @@ void tone_map_linear_hdr_rgba(
         }
     });
 
+    // Gentle neutral-midtone WB nudge calms slight indoor magenta/pink/green casts without altering wood or skin
+    double wb_r_sum = 0.0, wb_g_sum = 0.0, wb_b_sum = 0.0;
+    int wb_cnt = 0;
+    const int wb_step = std::max(4, n / 12000);
+    for (int i = 0; i < n; i += wb_step) {
+        const float lum = lin_luma[i];
+        if (lum < 0.15f || lum > 0.85f) continue;
+        const int p = i * 3;
+        const float r = lin_rgb[p];
+        const float g = lin_rgb[p + 1];
+        const float b = lin_rgb[p + 2];
+        const float hi = std::max(r, std::max(g, b));
+        const float lo = std::min(r, std::min(g, b));
+        if ((hi - lo) / std::max(0.05f, lum) < 0.14f) {
+            wb_r_sum += r;
+            wb_g_sum += g;
+            wb_b_sum += b;
+            wb_cnt++;
+        }
+    }
+    float wb_r = 1.0f, wb_g = 1.0f, wb_b = 1.0f;
+    if (wb_cnt >= 48) {
+        const float avg_r = static_cast<float>(wb_r_sum / wb_cnt);
+        const float avg_g = static_cast<float>(wb_g_sum / wb_cnt);
+        const float avg_b = static_cast<float>(wb_b_sum / wb_cnt);
+        const float avg_m = (avg_r + avg_g + avg_b) / 3.0f;
+        if (avg_m > 0.05f) {
+            wb_r = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_r), 0.95f, 1.05f) - 1.0f) * 0.45f;
+            wb_g = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_g), 0.95f, 1.05f) - 1.0f) * 0.45f;
+            wb_b = 1.0f + (std::clamp(avg_m / std::max(0.05f, avg_b), 0.95f, 1.05f) - 1.0f) * 0.45f;
+        }
+    }
+
     std::vector<float> local_luma;
     build_local_luma_map_ds4(lin_luma.data(), width, height, local_luma);
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    const float ev_open_gain = is_multi_frame ? 1.02f : 1.01f;
-    const float shadow_lift_gain = is_multi_frame ? 0.26f : 0.20f;
-    const float highlight_pull_gain = is_multi_frame ? 0.20f : 0.16f;
-    const float inv_hw = 1.0f / std::max(1.0f, width * 0.5f);
-    const float inv_hh = 1.0f / std::max(1.0f, height * 0.5f);
+    const float ev_open_gain = is_multi_frame ? 1.02f : 1.00f;
+    const float shadow_lift_gain = is_multi_frame ? 0.22f : 0.16f;
+    const float highlight_pull_gain = is_multi_frame ? 0.22f : 0.18f;
+    const float local_gain = is_multi_frame ? 0.22f : 0.18f;
+    const float sat_base = is_multi_frame ? 1.07f : 1.05f;
 
     optica::parallel_for(0, height, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             uint8_t* dst = out_rgba + y * out_stride_bytes;
-            const float ny = (static_cast<float>(y) - height * 0.5f) * inv_hh;
-            const float ny2 = ny * ny;
             for (int x = 0; x < width; ++x) {
                 const int i = y * width + x;
                 const int p3 = i * 3;
                 const int p4 = x * 4;
 
-                const float r = lin_rgb[p3];
-                const float g = lin_rgb[p3 + 1];
-                const float b = lin_rgb[p3 + 2];
-                const float lum = lin_luma[i];
+                const float r = lin_rgb[p3] * wb_r;
+                const float g = lin_rgb[p3 + 1] * wb_g;
+                const float b = lin_rgb[p3 + 2] * wb_b;
+                const float lum = std::max(1e-5f, 0.2126f * r + 0.7152f * g + 0.0722f * b);
                 const float loc = local_luma[i];
 
-                // Gentle black anchor prevents hazy shadows without crushing dark detail
-                const float black_toe = 1.0f - 0.03f * (1.0f - optica::smoothstep(0.0f, 0.025f, lum));
+                // Clean black-point anchor + subtle midtone S-curve snap for dimensional depth
+                const float black_toe = 1.0f - 0.10f * (1.0f - optica::smoothstep(0.0f, 0.07f, lum));
+                const float s_mid = 1.0f + 0.045f * (optica::smoothstep(0.22f, 0.62f, lum) - (1.0f - optica::smoothstep(0.03f, 0.20f, lum)));
 
-                // Open luminous GCam backlit shadow recovery
-                const float shadow_zone = (1.0f - optica::smoothstep(0.04f, 0.28f, loc)) *
-                    optica::smoothstep(0.006f, 0.035f, lum);
+                // Controlled shadow recovery avoids grey indoor haze
+                const float shadow_zone = (1.0f - optica::smoothstep(0.04f, 0.26f, loc)) *
+                    optica::smoothstep(0.012f, 0.055f, lum);
                 const float shadow_mult = 1.0f + shadow_zone * shadow_lift_gain;
 
-                // Silky GCam highlight roll-off (preserves clouds, windows, bright skin)
-                const float hi_zone = optica::smoothstep(0.50f, 1.38f, loc);
+                // Silky highlight roll-off preserves bright walls, windows, and skin
+                const float hi_zone = optica::smoothstep(0.52f, 1.38f, loc);
                 const float hi_mult = 1.0f - hi_zone * highlight_pull_gain;
-                const float px_hi = 1.0f - 0.07f * optica::smoothstep(0.68f, 1.32f, lum);
+                const float px_hi = 1.0f - 0.07f * optica::smoothstep(0.66f, 1.32f, lum);
 
-                // Clean edge-aware local micro-contrast restores crispness
-                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.14f);
-                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) *
-                    (1.0f - 0.50f * optica::smoothstep(0.74f, 1.0f, lum));
-                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * ((is_multi_frame ? 0.13f : 0.11f) * snr_gate);
+                // Crisp edge-aware local micro-contrast
+                const float detail_ratio = std::clamp((lum + 0.07f) / (loc + 0.07f), 0.86f, 1.18f);
+                const float snr_gate = optica::smoothstep(0.022f, 0.09f, lum) *
+                    (1.0f - 0.45f * optica::smoothstep(0.76f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * (local_gain * snr_gate);
 
-                const float adapted_lum = std::max(1e-5f, lum * ev_open_gain * black_toe * shadow_mult * hi_mult * px_hi * local_contrast);
+                const float adapted_lum = std::max(1e-5f, lum * ev_open_gain * black_toe * s_mid * shadow_mult * hi_mult * px_hi * local_contrast);
                 const float mapped_lum = hdr_filmic_tonemap(adapted_lum);
 
-                const float vig_lum = mapped_lum;
-
-                const float lum_scale = vig_lum / std::max(1e-5f, lum);
+                const float lum_scale = mapped_lum / lum;
                 float out_r = r * lum_scale;
                 float out_g = g * lum_scale;
                 float out_b = b * lum_scale;
 
-                const float anchor_lum = vig_lum;
-                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, vig_lum);
-                const float sh_desat = 0.95f + 0.05f * optica::smoothstep(0.015f, 0.12f, vig_lum);
-                const float sat_gain = (is_multi_frame ? 1.07f : 1.05f) * hi_desat * sh_desat;
+                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, mapped_lum);
+                const float sh_desat = 0.94f + 0.06f * optica::smoothstep(0.02f, 0.14f, mapped_lum);
+                const float sat_gain = sat_base * hi_desat * sh_desat;
 
-                const float warm_mask = optica::smoothstep(0.16f, 0.38f, vig_lum) *
-                    (1.0f - optica::smoothstep(0.64f, 0.88f, vig_lum));
-                out_r *= (1.0f + 0.008f * warm_mask);
-                out_b *= (1.0f - 0.008f * warm_mask);
-
-                out_r = optica::clamp01(anchor_lum + (out_r - anchor_lum) * sat_gain);
-                out_g = optica::clamp01(anchor_lum + (out_g - anchor_lum) * sat_gain);
-                out_b = optica::clamp01(anchor_lum + (out_b - anchor_lum) * sat_gain);
+                out_r = optica::clamp01(mapped_lum + (out_r - mapped_lum) * sat_gain);
+                out_g = optica::clamp01(mapped_lum + (out_g - mapped_lum) * sat_gain);
+                out_b = optica::clamp01(mapped_lum + (out_b - mapped_lum) * sat_gain);
 
                 dst[p4] = linear_to_srgb_u8(l2s, out_r);
                 dst[p4 + 1] = linear_to_srgb_u8(l2s, out_g);

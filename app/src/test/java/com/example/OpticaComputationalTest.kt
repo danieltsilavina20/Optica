@@ -104,6 +104,9 @@ class OpticaComputationalTest {
     @Test
     fun `filmic tone mapping preserves zero and compresses extended highlights monotonically`() {
         assertEquals(0f, HdrProcessor.toneMapFilmic(0f), 0.0001f)
+        // Black-point toe gently anchors deep shadows below identity to kill milky indoor haze
+        val deepShadow = HdrProcessor.toneMapFilmic(0.02f)
+        assertTrue("Expected anchored deep shadow < 0.02, got $deepShadow", deepShadow > 0f && deepShadow < 0.019f)
         val midGrey = HdrProcessor.toneMapFilmic(0.18f)
         assertTrue("Expected neutral middle grey near 0.18, got $midGrey", midGrey in 0.16f..0.21f)
         val a = HdrProcessor.toneMapFilmic(0.25f)
@@ -113,7 +116,9 @@ class OpticaComputationalTest {
 
         assertTrue(a > 0f && a < b)
         assertTrue(b < c && c < d)
-        assertTrue(d < 1.0f && d > 0.85f)
+        // Rational C1 shoulder preserves meaningful headroom between 1.0, 2.5, and 4.0 linear
+        assertTrue("Expected headroom between 1.0 ($b) and 2.5 ($c)", c - b > 0.08f)
+        assertTrue(d < 1.0f && d > 0.90f)
         assertFalse(d.isNaN())
     }
 
