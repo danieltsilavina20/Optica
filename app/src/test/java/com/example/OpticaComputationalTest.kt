@@ -813,4 +813,11 @@ class OpticaComputationalTest {
         assertTrue("Expected flat region near 120, got $flatLuma", flatLuma in 118..122)
         assertTrue("Expected moving ghost rejected near 120, got $ghostLuma", ghostLuma in 116..126)
     }
+
+    @Test
+    fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
+        assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
+        assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())
+        assertTrue(com.example.camera.OpticaNativeEngine.loadedLibs.isEmpty())
+    }
 }

@@ -7,6 +7,10 @@
 #include <jni.h>
 #include <vector>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
+
 extern "C" {
 
 OPTICA_EXPORT jint JNICALL
@@ -48,7 +52,36 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyChromaLumaDenoise(
         for (int y = y0; y < y1; ++y) {
             const uint8_t* row = base + y * stride;
             const int off = y * w;
-            for (int x = 0; x < w; ++x) {
+            int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+            const float32x4_t v_zero = vdupq_n_f32(0.0f);
+            const float32x4_t v_one = vdupq_n_f32(1.0f);
+            const float32x4_t v_half = vdupq_n_f32(0.5f);
+            const float inv255 = 1.0f / 255.0f;
+            for (; x + 8 <= w; x += 8) {
+                const uint8x8x4_t px = vld4_u8(row + x * 4);
+                const uint16x8_t r16 = vmovl_u8(px.val[0]);
+                const uint16x8_t g16 = vmovl_u8(px.val[1]);
+                const uint16x8_t b16 = vmovl_u8(px.val[2]);
+                auto emit4 = [&](uint16x4_t r4, uint16x4_t g4, uint16x4_t b4, int dst_x) {
+                    const float32x4_t rf = vcvtq_f32_u32(vmovl_u16(r4));
+                    const float32x4_t gf = vcvtq_f32_u32(vmovl_u16(g4));
+                    const float32x4_t bf = vcvtq_f32_u32(vmovl_u16(b4));
+                    const float32x4_t yv = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(rf, 0.299f), gf, 0.587f), bf, 0.114f);
+                    const float32x4_t cbv = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(rf, -0.168736f), gf, -0.331264f), bf, 0.5f);
+                    const float32x4_t crv = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(rf, 0.5f), gf, -0.418688f), bf, -0.081312f);
+                    vst1q_f32(y_buf.data() + off + dst_x, yv);
+                    vst1q_f32(cb_buf.data() + off + dst_x, cbv);
+                    vst1q_f32(cr_buf.data() + off + dst_x, crv);
+                    vst1q_f32(y_norm.data() + off + dst_x, vminq_f32(v_one, vmaxq_f32(v_zero, vmulq_n_f32(yv, inv255))));
+                    vst1q_f32(cb_norm.data() + off + dst_x, vminq_f32(v_one, vmaxq_f32(v_zero, vmlaq_n_f32(v_half, cbv, inv255))));
+                    vst1q_f32(cr_norm.data() + off + dst_x, vminq_f32(v_one, vmaxq_f32(v_zero, vmlaq_n_f32(v_half, crv, inv255))));
+                };
+                emit4(vget_low_u16(r16), vget_low_u16(g16), vget_low_u16(b16), x);
+                emit4(vget_high_u16(r16), vget_high_u16(g16), vget_high_u16(b16), x + 4);
+            }
+#endif
+            for (; x < w; ++x) {
                 const float r = row[x * 4];
                 const float g = row[x * 4 + 1];
                 const float b = row[x * 4 + 2];

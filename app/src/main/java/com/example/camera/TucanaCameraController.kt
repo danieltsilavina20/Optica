@@ -133,6 +133,8 @@ class TucanaCameraController(
     private var activeSupportedRequestKeys: Set<String> = emptySet()
     private var activeClosedDeferred: CompletableDeferred<Unit>? = null
     private var pendingCaptureDeferred: CompletableDeferred<ByteArray>? = null
+    private var pendingCaptureBitmapDeferred: CompletableDeferred<Bitmap>? = null
+    private var pendingCaptureBitmapRotation: Int = 0
     private var pendingRawDeferred: CompletableDeferred<Pair<Image, TotalCaptureResult?>>? = null
     private var pendingCaptureTotalResult: CompletableDeferred<TotalCaptureResult>? = null
     private var activeRepeatingCallback: CameraCaptureSession.CaptureCallback? = null
@@ -821,8 +823,19 @@ class TucanaCameraController(
                                     val dt = SystemClock.elapsedRealtime() - requestSubmittedRef.get()
                                     onLog(logEntry(node.id, LogLevel.SUCCESS, "1er buffer YUV direct reçu (+${dt}ms, ${img.width}x${img.height})"))
                                 }
+                                val bmpDeferred = pendingCaptureBitmapDeferred
                                 val deferred = pendingCaptureDeferred
-                                if (deferred != null && !deferred.isCompleted) {
+                                if (bmpDeferred != null && !bmpDeferred.isCompleted) {
+                                    val rot = pendingCaptureBitmapRotation
+                                    val fastBmp = convertYuvImageToBitmapFast(img, rot)
+                                    if (fastBmp != null) {
+                                        bmpDeferred.complete(fastBmp)
+                                    } else {
+                                        bmpDeferred.completeExceptionally(
+                                            IllegalStateException("Native YUV->RGBA unavailable"),
+                                        )
+                                    }
+                                } else if (deferred != null && !deferred.isCompleted) {
                                     val rot = computeJpegOrientation(chars, activeDisplayRotation)
                                     runCatching { encodeYuvImageToJpeg(img, rot) }
                                         .onSuccess { deferred.complete(it) }
@@ -831,22 +844,37 @@ class TucanaCameraController(
                                     val now = SystemClock.elapsedRealtime()
                                     if (now - lastPreviewEncodeMs.get() >= 65L && isEncodingYuvPreview.compareAndSet(false, true)) {
                                         lastPreviewEncodeMs.set(now)
-                                        val w = img.width
-                                        val h = img.height
-                                        val nv21 = yuv420888ToNv21(img)
                                         val rot = computeJpegOrientation(chars, activeDisplayRotation)
-                                        yuvPreviewExecutor.execute {
-                                            try {
-                                                if (generation.get() == currentGen) {
-                                                    val bmp = decodeNv21PreviewBitmap(nv21, w, h, rot)
-                                                    if (bmp != null && generation.get() == currentGen) {
-                                                        activePreviewBitmapCallback?.invoke(bmp)
+                                        val fastBmp = convertYuvImageToBitmapFast(img, rot)
+                                        if (fastBmp != null) {
+                                            yuvPreviewExecutor.execute {
+                                                try {
+                                                    if (generation.get() == currentGen) {
+                                                        activePreviewBitmapCallback?.invoke(fastBmp)
                                                     } else {
-                                                        bmp?.recycle()
+                                                        fastBmp.recycle()
                                                     }
+                                                } finally {
+                                                    isEncodingYuvPreview.set(false)
                                                 }
-                                            } finally {
-                                                isEncodingYuvPreview.set(false)
+                                            }
+                                        } else {
+                                            val w = img.width
+                                            val h = img.height
+                                            val nv21 = yuv420888ToNv21(img)
+                                            yuvPreviewExecutor.execute {
+                                                try {
+                                                    if (generation.get() == currentGen) {
+                                                        val bmp = decodeNv21PreviewBitmap(nv21, w, h, rot)
+                                                        if (bmp != null && generation.get() == currentGen) {
+                                                            activePreviewBitmapCallback?.invoke(bmp)
+                                                        } else {
+                                                            bmp?.recycle()
+                                                        }
+                                                    }
+                                                } finally {
+                                                    isEncodingYuvPreview.set(false)
+                                                }
                                             }
                                         }
                                     }
@@ -896,6 +924,7 @@ class TucanaCameraController(
                                 if (generation.get() != currentGen ||
                                     !isAnalysisActive ||
                                     pendingCaptureDeferred != null ||
+                                    pendingCaptureBitmapDeferred != null ||
                                     (modeNow == OpticaCameraMode.BOKEH && isPortraitCapturePaused)
                                 ) {
                                     return@setOnImageAvailableListener
@@ -3876,7 +3905,64 @@ class TucanaCameraController(
         }
     }
 
+    /**
+     * Converts a Camera2 YUV_420_888 Image directly to an oriented ARGB_8888 Bitmap via
+     * ARM64 NEON C++20 (liboptica_core.so) with zero NV21 byte copying and zero JPEG round-trip.
+     * Returns null when native core is unavailable or buffers are non-direct.
+     */
+    private fun convertYuvImageToBitmapFast(
+        image: Image,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean = false,
+    ): Bitmap? {
+        if (!OpticaNativeEngine.isCoreLoaded || image.format != ImageFormat.YUV_420_888) return null
+        val planes = image.planes
+        if (planes.size < 3) return null
+        val yBuf = planes[0].buffer
+        val uBuf = planes[1].buffer
+        val vBuf = planes[2].buffer
+        if (!yBuf.isDirect || !uBuf.isDirect || !vBuf.isDirect) return null
+
+        val srcW = image.width
+        val srcH = image.height
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val dstW = if (rot == 90 || rot == 270) srcH else srcW
+        val dstH = if (rot == 90 || rot == 270) srcW else srcH
+        if (dstW < 2 || dstH < 2) return null
+
+        val dst = runCatching { Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888) }.getOrNull()
+            ?: return null
+        val ok = OpticaNativeEngine.convertYuvToRgbaBitmap(
+            yBuffer = yBuf,
+            uBuffer = uBuf,
+            vBuffer = vBuf,
+            yRowStride = planes[0].rowStride,
+            yPixelStride = planes[0].pixelStride,
+            uvRowStride = planes[1].rowStride,
+            uPixelStride = planes[1].pixelStride,
+            vPixelStride = planes[2].pixelStride,
+            srcWidth = srcW,
+            srcHeight = srcH,
+            rotationDegrees = rot,
+            mirrorHorizontally = mirrorHorizontally,
+            dstBitmap = dst,
+        )
+        if (!ok) {
+            dst.recycle()
+            return null
+        }
+        return dst
+    }
+
     private fun encodeYuvImageToJpeg(image: Image, rotationDegrees: Int): ByteArray {
+        val fastBmp = convertYuvImageToBitmapFast(image, rotationDegrees)
+        if (fastBmp != null) {
+            return ByteArrayOutputStream().use { out ->
+                fastBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                fastBmp.recycle()
+                out.toByteArray()
+            }
+        }
         val width = image.width
         val height = image.height
         val nv21 = yuv420888ToNv21(image)
@@ -4199,6 +4285,8 @@ class TucanaCameraController(
             }
             pendingCaptureDeferred?.cancel()
             pendingCaptureDeferred = null
+            pendingCaptureBitmapDeferred?.cancel()
+            pendingCaptureBitmapDeferred = null
             pendingCaptureTotalResult?.cancel()
             pendingCaptureTotalResult = null
 
@@ -4723,6 +4811,7 @@ class TucanaCameraController(
 
     private data class SuperResZoomGrab(
         val burstJpegs: List<ByteArray>,
+        val burstBitmaps: List<Bitmap> = emptyList(),
         val decodeRotation: Int,
         val node: CameraNodeInfo,
         val requestedZoom: Float,
@@ -4732,6 +4821,8 @@ class TucanaCameraController(
     /**
      * Captures a tight 4-frame uncropped sensor burst on tucana ID 5 (OV08A10) for true
      * GCam-style Super Res Zoom reconstruction — zero PixelCopy screen-grabs.
+     * Uses direct native YUV_420_888 -> ARGB_8888 conversion (zero double JPEG round-trip)
+     * whenever liboptica_core.so is available.
      */
     private suspend fun grabSuperResZoomBurstLocked(
         device: CameraDevice,
@@ -4744,15 +4835,17 @@ class TucanaCameraController(
         onHdrStage: (String) -> Unit,
         onLog: (SessionLogEntry) -> Unit,
     ): SuperResZoomGrab? {
-        return try {
-            val jpegOrientation = computeJpegOrientation(chars, displayRotation)
-            val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
-            val decodeRot = if (isYuvOriented) 0 else jpegOrientation
-            val requestedZoom = activeZoomRatio
-            val targetFrames = 4
-            val burst = ArrayList<ByteArray>(targetFrames)
-            val isYuvOnly = activeTeleProfile?.yuvOnlyPreview == true
+        val jpegOrientation = computeJpegOrientation(chars, displayRotation)
+        val isYuvOriented = reader.imageFormat == ImageFormat.YUV_420_888
+        val useDirectYuvBitmap = isYuvOriented && OpticaNativeEngine.isCoreLoaded
+        val decodeRot = if (isYuvOriented) 0 else jpegOrientation
+        val requestedZoom = activeZoomRatio
+        val targetFrames = 4
+        val burst = ArrayList<ByteArray>(targetFrames)
+        val burstBitmaps = ArrayList<Bitmap>(targetFrames)
+        val isYuvOnly = activeTeleProfile?.yuvOnlyPreview == true
 
+        return try {
             onHdrStage("Super Res Zoom (${targetFrames} vues)…")
             if (!isYuvOnly) {
                 runCatching { reader.acquireLatestImage()?.close() }
@@ -4765,24 +4858,45 @@ class TucanaCameraController(
             }
 
             for (i in 0 until targetFrames) {
-                val frameDeferred = CompletableDeferred<ByteArray>()
+                val frameDeferred = if (useDirectYuvBitmap) null else CompletableDeferred<ByteArray>()
+                val bitmapDeferred = if (useDirectYuvBitmap) CompletableDeferred<Bitmap>() else null
                 pendingCaptureDeferred = frameDeferred
+                pendingCaptureBitmapDeferred = bitmapDeferred
+                pendingCaptureBitmapRotation = jpegOrientation
 
                 if (!isYuvOnly) {
                     reader.setOnImageAvailableListener({ r ->
                         val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                         try {
-                            val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                                encodeYuvImageToJpeg(img, jpegOrientation)
-                            } else {
-                                val buffer = img.planes[0].buffer
-                                ByteArray(buffer.remaining()).also { buffer.get(it) }
-                            }
-                            if (!frameDeferred.isCompleted) {
-                                frameDeferred.complete(bytes)
+                            if (bitmapDeferred != null) {
+                                val fastBmp = convertYuvImageToBitmapFast(img, jpegOrientation)
+                                if (!bitmapDeferred.isCompleted) {
+                                    if (fastBmp != null) {
+                                        bitmapDeferred.complete(fastBmp)
+                                    } else {
+                                        bitmapDeferred.completeExceptionally(
+                                            IllegalStateException("Native YUV->RGBA unavailable"),
+                                        )
+                                    }
+                                } else {
+                                    fastBmp?.recycle()
+                                }
+                            } else if (frameDeferred != null) {
+                                val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                                    encodeYuvImageToJpeg(img, jpegOrientation)
+                                } else {
+                                    val buffer = img.planes[0].buffer
+                                    ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                }
+                                if (!frameDeferred.isCompleted) {
+                                    frameDeferred.complete(bytes)
+                                }
                             }
                         } catch (t: Throwable) {
-                            if (!frameDeferred.isCompleted) {
+                            if (bitmapDeferred != null && !bitmapDeferred.isCompleted) {
+                                bitmapDeferred.completeExceptionally(t)
+                            }
+                            if (frameDeferred != null && !frameDeferred.isCompleted) {
                                 frameDeferred.completeExceptionally(t)
                             }
                         } finally {
@@ -4811,7 +4925,7 @@ class TucanaCameraController(
                     builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
                 }
 
-                val bytes = try {
+                val gotFrame = try {
                     session.capture(
                         builder.build(),
                         object : CameraCaptureSession.CaptureCallback() {
@@ -4820,36 +4934,58 @@ class TucanaCameraController(
                                 request: CaptureRequest,
                                 failure: CaptureFailure,
                             ) {
-                                if (!frameDeferred.isCompleted) {
-                                    frameDeferred.completeExceptionally(
-                                        IllegalStateException("SRZ frame $i failed (reason=${failure.reason})"),
-                                    )
+                                val err = IllegalStateException("SRZ frame $i failed (reason=${failure.reason})")
+                                if (bitmapDeferred != null && !bitmapDeferred.isCompleted) {
+                                    bitmapDeferred.completeExceptionally(err)
+                                }
+                                if (frameDeferred != null && !frameDeferred.isCompleted) {
+                                    frameDeferred.completeExceptionally(err)
                                 }
                             }
                         },
                         cameraHandler,
                     )
-                    withTimeoutOrNull(if (i == 0) 2000L else 1200L) { frameDeferred.await() }
+                    val timeoutMs = if (i == 0) 2000L else 1200L
+                    if (bitmapDeferred != null) {
+                        val bmp = withTimeoutOrNull(timeoutMs) { bitmapDeferred.await() }
+                        if (bmp != null) {
+                            burstBitmaps.add(bmp)
+                            true
+                        } else {
+                            false
+                        }
+                    } else if (frameDeferred != null) {
+                        val bytes = withTimeoutOrNull(timeoutMs) { frameDeferred.await() }
+                        if (bytes != null) {
+                            burst.add(bytes)
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
                 } catch (_: Throwable) {
-                    null
+                    false
                 } finally {
                     pendingCaptureDeferred = null
+                    pendingCaptureBitmapDeferred = null
                 }
 
-                if (bytes != null) {
-                    burst.add(bytes)
-                } else if (burst.size >= 2) {
+                val collected = if (useDirectYuvBitmap) burstBitmaps.size else burst.size
+                if (!gotFrame && collected >= 2) {
                     break
                 }
             }
 
-            if (burst.isEmpty()) {
+            if (burst.isEmpty() && burstBitmaps.isEmpty()) {
                 onLog(logEntry(node.id, LogLevel.WARN, "Burst Super Res vide -> repli capture standard"))
                 return null
             }
 
             SuperResZoomGrab(
                 burstJpegs = burst,
+                burstBitmaps = burstBitmaps,
                 decodeRotation = decodeRot,
                 node = node,
                 requestedZoom = requestedZoom,
@@ -4857,6 +4993,10 @@ class TucanaCameraController(
             )
         } catch (t: Throwable) {
             pendingCaptureDeferred = null
+            pendingCaptureBitmapDeferred = null
+            for (b in burstBitmaps) {
+                if (!b.isRecycled) b.recycle()
+            }
             onLog(logEntry(node.id, LogLevel.WARN, "Repli burst Super Res: ${t.message}"))
             null
         }
@@ -4881,13 +5021,17 @@ class TucanaCameraController(
         onLog: (SessionLogEntry) -> Unit,
     ): Result<CapturedPhoto> {
         val node = grab.node
-        val decodedFrames = ArrayList<Bitmap>(grab.burstJpegs.size)
+        val decodedFrames = ArrayList<Bitmap>(maxOf(grab.burstBitmaps.size, grab.burstJpegs.size))
         return try {
             onSensorReleased()
 
-            for (bytes in grab.burstJpegs) {
-                val bmp = MediaStorageHelper.decodeOrientedBitmap(bytes, grab.decodeRotation)
-                if (bmp != null) decodedFrames.add(bmp)
+            if (grab.burstBitmaps.isNotEmpty()) {
+                decodedFrames.addAll(grab.burstBitmaps)
+            } else {
+                for (bytes in grab.burstJpegs) {
+                    val bmp = MediaStorageHelper.decodeOrientedBitmap(bytes, grab.decodeRotation)
+                    if (bmp != null) decodedFrames.add(bmp)
+                }
             }
             if (decodedFrames.isEmpty()) {
                 error("Impossible de décoder la rafale Super Res Zoom")
@@ -5025,12 +5169,14 @@ class TucanaCameraController(
                 suffix = suffix,
             ).getOrThrow()
 
+            val frameCountUsed = maxOf(grab.burstBitmaps.size, grab.burstJpegs.size)
+            val pathTag = if (grab.burstBitmaps.isNotEmpty()) "YUV direct" else "JPEG"
             val totalZoomLabel = String.format(Locale.US, "%.0f", grab.requestedZoom * 5f)
             onLog(
                 logEntry(
                     node.id,
                     LogLevel.SUCCESS,
-                    "Super Res Zoom ${totalZoomLabel}x (${grab.burstJpegs.size} vues, $sizeLabel, ${jpegBytes.size / 1024} Ko)",
+                    "Super Res Zoom ${totalZoomLabel}x ($frameCountUsed vues $pathTag, $sizeLabel, ${jpegBytes.size / 1024} Ko)",
                 ),
             )
             Result.success(

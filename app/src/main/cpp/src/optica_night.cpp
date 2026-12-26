@@ -9,6 +9,10 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
+
 namespace {
 
 struct NightFrame {
@@ -264,7 +268,24 @@ Java_com_example_camera_OpticaNativeEngine_nativePushNightFrame(
             uint8_t* drow = frame.rgba.data() + static_cast<size_t>(y) * w * 4;
             float* lrow = frame.luma.data() + y * w;
             std::copy(srow, srow + w * 4, drow);
-            for (int x = 0; x < w; ++x) {
+            int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+            const uint8x8_t wR = vdup_n_u8(77);
+            const uint8x8_t wG = vdup_n_u8(150);
+            const uint8x8_t wB = vdup_n_u8(29);
+            const float inv256 = 1.0f / 256.0f;
+            for (; x + 8 <= w; x += 8) {
+                const uint8x8x4_t px = vld4_u8(srow + x * 4);
+                uint16x8_t acc = vmull_u8(px.val[0], wR);
+                acc = vmlal_u8(acc, px.val[1], wG);
+                acc = vmlal_u8(acc, px.val[2], wB);
+                const float32x4_t lo = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(acc))), inv256);
+                const float32x4_t hi = vmulq_n_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(acc))), inv256);
+                vst1q_f32(lrow + x, lo);
+                vst1q_f32(lrow + x + 4, hi);
+            }
+#endif
+            for (; x < w; ++x) {
                 const int p = x * 4;
                 lrow[x] = (77.0f * srow[p] + 150.0f * srow[p + 1] + 29.0f * srow[p + 2]) / 256.0f;
             }

@@ -8,6 +8,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
+
 namespace {
 
 struct HdrProFrame {
@@ -224,7 +228,23 @@ Java_com_example_camera_OpticaNativeEngine_nativePushHdrProFrame(
             const uint8_t* srow = src + y * stride;
             uint8_t* drow = frame.rgba.data() + y * w * 4;
             uint8_t* lrow = frame.luma.data() + y * w;
-            for (int x = 0; x < w; ++x) {
+            int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+            const uint8x8_t wR = vdup_n_u8(77);
+            const uint8x8_t wG = vdup_n_u8(150);
+            const uint8x8_t wB = vdup_n_u8(29);
+            const uint8x8_t vA = vdup_n_u8(255);
+            for (; x + 8 <= w; x += 8) {
+                uint8x8x4_t px = vld4_u8(srow + x * 4);
+                uint16x8_t acc = vmull_u8(px.val[0], wR);
+                acc = vmlal_u8(acc, px.val[1], wG);
+                acc = vmlal_u8(acc, px.val[2], wB);
+                vst1_u8(lrow + x, vshrn_n_u16(acc, 8));
+                px.val[3] = vA;
+                vst4_u8(drow + x * 4, px);
+            }
+#endif
+            for (; x < w; ++x) {
                 const uint8_t r = srow[x * 4];
                 const uint8_t g = srow[x * 4 + 1];
                 const uint8_t b = srow[x * 4 + 2];

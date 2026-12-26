@@ -70,6 +70,47 @@ object OpticaNativeEngine {
         isDenoiseLoaded = loaded.contains("optica_denoise")
     }
 
+    fun getCoreVersion(): Int = if (isCoreLoaded) {
+        runCatching { nativeGetCoreVersion() }.getOrDefault(0)
+    } else {
+        0
+    }
+
+    fun convertYuvToRgbaBitmap(
+        yBuffer: java.nio.ByteBuffer,
+        uBuffer: java.nio.ByteBuffer,
+        vBuffer: java.nio.ByteBuffer,
+        yRowStride: Int,
+        yPixelStride: Int,
+        uvRowStride: Int,
+        uPixelStride: Int,
+        vPixelStride: Int,
+        srcWidth: Int,
+        srcHeight: Int,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean,
+        dstBitmap: Bitmap,
+    ): Boolean {
+        if (!isCoreLoaded) return false
+        return runCatching {
+            nativeConvertYuvToRgbaBitmap(
+                yBuffer,
+                uBuffer,
+                vBuffer,
+                yRowStride,
+                yPixelStride,
+                uvRowStride,
+                uPixelStride,
+                vPixelStride,
+                srcWidth,
+                srcHeight,
+                rotationDegrees,
+                mirrorHorizontally,
+                dstBitmap,
+            )
+        }.getOrDefault(false)
+    }
+
     fun enhanceDetail(
         bitmap: Bitmap,
         detailStrength: Float = 0.34f,
@@ -411,6 +452,22 @@ object OpticaNativeEngine {
     }
 
     private external fun nativeGetCoreVersion(): Int
+
+    private external fun nativeConvertYuvToRgbaBitmap(
+        yBuf: java.nio.ByteBuffer,
+        uBuf: java.nio.ByteBuffer,
+        vBuf: java.nio.ByteBuffer,
+        yRowStride: Int,
+        yPixelStride: Int,
+        uvRowStride: Int,
+        uPixelStride: Int,
+        vPixelStride: Int,
+        srcW: Int,
+        srcH: Int,
+        rotationDegrees: Int,
+        mirrorHorizontally: Boolean,
+        dstBitmap: Bitmap,
+    ): Boolean
 
     private external fun nativeEnhanceDetailBitmap(
         bitmap: Bitmap,

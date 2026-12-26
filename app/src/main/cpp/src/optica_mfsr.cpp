@@ -9,6 +9,10 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
+
 namespace {
 
 struct RgbFrame {
@@ -182,12 +186,35 @@ void compute_tile_alignment_grid(
                             if (sy < 0 || sy >= h) continue;
                             const uint8_t* rrow = ref.luma.data() + y * w;
                             const uint8_t* arow = alt.luma.data() + sy * w;
-                            for (int x = x_start; x < x_end; x += 2) {
+                            int x = x_start;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+                            uint32x4_t v_acc = vdupq_n_u32(0);
+                            const int safe_end = std::min(x_end, dx >= 0 ? (w - dx) : w);
+                            const int safe_start = std::max(x_start, dx < 0 ? -dx : 0);
+                            if (safe_start > x) {
+                                x = safe_start;
+                            }
+                            for (; x + 16 <= safe_end; x += 16) {
+                                const uint8x8x2_t rv = vld2_u8(rrow + x);
+                                const uint8x8x2_t av = vld2_u8(arow + x + dx);
+                                const uint16x8_t diff = vabdl_u8(av.val[0], rv.val[0]);
+                                v_acc = vpadalq_u16(v_acc, diff);
+                                cnt += 8;
+                            }
+                            const uint32x2_t sum2 = vadd_u32(vget_low_u32(v_acc), vget_high_u32(v_acc));
+                            sad += static_cast<int>(vget_lane_u32(vpadd_u32(sum2, sum2), 0));
+                            for (; x < safe_end; x += 2) {
+                                sad += std::abs(static_cast<int>(arow[x + dx]) - static_cast<int>(rrow[x]));
+                                ++cnt;
+                            }
+#else
+                            for (; x < x_end; x += 2) {
                                 const int sx = x + dx;
                                 if (sx < 0 || sx >= w) continue;
                                 sad += std::abs(static_cast<int>(arow[sx]) - static_cast<int>(rrow[x]));
                                 ++cnt;
                             }
+#endif
                         }
                         const float avg = cnt > 16 ? static_cast<float>(sad) / cnt : 1e9f;
                         sad_grid[oy + search_r][ox + search_r] = avg;
@@ -323,7 +350,25 @@ Java_com_example_camera_OpticaNativeEngine_nativePushMfsrFrame(
             uint8_t* dst_l = frame.luma.data() + static_cast<size_t>(y) * w;
             if (info.format == ANDROID_BITMAP_FORMAT_RGBA_8888) {
                 const uint8_t* row = src_base + y * info.stride;
-                for (int x = 0; x < w; ++x) {
+                int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+                const uint8x8_t wR = vdup_n_u8(77);
+                const uint8x8_t wG = vdup_n_u8(150);
+                const uint8x8_t wB = vdup_n_u8(29);
+                for (; x + 8 <= w; x += 8) {
+                    const uint8x8x4_t px = vld4_u8(row + x * 4);
+                    uint8x8x3_t rgb_out;
+                    rgb_out.val[0] = px.val[0];
+                    rgb_out.val[1] = px.val[1];
+                    rgb_out.val[2] = px.val[2];
+                    vst3_u8(dst_rgb + x * 3, rgb_out);
+                    uint16x8_t acc = vmull_u8(px.val[0], wR);
+                    acc = vmlal_u8(acc, px.val[1], wG);
+                    acc = vmlal_u8(acc, px.val[2], wB);
+                    vst1_u8(dst_l + x, vshrn_n_u16(acc, 8));
+                }
+#endif
+                for (; x < w; ++x) {
                     const int sp = x * 4;
                     const int dp = x * 3;
                     const uint8_t r = row[sp];

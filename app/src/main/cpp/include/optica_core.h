@@ -62,6 +62,28 @@ OPTICA_EXPORT void optica_detail_enhance_rgba(
     float ca_suppress_strength
 );
 
+OPTICA_EXPORT void optica_yuv420_to_rgba_rotated(
+    const uint8_t* y_ptr,
+    int64_t y_cap,
+    const uint8_t* u_ptr,
+    int64_t u_cap,
+    const uint8_t* v_ptr,
+    int64_t v_cap,
+    int y_row_stride,
+    int y_pixel_stride,
+    int uv_row_stride,
+    int u_pixel_stride,
+    int v_pixel_stride,
+    int src_w,
+    int src_h,
+    int rotation_degrees,
+    bool mirror_horizontally,
+    uint8_t* dst_rgba,
+    int dst_w,
+    int dst_h,
+    int dst_stride
+);
+
 } // extern "C"
 
 namespace optica {
