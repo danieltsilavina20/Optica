@@ -95,10 +95,33 @@ jobs:
             fi
           fi
 
+      - name: Cache Robolectric runtime artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-m2-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-m2-${{ runner.os }}-
+
       - name: Run Unit Tests
         run: |
+          set -euo pipefail
+          ROBO_VER="16-robolectric-13921718-i7"
+          ROBO_DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$ROBO_VER"
+          ROBO_BASE="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$ROBO_VER/android-all-instrumented-$ROBO_VER"
+          if [ ! -s "$ROBO_DIR/android-all-instrumented-$ROBO_VER.jar" ]; then
+            mkdir -p "$ROBO_DIR"
+            for ext in pom pom.sha512 jar jar.sha512; do
+              curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
+                "$ROBO_BASE.$ext" -o "$ROBO_DIR/android-all-instrumented-$ROBO_VER.$ext" || true
+            done
+          fi
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          if ! ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace; then
+            echo "Retrying unit tests once in case of transient Robolectric Maven fetch error..."
+            sleep 5
+            ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+          fi
 
       - name: Build System ROM APK (org.lineageos.aperture) & Assemble MIO Kitchen Overlay
         run: |
