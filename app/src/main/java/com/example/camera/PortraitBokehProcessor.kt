@@ -169,6 +169,21 @@ class PortraitBokehProcessor(
     @Volatile
     private var lastGoodLiveSnapshot: LiveMaskSnapshot? = null
 
+    /**
+     * Immediately drops stale temporal mask buffers on an explicit user tap-to-focus so the
+     * first calibrated frame behind the optical rack-focus veil snaps purely to the new subject.
+     */
+    fun resetTemporalForNewTap() {
+        prevMask = null
+        prevLuma = null
+        prevMaskW = 0
+        prevMaskH = 0
+        cachedEyeFocusNorm = null
+        cachedFaceBoxNorm = null
+        lastGoodLiveSnapshot = null
+        kotlinMissingFrames = 0
+    }
+
     private val srgbToLinearLut = FloatArray(256) { i ->
         (i / 255.0).pow(2.2).toFloat()
     }
@@ -247,14 +262,29 @@ class PortraitBokehProcessor(
                 cachedFaceBoxNorm
             }
             val activeFacesForMask = if (faces.isNotEmpty()) faces else if (faceMissStreak < 3) cachedLiveFaces else emptyList()
-            if (activeFacesForMask.isNotEmpty()) {
-                reinforceFacesInMask(rawArray, maskW, maskH, activeFacesForMask, sw, sh, minAlpha = 0.96f)
+            val swF = sw.toFloat().coerceAtLeast(1f)
+            val shF = sh.toFloat().coerceAtLeast(1f)
+            val facesToReinforce = if (allowTapObject) {
+                activeFacesForMask.filter { face ->
+                    val b = face.boundingBox
+                    val cx = (b.exactCenterX() / swF).coerceIn(0f, 1f)
+                    val cy = (b.exactCenterY() / shF).coerceIn(0f, 1f)
+                    val padX = (b.width() / swF) * 0.85f + 0.10f
+                    val padY = (b.height() / shF) * 1.15f + 0.14f
+                    kotlin.math.abs(focusNormX - cx) <= padX && kotlin.math.abs(focusNormY - cy) <= padY
+                }
+            } else {
+                activeFacesForMask
+            }
+            if (facesToReinforce.isNotEmpty()) {
+                reinforceFacesInMask(rawArray, maskW, maskH, facesToReinforce, sw, sh, minAlpha = 0.96f)
             }
             if (segResult.isHumanDetected || activeFacesForMask.isNotEmpty()) {
                 PortraitSegmentationEngine.fillInteriorSubjectHoles(rawArray, maskW, maskH)
             }
-            val effectiveFocusX = eyeAnchor?.first ?: focusNormX
-            val effectiveFocusY = eyeAnchor?.second ?: focusNormY
+            // Never let auto-eye tracking override an explicit user tap-to-focus coordinate!
+            val effectiveFocusX = if (allowTapObject) focusNormX else (eyeAnchor?.first ?: focusNormX)
+            val effectiveFocusY = if (allowTapObject) focusNormY else (eyeAnchor?.second ?: focusNormY)
             val lockMult = if (afFocused) 1.0f else 0.78f
             val focusGain = ((0.74f + 0.54f * focusDistanceNorm) * lockMult).coerceIn(0.68f, 1.28f)
 
@@ -442,11 +472,21 @@ class PortraitBokehProcessor(
         val guideLuma = computeLumaArray(pixels)
         val rawSource: FloatArray
         val activeMode: PortraitSubjectMode
-        if (validHuman) {
+        val (tapHumanMean, tapHumanPeak) = if (allowTapObject && validHuman) {
+            sampleTapHumanConfidence(rawMask, maskW, maskH, focusNormX, focusNormY)
+        } else {
+            1f to 1f
+        }
+        val userTappedOffHuman = allowTapObject && validHuman && tapHumanMean < 0.24f && tapHumanPeak < 0.42f
+        val useHumanMode = validHuman && !userTappedOffHuman
+        if (useHumanMode) {
             kotlinMissingFrames = 0
             kotlinConfirmStreak = (kotlinConfirmStreak + 1).coerceAtMost(12)
             kotlinPresenceFade = (kotlinPresenceFade + 0.25f).coerceAtMost(1f)
             rawSource = bilinearUpscaleMask(rawMask, maskW, maskH, outW, outH)
+            if (allowTapObject) {
+                isolateTappedHumanComponent(rawSource, outW, outH, focusNormX, focusNormY)
+            }
             activeMode = PortraitSubjectMode.HUMAN_ACTIVE
         } else {
             val geodesicObj = buildGeodesicObjectMask(pixels, outW, outH, focusNormX, focusNormY, focusGain)
@@ -484,10 +524,10 @@ class PortraitBokehProcessor(
 
         val focusJumped = kotlin.math.abs(focusNormX - prevFocusX) > 0.08f ||
             kotlin.math.abs(focusNormY - prevFocusY) > 0.08f ||
-            validHuman != prevWasHuman
+            useHumanMode != prevWasHuman
         prevFocusX = focusNormX
         prevFocusY = focusNormY
-        prevWasHuman = validHuman
+        prevWasHuman = useHumanMode
 
         val refined = guidedFilter(
             guide = guideLuma,
@@ -597,7 +637,9 @@ class PortraitBokehProcessor(
             try {
                 val faces = runCatching { awaitFaces(stillFaceDetector, analysisBitmap) }.getOrDefault(emptyList())
                 val eyeAnchor = extractDominantEyeFocusNorm(faces, aW, aH)
-                val userOverrodeFocus = kotlin.math.abs(focusNormX - 0.5f) > 0.08f || kotlin.math.abs(focusNormY - 0.45f) > 0.10f
+                val userOverrodeFocus = allowTapObject ||
+                    kotlin.math.abs(focusNormX - 0.5f) > 0.08f ||
+                    kotlin.math.abs(focusNormY - 0.45f) > 0.10f
                 val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
                 val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
 
@@ -618,12 +660,61 @@ class PortraitBokehProcessor(
                 var engineUsed = segData.engineLabel
                 var hasHuman = faces.isNotEmpty() || segData.isHumanDetected
 
-                if (faces.isNotEmpty()) {
-                    reinforceFacesInMask(rawBuffer, rawW, rawH, faces, aW, aH, minAlpha = 0.96f)
-                }
-
                 val analysisPixels = IntArray(aW * aH)
                 analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
+
+                // Match live tap arbitration on still capture: tapping off a person onto an object locks the object!
+                if (allowTapObject && hasHuman) {
+                    val (tapMean, tapPeak) = sampleTapHumanConfidence(rawBuffer, rawW, rawH, effectiveFocusX, effectiveFocusY)
+                    if (tapMean < 0.24f && tapPeak < 0.42f) {
+                        val geoW = (aW / 3).coerceIn(120, 256)
+                        val geoH = ((geoW.toFloat() * aH) / aW.coerceAtLeast(1)).roundToInt().coerceIn(90, 256)
+                        val geoField = FloatArray(geoW * geoH)
+                        val nativeGeoOk = OpticaNativeEngine.isBokehLoaded &&
+                            OpticaNativeEngine.computeGeodesicStillMask(
+                                analysisBitmap = analysisBitmap,
+                                focusNormX = effectiveFocusX,
+                                focusNormY = effectiveFocusY,
+                                focusGain = dofGain,
+                                outWidth = geoW,
+                                outHeight = geoH,
+                                outMask = geoField,
+                            )
+                        val objMask = if (nativeGeoOk) {
+                            geoField
+                        } else {
+                            val geoBmp = Bitmap.createScaledBitmap(analysisBitmap, geoW, geoH, true)
+                            val geoPix = IntArray(geoW * geoH)
+                            geoBmp.getPixels(geoPix, 0, geoW, 0, 0, geoW, geoH)
+                            geoBmp.recycle()
+                            buildGeodesicObjectMask(geoPix, geoW, geoH, effectiveFocusX, effectiveFocusY, dofGain)
+                        }
+                        if (objMask.any { it >= 0.48f }) {
+                            rawBuffer = objMask
+                            rawW = geoW
+                            rawH = geoH
+                            hasHuman = false
+                            engineUsed = "TapObjectGeodesic"
+                        }
+                    } else {
+                        val aWf = aW.toFloat().coerceAtLeast(1f)
+                        val aHf = aH.toFloat().coerceAtLeast(1f)
+                        val tappedFaces = faces.filter { face ->
+                            val b = face.boundingBox
+                            val cx = (b.exactCenterX() / aWf).coerceIn(0f, 1f)
+                            val cy = (b.exactCenterY() / aHf).coerceIn(0f, 1f)
+                            val padX = (b.width() / aWf) * 0.85f + 0.10f
+                            val padY = (b.height() / aHf) * 1.15f + 0.14f
+                            kotlin.math.abs(effectiveFocusX - cx) <= padX && kotlin.math.abs(effectiveFocusY - cy) <= padY
+                        }
+                        if (tappedFaces.isNotEmpty()) {
+                            reinforceFacesInMask(rawBuffer, rawW, rawH, tappedFaces, aW, aH, minAlpha = 0.96f)
+                        }
+                        isolateTappedHumanComponent(rawBuffer, rawW, rawH, effectiveFocusX, effectiveFocusY)
+                    }
+                } else if (faces.isNotEmpty()) {
+                    reinforceFacesInMask(rawBuffer, rawW, rawH, faces, aW, aH, minAlpha = 0.96f)
+                }
 
                 var hasSubject = when {
                     hasHuman -> rawBuffer.any { it >= 0.40f }
@@ -1943,7 +2034,7 @@ class PortraitBokehProcessor(
 
             val objCov = objHits.toFloat() / n.coerceAtLeast(1)
             val borderRatio = borderHits.toFloat() / borderTotal.coerceAtLeast(1)
-            if (objCov < 0.030f || objCov > 0.58f || borderRatio > 0.42f || fgCount < 16 || bgCount < 16) return false
+            if (objCov < 0.022f || objCov > 0.62f || borderRatio > 0.42f || fgCount < 14 || bgCount < 14) return false
 
             val fgMr = fgR / fgCount
             val fgMg = fgG / fgCount
@@ -1964,12 +2055,110 @@ class PortraitBokehProcessor(
             val cdb = (fgMb - fgL) - (bgMb - bgL)
             val chromaSep = sqrt(cdr * cdr + cdg * cdg + cdb * cdb)
 
-            return (colorSep >= 0.22) || (chromaSep >= 0.065 && colorSep >= 0.10)
+            return (colorSep >= 0.18) || (chromaSep >= 0.052 && colorSep >= 0.085)
+        }
+
+        /**
+         * Measures human segmentation confidence around the user's explicit tap point.
+         * Allows tapping an object near a person without snapping focus back onto the person.
+         */
+        fun sampleTapHumanConfidence(
+            rawMask: FloatArray,
+            maskW: Int,
+            maskH: Int,
+            focusNormX: Float,
+            focusNormY: Float,
+        ): Pair<Float, Float> {
+            if (maskW <= 0 || maskH <= 0 || rawMask.size < maskW * maskH) return 0f to 0f
+            val cx = (focusNormX.coerceIn(0f, 1f) * (maskW - 1)).roundToInt().coerceIn(0, maskW - 1)
+            val cy = (focusNormY.coerceIn(0f, 1f) * (maskH - 1)).roundToInt().coerceIn(0, maskH - 1)
+            val rad = (min(maskW, maskH) / 36).coerceIn(2, 5)
+            var sum = 0f
+            var peak = 0f
+            var cnt = 0
+            for (ky in -rad..rad) {
+                val py = cy + ky
+                if (py !in 0 until maskH) continue
+                for (kx in -rad..rad) {
+                    val px = cx + kx
+                    if (px !in 0 until maskW) continue
+                    val v = rawMask[py * maskW + px]
+                    sum += v
+                    if (v > peak) peak = v
+                    cnt++
+                }
+            }
+            return (if (cnt > 0) sum / cnt else 0f) to peak
+        }
+
+        /**
+         * When multiple disconnected people are present and the user taps on one of them,
+         * retains the connected component anchored at the tap and gently softens the others.
+         */
+        fun isolateTappedHumanComponent(
+            mask: FloatArray,
+            w: Int,
+            h: Int,
+            focusNormX: Float,
+            focusNormY: Float,
+        ) {
+            val n = w * h
+            if (w < 8 || h < 8 || mask.size < n) return
+            val cx = (focusNormX.coerceIn(0f, 1f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
+            val cy = (focusNormY.coerceIn(0f, 1f) * (h - 1)).roundToInt().coerceIn(0, h - 1)
+            val rad = (min(w, h) / 22).coerceIn(3, 9)
+            var seed = -1
+            var bestVal = 0.30f
+            for (ky in -rad..rad) {
+                val py = cy + ky
+                if (py !in 0 until h) continue
+                for (kx in -rad..rad) {
+                    val px = cx + kx
+                    if (px !in 0 until w) continue
+                    val idx = py * w + px
+                    if (mask[idx] > bestVal) {
+                        bestVal = mask[idx]
+                        seed = idx
+                    }
+                }
+            }
+            if (seed < 0) return
+
+            val visited = BooleanArray(n)
+            val queue = IntArray(n)
+            var head = 0
+            var tail = 0
+            visited[seed] = true
+            queue[tail++] = seed
+            while (head < tail) {
+                val cur = queue[head++]
+                val y = cur / w
+                val x = cur - y * w
+                if (x > 0 && !visited[cur - 1] && mask[cur - 1] >= 0.30f) {
+                    visited[cur - 1] = true; queue[tail++] = cur - 1
+                }
+                if (x < w - 1 && !visited[cur + 1] && mask[cur + 1] >= 0.30f) {
+                    visited[cur + 1] = true; queue[tail++] = cur + 1
+                }
+                if (y > 0 && !visited[cur - w] && mask[cur - w] >= 0.30f) {
+                    visited[cur - w] = true; queue[tail++] = cur - w
+                }
+                if (y < h - 1 && !visited[cur + w] && mask[cur + w] >= 0.30f) {
+                    visited[cur + w] = true; queue[tail++] = cur + w
+                }
+            }
+            if (tail < (n / 40)) return
+            for (i in 0 until n) {
+                if (!visited[i] && mask[i] >= 0.25f) {
+                    mask[i] *= 0.14f
+                }
+            }
         }
 
         /**
          * 4-sweep Geodesic Color-Barrier Subject Segmentation in Kotlin (mirrors C++ optica_bokeh.cpp):
-         * follows real RGB object contours from the AF focal anchor instead of a circular vignette.
+         * uses an outlier-trimmed 5x5 perceptual seed prototype (Y, R-G, B-G), adaptive variance scaling,
+         * quadratic edge barrier, and mild focal cohesion to lock crisply onto tapped objects.
          */
         fun buildGeodesicObjectMask(
             pixels: IntArray,
@@ -1982,36 +2171,86 @@ class PortraitBokehProcessor(
             val n = w * h
             if (w < 8 || h < 8 || pixels.size < n) return FloatArray(n)
 
-            val cr = FloatArray(n)
-            val cg = FloatArray(n)
-            val cb = FloatArray(n)
+            val pyLuma = FloatArray(n)
+            val prg = FloatArray(n)
+            val pbg = FloatArray(n)
             for (i in 0 until n) {
                 val c = pixels[i]
-                cr[i] = ((c shr 16) and 0xFF) / 255f
-                cg[i] = ((c shr 8) and 0xFF) / 255f
-                cb[i] = (c and 0xFF) / 255f
+                val r = ((c shr 16) and 0xFF) / 255f
+                val g = ((c shr 8) and 0xFF) / 255f
+                val b = (c and 0xFF) / 255f
+                pyLuma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+                prg[i] = r - g
+                pbg[i] = b - g
             }
 
             val fx = (focusNormX.coerceIn(0.08f, 0.92f) * (w - 1)).roundToInt().coerceIn(2, w - 3)
             val fy = (focusNormY.coerceIn(0.08f, 0.92f) * (h - 1)).roundToInt().coerceIn(2, h - 3)
 
-            var sr = 0f
-            var sg = 0f
-            var sb = 0f
-            for (ky in -1..1) {
-                for (kx in -1..1) {
-                    val idx = (fy + ky) * w + (fx + kx)
-                    sr += cr[idx]
-                    sg += cg[idx]
-                    sb += cb[idx]
+            // Robust outlier-trimmed 5x5 perceptual seed prototype (keeps closest 65% of samples)
+            val sampY = FloatArray(25)
+            val sampRg = FloatArray(25)
+            val sampBg = FloatArray(25)
+            var sumY = 0f
+            var sumRg = 0f
+            var sumBg = 0f
+            var sCnt = 0
+            for (ky in -2..2) {
+                val py = (fy + ky).coerceIn(0, h - 1)
+                for (kx in -2..2) {
+                    val px = (fx + kx).coerceIn(0, w - 1)
+                    val idx = py * w + px
+                    val yv = pyLuma[idx]
+                    val rg = prg[idx]
+                    val bg = pbg[idx]
+                    sampY[sCnt] = yv
+                    sampRg[sCnt] = rg
+                    sampBg[sCnt] = bg
+                    sumY += yv
+                    sumRg += rg
+                    sumBg += bg
+                    sCnt++
                 }
             }
-            sr /= 9f
-            sg /= 9f
-            sb /= 9f
+            val rawMy = sumY / sCnt
+            val rawMrg = sumRg / sCnt
+            val rawMbg = sumBg / sCnt
+            val order = (0 until sCnt).sortedBy { i ->
+                val dy = sampY[i] - rawMy
+                val drg = sampRg[i] - rawMrg
+                val dbg = sampBg[i] - rawMbg
+                dy * dy + 1.4f * (drg * drg + dbg * dbg)
+            }
+            val keepCnt = ((sCnt * 13) / 20).coerceAtLeast(5)
+            var sy = 0f
+            var srg = 0f
+            var sbg = 0f
+            for (k in 0 until keepCnt) {
+                val i = order[k]
+                sy += sampY[i]
+                srg += sampRg[i]
+                sbg += sampBg[i]
+            }
+            sy /= keepCnt
+            srg /= keepCnt
+            sbg /= keepCnt
+            var vy = 0f
+            var vrg = 0f
+            var vbg = 0f
+            for (k in 0 until keepCnt) {
+                val i = order[k]
+                val dy = sampY[i] - sy
+                val drg = sampRg[i] - srg
+                val dbg = sampBg[i] - sbg
+                vy += dy * dy
+                vrg += drg * drg
+                vbg += dbg * dbg
+            }
+            val invSigY = 1f / (sqrt(vy / keepCnt) * 2.2f).coerceIn(0.09f, 0.30f)
+            val invSigC = 1f / (sqrt((vrg + vbg) / (2f * keepCnt)) * 2.4f).coerceIn(0.075f, 0.26f)
 
             val dist = FloatArray(n) { 1e6f }
-            val seedR = (min(w, h) / 28).coerceIn(2, 5)
+            val seedR = (min(w, h) / 26).coerceIn(2, 6)
             for (ky in -seedR..seedR) {
                 val py = fy + ky
                 if (py !in 0 until h) continue
@@ -2020,35 +2259,45 @@ class PortraitBokehProcessor(
                     if (px !in 0 until w) continue
                     if (kx * kx + ky * ky <= seedR * seedR) {
                         val idx = py * w + px
-                        val dr = cr[idx] - sr
-                        val dg = cg[idx] - sg
-                        val db = cb[idx] - sb
-                        val cdist = sqrt(dr * dr + dg * dg + db * db)
-                        if (cdist < 0.24f) {
-                            dist[idx] = cdist * 0.25f
+                        val ny = (pyLuma[idx] - sy) * invSigY
+                        val nrg = (prg[idx] - srg) * invSigC
+                        val nbg = (pbg[idx] - sbg) * invSigC
+                        val pdist = sqrt(ny * ny * 0.45f + (nrg * nrg + nbg * nbg) * 0.55f)
+                        if (pdist < 1.35f) {
+                            dist[idx] = pdist * 0.018f
                         }
                     }
                 }
             }
             dist[fy * w + fx] = 0f
 
-            val baseStep = 0.28f / min(w, h).coerceAtLeast(1).toFloat()
-            val edgeBarrier = 0.45f
-            val seedColorWeight = 0.055f
+            val minDim = min(w, h).coerceAtLeast(1).toFloat()
+            val baseStep = 0.24f / minDim
+            val invW = 1f / w.coerceAtLeast(1).toFloat()
+            val invH = 1f / h.coerceAtLeast(1).toFloat()
+            val edgeBarrier = 0.52f
+            val seedColorWeight = 0.062f
 
             fun stepCost(curIdx: Int, nbrIdx: Int, stepLen: Float): Float {
-                val dr = cr[curIdx] - cr[nbrIdx]
-                val dg = cg[curIdx] - cg[nbrIdx]
-                val db = cb[curIdx] - cb[nbrIdx]
-                val edgeJump = sqrt(dr * dr * 0.34f + dg * dg * 0.44f + db * db * 0.22f)
+                val dy = pyLuma[curIdx] - pyLuma[nbrIdx]
+                val drg = prg[curIdx] - prg[nbrIdx]
+                val dbg = pbg[curIdx] - pbg[nbrIdx]
+                val edgeJump = sqrt(dy * dy * 0.55f + (drg * drg + dbg * dbg) * 0.58f)
 
-                val srd = cr[curIdx] - sr
-                val sgd = cg[curIdx] - sg
-                val sbd = cb[curIdx] - sb
-                val seedJump = sqrt(srd * srd + sgd * sgd + sbd * sbd)
+                val ny = (pyLuma[curIdx] - sy) * invSigY
+                val nrg = (prg[curIdx] - srg) * invSigC
+                val nbg = (pbg[curIdx] - sbg) * invSigC
+                val seedJump = min(3.5f, sqrt(ny * ny * 0.42f + (nrg * nrg + nbg * nbg) * 0.58f))
 
-                val barrier = edgeJump * (0.28f + 1.95f * edgeJump) * edgeBarrier
-                return stepLen * (baseStep + seedColorWeight * seedJump * baseStep * 45f) + barrier
+                val cy = curIdx / w
+                val cx = curIdx - cy * w
+                val dxf = (cx - fx) * invW
+                val dyf = (cy - fy) * invH
+                val radial2 = dxf * dxf + dyf * dyf
+                val spatialPen = 0.0028f * (radial2 - 0.05f).coerceAtLeast(0f)
+
+                val barrier = edgeJump * (0.30f + 2.25f * edgeJump) * edgeBarrier
+                return stepLen * (baseStep + seedColorWeight * seedJump * baseStep * 28f + spatialPen) + barrier
             }
 
             // 4-direction fast sweeping (2 iterations)
@@ -2100,8 +2349,8 @@ class PortraitBokehProcessor(
             }
 
             val tightness = (1.12f - (focusGain - 0.72f) * 0.34f).coerceIn(0.78f, 1.24f)
-            val fgLo = 0.088f * tightness
-            val fgHi = 0.235f * tightness
+            val fgLo = 0.092f * tightness
+            val fgHi = 0.245f * tightness
             return FloatArray(n) { i ->
                 (1f - smoothStepCompanion(fgLo, fgHi, dist[i])).coerceIn(0f, 1f)
             }

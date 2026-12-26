@@ -197,6 +197,12 @@ class PortraitPreviewGLRenderer(
     private var rackTriggeredAtMs: Long = 0L
     @Volatile
     private var rackMaxHoldMs: Long = 0L
+    @Volatile
+    private var awaitingTapMaskSync: Boolean = false
+    @Volatile
+    private var tapTargetX: Float = 0.5f
+    @Volatile
+    private var tapTargetY: Float = 0.45f
     private var lastMaskSubjectMode: PortraitSubjectMode? = null
     private var lastAfFocusedState: Boolean = true
     private var lastSyncFocusX: Float = 0.5f
@@ -345,16 +351,29 @@ class PortraitPreviewGLRenderer(
         }
     }
 
-    fun updateFocusPoint(normX: Float, normY: Float, afFocused: Boolean? = null) {
+    fun updateFocusPoint(
+        normX: Float,
+        normY: Float,
+        afFocused: Boolean? = null,
+        isExplicitTap: Boolean = false,
+    ) {
         val nx = normX.coerceIn(0.08f, 0.92f)
         val ny = normY.coerceIn(0.08f, 0.92f)
-        if (abs(nx - targetFocusNormX) > 0.04f || abs(ny - targetFocusNormY) > 0.04f) {
+        if (isExplicitTap) {
+            // Instant optical rack-focus pull right on the user's tap so detection & mask swap
+            // happen completely invisibly behind a real lens-defocus transition.
+            awaitingTapMaskSync = true
+            tapTargetX = nx
+            tapTargetY = ny
+            triggerRackVeil(640L)
+            animRackBlur = maxOf(animRackBlur, 0.62f)
+        } else if (abs(nx - targetFocusNormX) > 0.04f || abs(ny - targetFocusNormY) > 0.04f) {
             triggerRackVeil(420L)
         }
         targetFocusNormX = nx
         targetFocusNormY = ny
         if (afFocused != null) {
-            if (lastAfFocusedState && !afFocused) {
+            if (lastAfFocusedState && !afFocused && !isExplicitTap) {
                 triggerRackVeil(420L)
             }
             lastAfFocusedState = afFocused
@@ -702,7 +721,12 @@ class PortraitPreviewGLRenderer(
         pendingMaskFrame = null
         val nx = frame.focusNormX.coerceIn(0.08f, 0.92f)
         val ny = frame.focusNormY.coerceIn(0.08f, 0.92f)
-        if (lastMaskSubjectMode != null && frame.subjectMode != lastMaskSubjectMode) {
+        if (awaitingTapMaskSync) {
+            val distToTap = abs(nx - tapTargetX) + abs(ny - tapTargetY)
+            if (distToTap <= 0.14f || frame.subjectMode == PortraitSubjectMode.STANDBY_SHARP) {
+                awaitingTapMaskSync = false
+            }
+        } else if (lastMaskSubjectMode != null && frame.subjectMode != lastMaskSubjectMode) {
             triggerRackVeil(380L)
         } else if (abs(nx - lastSyncFocusX) > 0.16f || abs(ny - lastSyncFocusY) > 0.16f) {
             triggerRackVeil(360L)
@@ -791,18 +815,21 @@ class PortraitPreviewGLRenderer(
             animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.34f
             animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.34f
 
-            // Release rack-focus sync veil once optical AF + subject mask harmonize (or failsafe timeout)
+            // Release rack-focus sync veil once the NEW tapped subject mask + AF harmonize (or failsafe timeout)
             val nowMs = SystemClock.elapsedRealtime()
             val rackElapsed = nowMs - rackTriggeredAtMs
             if (targetRackBlur > 0.01f) {
-                val maskSynced = hasValidMask || lastMaskSubjectMode == PortraitSubjectMode.STANDBY_SHARP
-                val afSettled = animFocusGain >= 0.88f
-                if ((rackElapsed >= 165L && maskSynced && afSettled) || rackElapsed >= rackMaxHoldMs) {
+                val maskSynced = !awaitingTapMaskSync &&
+                    (hasValidMask || lastMaskSubjectMode == PortraitSubjectMode.STANDBY_SHARP)
+                val afSettled = animFocusGain >= 0.86f
+                val minPullMs = if (rackMaxHoldMs >= 600L) 240L else 165L
+                if ((rackElapsed >= minPullMs && maskSynced && afSettled) || rackElapsed >= rackMaxHoldMs) {
                     targetRackBlur = 0f
                     rackMaxHoldMs = 0L
+                    awaitingTapMaskSync = false
                 }
             }
-            val rackRate = if (targetRackBlur > animRackBlur) 0.42f else 0.15f
+            val rackRate = if (targetRackBlur > animRackBlur) 0.50f else 0.16f
             animRackBlur += (targetRackBlur - animRackBlur) * rackRate
             if (abs(targetRackBlur - animRackBlur) < 0.008f) animRackBlur = targetRackBlur
 
@@ -1400,7 +1427,7 @@ class PortraitPreviewGLRenderer(
             void main() {
                 gl_Position = vec4(aPos, 0.0, 1.0);
                 // Subtle optical focus-breathing zoom synced across camera + mask layers
-                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.018 * uRackBlurMix) + vec2(0.5);
+                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.024 * uRackBlurMix) + vec2(0.5);
                 vScreenUv = zoomed;
                 vec2 cropped = zoomed * uCropScaleOffset.xy + uCropScaleOffset.zw;
                 vec2 rotated = rotateUv(cropped, uRotMode);
@@ -1430,19 +1457,20 @@ class PortraitPreviewGLRenderer(
             out vec4 fragColor;
 
             vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
-                vec2 r = uCameraTexel * (16.0 * uRackBlurMix);
-                vec3 acc = centerRgb * 1.4;
-                float wSum = 1.4;
-                for (int i = 0; i < 6; i++) {
-                    float a1 = float(i) * 1.04719755;
-                    vec2 uv1 = clamp(uv + vec2(cos(a1), sin(a1)) * r * 0.48, vec2(0.002), vec2(0.998));
-                    acc += texture(uCameraTex, uv1).rgb * 1.1;
-                    wSum += 1.1;
-
-                    float a2 = a1 + 0.52359878;
-                    vec2 uv2 = clamp(uv + vec2(cos(a2), sin(a2)) * r, vec2(0.002), vec2(0.998));
-                    acc += texture(uCameraTex, uv2).rgb * 0.85;
-                    wSum += 0.85;
+                // 19-tap golden-angle optical defocus disc with gentle highlight bloom (zero hex ringing)
+                float maxR = 20.0 * uRackBlurMix;
+                vec3 acc = centerRgb * 1.15;
+                float wSum = 1.15;
+                for (int i = 0; i < 18; i++) {
+                    float fi = float(i);
+                    float rad = sqrt((fi + 0.5) / 18.0) * maxR;
+                    float ang = fi * 2.39996323;
+                    vec2 suv = clamp(uv + vec2(cos(ang), sin(ang)) * uCameraTexel * rad, vec2(0.002), vec2(0.998));
+                    vec3 c = texture(uCameraTex, suv).rgb;
+                    float l = dot(c, vec3(0.299, 0.587, 0.114));
+                    float w = 1.0 + max(0.0, l - 0.72) * 0.45;
+                    acc += c * w;
+                    wSum += w;
                 }
                 return acc / wSum;
             }
@@ -1724,7 +1752,7 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 gl_Position = vec4(aPos, 0.0, 1.0);
-                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.018 * uRackBlurMix) + vec2(0.5);
+                vec2 zoomed = (aTex - vec2(0.5)) / (1.0 + 0.024 * uRackBlurMix) + vec2(0.5);
                 vScreenUv = zoomed;
                 vec2 cropped = zoomed * uCropScaleOffset.xy + uCropScaleOffset.zw;
                 vec2 rotated = rotateUv(cropped, uRotMode);
@@ -1753,19 +1781,19 @@ class PortraitPreviewGLRenderer(
             varying vec2 vScreenUv;
 
             vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
-                vec2 r = uCameraTexel * (16.0 * uRackBlurMix);
-                vec3 acc = centerRgb * 1.4;
-                float wSum = 1.4;
-                for (int i = 0; i < 6; i++) {
-                    float a1 = float(i) * 1.04719755;
-                    vec2 uv1 = clamp(uv + vec2(cos(a1), sin(a1)) * r * 0.48, vec2(0.002), vec2(0.998));
-                    acc += texture2D(uCameraTex, uv1).rgb * 1.1;
-                    wSum += 1.1;
-
-                    float a2 = a1 + 0.52359878;
-                    vec2 uv2 = clamp(uv + vec2(cos(a2), sin(a2)) * r, vec2(0.002), vec2(0.998));
-                    acc += texture2D(uCameraTex, uv2).rgb * 0.85;
-                    wSum += 0.85;
+                float maxR = 20.0 * uRackBlurMix;
+                vec3 acc = centerRgb * 1.15;
+                float wSum = 1.15;
+                for (int i = 0; i < 18; i++) {
+                    float fi = float(i);
+                    float rad = sqrt((fi + 0.5) / 18.0) * maxR;
+                    float ang = fi * 2.39996323;
+                    vec2 suv = clamp(uv + vec2(cos(ang), sin(ang)) * uCameraTexel * rad, vec2(0.002), vec2(0.998));
+                    vec3 c = texture2D(uCameraTex, suv).rgb;
+                    float l = dot(c, vec3(0.299, 0.587, 0.114));
+                    float w = 1.0 + max(0.0, l - 0.72) * 0.45;
+                    acc += c * w;
+                    wSum += w;
                 }
                 return acc / wSum;
             }

@@ -368,7 +368,12 @@ fun CameraPreviewSurface(
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val nx = (offset.x / w).coerceIn(0f, 1f)
                         val ny = (offset.y / h).coerceIn(0f, 1f)
-                        activePortraitGlRenderer?.updateFocusPoint(nx, ny, afFocused = false)
+                        activePortraitGlRenderer?.updateFocusPoint(
+                            normX = nx,
+                            normY = ny,
+                            afFocused = false,
+                            isExplicitTap = true,
+                        )
                         val (sensorX, sensorY) = mapTapToSensorNormalized(nx, ny, facing, displayRotation)
                         onTapToFocus(sensorX, sensorY, offset.x, offset.y, nx, ny)
                     }

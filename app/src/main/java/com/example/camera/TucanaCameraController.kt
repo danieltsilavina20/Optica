@@ -1014,7 +1014,10 @@ class TucanaCameraController(
                                                         if (maskFrame != null && maskFrame.presenceAlpha > 0.15f) {
                                                             lastLiveBokehActiveMs = SystemClock.elapsedRealtime()
                                                         }
-                                                        if (allowAutoEyeFocus && maskFrame?.detectedEyeFocusNorm != null) {
+                                                        if (allowAutoEyeFocus &&
+                                                            !isPortraitObjectFocusArmed &&
+                                                            maskFrame?.detectedEyeFocusNorm != null
+                                                        ) {
                                                             activeFocusDisplayNorm = maskFrame.detectedEyeFocusNorm
                                                         }
                                                         if (activeSubjectTrackingEnabled) {
@@ -1430,7 +1433,14 @@ class TucanaCameraController(
     }
 
     fun updatePortraitFocusDisplayNorm(nx: Float, ny: Float) {
-        activeFocusDisplayNorm = nx.coerceIn(0.08f, 0.92f) to ny.coerceIn(0.08f, 0.92f)
+        val clampedX = nx.coerceIn(0.08f, 0.92f)
+        val clampedY = ny.coerceIn(0.08f, 0.92f)
+        activeFocusDisplayNorm = clampedX to clampedY
+        userManualFocusTimestampMs = SystemClock.elapsedRealtime()
+        if (activeSessionOptions.cameraMode == OpticaCameraMode.BOKEH) {
+            isPortraitObjectFocusArmed = true
+            portraitBokehProcessor.resetTemporalForNewTap()
+        }
     }
 
     fun updateZoomRatio(sensorZoomRatio: Float) {

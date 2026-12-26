@@ -853,6 +853,63 @@ class OpticaComputationalTest {
     }
 
     @Test
+    fun `bokeh tap arbitration distinguishes object tap from human tap and isolates clicked person`() {
+        val w = 32
+        val h = 24
+        val mask = FloatArray(w * h) { 0.0f }
+        // Person A on left (x=3..9, y=4..19)
+        for (y in 4..19) {
+            for (x in 3..9) mask[y * w + x] = 0.95f
+        }
+        // Person B on right (x=21..27, y=4..19)
+        for (y in 4..19) {
+            for (x in 21..27) mask[y * w + x] = 0.95f
+        }
+
+        val (offMean, offPeak) = PortraitBokehProcessor.sampleTapHumanConfidence(mask, w, h, 0.50f, 0.50f)
+        assertTrue("Tapping empty center between people must read as object/off-human", offMean < 0.1f && offPeak < 0.1f)
+
+        val (onMean, onPeak) = PortraitBokehProcessor.sampleTapHumanConfidence(mask, w, h, 0.20f, 0.50f)
+        assertTrue("Tapping Person A must read as human", onMean > 0.7f && onPeak > 0.9f)
+
+        PortraitBokehProcessor.isolateTappedHumanComponent(mask, w, h, 0.20f, 0.50f)
+        assertTrue("Tapped Person A must remain sharp", mask[10 * w + 6] >= 0.90f)
+        assertTrue("Un-tapped Person B must soften into bokeh", mask[10 * w + 24] <= 0.20f)
+    }
+
+    @Test
+    fun `geodesic object mask resists outlier highlight pixel inside tap patch`() {
+        val w = 40
+        val h = 32
+        val pixels = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            val onObject = x in 14..26 && y in 10..22
+            if (x == 20 && y == 16) {
+                // Bright specular glint right at tap center must NOT break object lock!
+                0xFFFFFFFF.toInt()
+            } else if (onObject) {
+                (0xFF shl 24) or (188 shl 16) or (66 shl 8) or 52
+            } else {
+                // Distinct cool neutral background
+                (0xFF shl 24) or (72 shl 16) or (98 shl 8) or 126
+            }
+        }
+        val out = PortraitBokehProcessor.buildGeodesicObjectMask(
+            pixels = pixels,
+            w = w,
+            h = h,
+            focusNormX = 20f / (w - 1),
+            focusNormY = 16f / (h - 1),
+            focusGain = 1.0f,
+        )
+        val objEdgeConfidence = out[14 * w + 17]
+        val bgConfidence = out[5 * w + 5]
+        assertTrue("Expected solid confidence across red object despite glint, got $objEdgeConfidence", objEdgeConfidence > 0.75f)
+        assertTrue("Expected background rejected cleanly, got $bgConfidence", bgConfidence < 0.15f)
+    }
+
+    @Test
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())

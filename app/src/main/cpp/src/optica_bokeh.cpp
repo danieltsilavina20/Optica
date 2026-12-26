@@ -83,22 +83,72 @@ void build_geodesic_object_mask(
     const int fx = std::clamp(static_cast<int>(std::lround(focus_norm_x * (w - 1))), 2, w - 3);
     const int fy = std::clamp(static_cast<int>(std::lround(focus_norm_y * (h - 1))), 2, h - 3);
 
-    // Estimate local seed color prototype around AF point (3x3 average)
-    float sr = 0.0f, sg = 0.0f, sb = 0.0f;
-    for (int ky = -1; ky <= 1; ++ky) {
-        for (int kx = -1; kx <= 1; ++kx) {
-            const int idx = (fy + ky) * w + (fx + kx);
-            sr += cr[idx];
-            sg += cg[idx];
-            sb += cb[idx];
+    // Robust outlier-trimmed 5x5 perceptual seed prototype (luma Y + chroma R-G, B-G)
+    // Prevents taps on fabric highlights, glints, or shadow stripes from losing the subject.
+    struct SeedSample { float y, rg, bg, dist2; };
+    std::vector<SeedSample> samples;
+    samples.reserve(25);
+    float sum_y = 0.0f, sum_rg = 0.0f, sum_bg = 0.0f;
+    int s_cnt = 0;
+    for (int ky = -2; ky <= 2; ++ky) {
+        const int py = std::clamp(fy + ky, 0, h - 1);
+        for (int kx = -2; kx <= 2; ++kx) {
+            const int px = std::clamp(fx + kx, 0, w - 1);
+            const int idx = py * w + px;
+            const float yv = 0.299f * cr[idx] + 0.587f * cg[idx] + 0.114f * cb[idx];
+            const float rg = cr[idx] - cg[idx];
+            const float bg = cb[idx] - cg[idx];
+            samples.push_back({yv, rg, bg, 0.0f});
+            sum_y += yv;
+            sum_rg += rg;
+            sum_bg += bg;
+            ++s_cnt;
         }
     }
-    sr *= (1.0f / 9.0f);
-    sg *= (1.0f / 9.0f);
-    sb *= (1.0f / 9.0f);
+    const float inv_s = 1.0f / std::max(1, s_cnt);
+    const float raw_my = sum_y * inv_s;
+    const float raw_mrg = sum_rg * inv_s;
+    const float raw_mbg = sum_bg * inv_s;
+    for (auto& s : samples) {
+        const float dy = s.y - raw_my;
+        const float drg = s.rg - raw_mrg;
+        const float dbg = s.bg - raw_mbg;
+        s.dist2 = dy * dy + 1.4f * (drg * drg + dbg * dbg);
+    }
+    std::sort(samples.begin(), samples.end(), [](const SeedSample& a, const SeedSample& b) {
+        return a.dist2 < b.dist2;
+    });
+    const int keep_cnt = std::max(5, (static_cast<int>(samples.size()) * 13) / 20); // Keep closest 65%
+    float sy = 0.0f, srg = 0.0f, sbg = 0.0f;
+    for (int i = 0; i < keep_cnt; ++i) {
+        sy += samples[i].y;
+        srg += samples[i].rg;
+        sbg += samples[i].bg;
+    }
+    sy /= static_cast<float>(keep_cnt);
+    srg /= static_cast<float>(keep_cnt);
+    sbg /= static_cast<float>(keep_cnt);
+    float vy = 0.0f, vrg = 0.0f, vbg = 0.0f;
+    for (int i = 0; i < keep_cnt; ++i) {
+        const float dy = samples[i].y - sy;
+        const float drg = samples[i].rg - srg;
+        const float dbg = samples[i].bg - sbg;
+        vy += dy * dy;
+        vrg += drg * drg;
+        vbg += dbg * dbg;
+    }
+    const float inv_sig_y = 1.0f / std::clamp(std::sqrt(vy / keep_cnt) * 2.2f, 0.09f, 0.30f);
+    const float inv_sig_c = 1.0f / std::clamp(std::sqrt((vrg + vbg) / (2.0f * keep_cnt)) * 2.4f, 0.075f, 0.26f);
+
+    std::vector<float> py_luma(n), prg(n), pbg(n);
+    for (int i = 0; i < n; ++i) {
+        py_luma[i] = 0.299f * cr[i] + 0.587f * cg[i] + 0.114f * cb[i];
+        prg[i] = cr[i] - cg[i];
+        pbg[i] = cb[i] - cg[i];
+    }
 
     std::vector<float> dist(n, 1e6f);
-    const int seed_r = std::clamp(std::min(w, h) / 28, 2, 5);
+    const int seed_r = std::clamp(std::min(w, h) / 26, 2, 6);
     for (int ky = -seed_r; ky <= seed_r; ++ky) {
         const int py = fy + ky;
         if (py < 0 || py >= h) continue;
@@ -107,41 +157,51 @@ void build_geodesic_object_mask(
             if (px < 0 || px >= w) continue;
             if (kx * kx + ky * ky <= seed_r * seed_r) {
                 const int idx = py * w + px;
-                const float dr = cr[idx] - sr;
-                const float dg = cg[idx] - sg;
-                const float db = cb[idx] - sb;
-                const float cdist = std::sqrt(dr * dr + dg * dg + db * db);
-                if (cdist < 0.24f) {
-                    dist[idx] = cdist * 0.25f;
+                const float ny = (py_luma[idx] - sy) * inv_sig_y;
+                const float nrg = (prg[idx] - srg) * inv_sig_c;
+                const float nbg = (pbg[idx] - sbg) * inv_sig_c;
+                const float pdist = std::sqrt(ny * ny * 0.45f + (nrg * nrg + nbg * nbg) * 0.55f);
+                if (pdist < 1.35f) {
+                    dist[idx] = pdist * 0.018f;
                 }
             }
         }
     }
     dist[fy * w + fx] = 0.0f;
 
-    const float base_step = 0.28f / static_cast<float>(std::max(1, std::min(w, h)));
-    constexpr float kEdgeBarrier = 0.45f;
-    constexpr float kSeedColorWeight = 0.055f;
+    const float min_dim = static_cast<float>(std::max(1, std::min(w, h)));
+    const float base_step = 0.24f / min_dim;
+    const float inv_w = 1.0f / static_cast<float>(std::max(1, w));
+    const float inv_h = 1.0f / static_cast<float>(std::max(1, h));
+    constexpr float kEdgeBarrier = 0.52f;
+    constexpr float kSeedColorWeight = 0.062f;
 
     auto step_cost = [&](int cur_idx, int nbr_idx, float step_len) -> float {
-        const float dr = cr[cur_idx] - cr[nbr_idx];
-        const float dg = cg[cur_idx] - cg[nbr_idx];
-        const float db = cb[cur_idx] - cb[nbr_idx];
-        const float edge_jump = std::sqrt(dr * dr * 0.34f + dg * dg * 0.44f + db * db * 0.22f);
+        const float dy = py_luma[cur_idx] - py_luma[nbr_idx];
+        const float drg = prg[cur_idx] - prg[nbr_idx];
+        const float dbg = pbg[cur_idx] - pbg[nbr_idx];
+        const float edge_jump = std::sqrt(dy * dy * 0.55f + (drg * drg + dbg * dbg) * 0.58f);
 
-        const float sr_d = cr[cur_idx] - sr;
-        const float sg_d = cg[cur_idx] - sg;
-        const float sb_d = cb[cur_idx] - sb;
-        const float seed_jump = std::sqrt(sr_d * sr_d + sg_d * sg_d + sb_d * sb_d);
+        const float ny = (py_luma[cur_idx] - sy) * inv_sig_y;
+        const float nrg = (prg[cur_idx] - srg) * inv_sig_c;
+        const float nbg = (pbg[cur_idx] - sbg) * inv_sig_c;
+        const float seed_jump = std::min(3.5f, std::sqrt(ny * ny * 0.42f + (nrg * nrg + nbg * nbg) * 0.58f));
 
-        // Edge squared suppresses noise inside object texture while erecting steep walls on true boundaries
-        const float barrier = edge_jump * (0.28f + 1.95f * edge_jump) * kEdgeBarrier;
-        return step_len * (base_step + kSeedColorWeight * seed_jump * base_step * 45.0f) + barrier;
+        // Mild focal cohesion keeps same-color distant background walls from popping sharp
+        const int cy = cur_idx / w;
+        const int cx = cur_idx - cy * w;
+        const float dx_f = (cx - fx) * inv_w;
+        const float dy_f = (cy - fy) * inv_h;
+        const float radial2 = dx_f * dx_f + dy_f * dy_f;
+        const float spatial_pen = 0.0028f * std::max(0.0f, radial2 - 0.05f);
+
+        // Quadratic edge barrier ignores fine object texture while sealing hard silhouettes
+        const float barrier = edge_jump * (0.30f + 2.25f * edge_jump) * kEdgeBarrier;
+        return step_len * (base_step + kSeedColorWeight * seed_jump * base_step * 28.0f + spatial_pen) + barrier;
     };
 
     // 4-direction Fast Sweeping passes propagate geodesic distance across whole image
     for (int sweep = 0; sweep < 2; ++sweep) {
-        // Top-Left -> Bottom-Right
         for (int y = 0; y < h; ++y) {
             const int row = y * w;
             for (int x = 0; x < w; ++x) {
@@ -153,7 +213,6 @@ void build_geodesic_object_mask(
                 dist[idx] = d;
             }
         }
-        // Bottom-Right -> Top-Left
         for (int y = h - 1; y >= 0; --y) {
             const int row = y * w;
             for (int x = w - 1; x >= 0; --x) {
@@ -165,7 +224,6 @@ void build_geodesic_object_mask(
                 dist[idx] = d;
             }
         }
-        // Top-Right -> Bottom-Left
         for (int y = 0; y < h; ++y) {
             const int row = y * w;
             for (int x = w - 1; x >= 0; --x) {
@@ -177,7 +235,6 @@ void build_geodesic_object_mask(
                 dist[idx] = d;
             }
         }
-        // Bottom-Left -> Top-Right
         for (int y = h - 1; y >= 0; --y) {
             const int row = y * w;
             for (int x = 0; x < w; ++x) {
@@ -193,18 +250,16 @@ void build_geodesic_object_mask(
 
     // Focus distance gain tightens or relaxes geodesic threshold naturally (never a hard circle)
     const float tightness = std::clamp(1.12f - (focus_gain - 0.72f) * 0.34f, 0.78f, 1.24f);
-    const float fg_lo = 0.088f * tightness;
-    const float fg_hi = 0.235f * tightness;
+    const float fg_lo = 0.092f * tightness;
+    const float fg_hi = 0.245f * tightness;
 
     std::vector<float> raw_alpha(n);
-    std::vector<float> guide(n);
     for (int i = 0; i < n; ++i) {
-        guide[i] = 0.299f * cr[i] + 0.587f * cg[i] + 0.114f * cb[i];
         raw_alpha[i] = 1.0f - optica::smoothstep(fg_lo, fg_hi, dist[i]);
     }
 
     const int guide_r = std::clamp(std::min(w, h) / 34, 3, 9);
-    optica_guided_filter(guide.data(), raw_alpha.data(), out_alpha.data(), w, h, guide_r, 0.0014f);
+    optica_guided_filter(py_luma.data(), raw_alpha.data(), out_alpha.data(), w, h, guide_r, 0.0010f);
     for (int i = 0; i < n; ++i) {
         out_alpha[i] = optica::smoothstep(0.08f, 0.92f, out_alpha[i]);
     }
@@ -937,7 +992,7 @@ bool validate_tap_object_mask(
 
     const float obj_cov = static_cast<float>(obj_hits) / static_cast<float>(std::max(1, n));
     const float border_ratio = static_cast<float>(border_hits) / static_cast<float>(std::max(1, border_total));
-    if (obj_cov < 0.030f || obj_cov > 0.58f || border_ratio > 0.42f || fg_count < 16 || bg_count < 16) {
+    if (obj_cov < 0.022f || obj_cov > 0.62f || border_ratio > 0.42f || fg_count < 14 || bg_count < 14) {
         return false;
     }
 
@@ -960,7 +1015,94 @@ bool validate_tap_object_mask(
     const double cdb = (fg_mb - fg_l) - (bg_mb - bg_l);
     const double chroma_sep = std::sqrt(cdr * cdr + cdg * cdg + cdb * cdb);
 
-    return (color_sep >= 0.22) || (chroma_sep >= 0.065 && color_sep >= 0.10);
+    return (color_sep >= 0.18) || (chroma_sep >= 0.052 && color_sep >= 0.085);
+}
+
+void sample_tap_human_confidence(
+    const float* raw_mask,
+    int mask_w,
+    int mask_h,
+    float focus_norm_x,
+    float focus_norm_y,
+    float& out_mean,
+    float& out_peak
+) {
+    out_mean = 0.0f;
+    out_peak = 0.0f;
+    if (!raw_mask || mask_w <= 0 || mask_h <= 0) return;
+    const int cx = std::clamp(static_cast<int>(std::lround(focus_norm_x * (mask_w - 1))), 0, mask_w - 1);
+    const int cy = std::clamp(static_cast<int>(std::lround(focus_norm_y * (mask_h - 1))), 0, mask_h - 1);
+    const int rad = std::clamp(std::min(mask_w, mask_h) / 36, 2, 5);
+    float sum = 0.0f;
+    int cnt = 0;
+    for (int ky = -rad; ky <= rad; ++ky) {
+        const int py = cy + ky;
+        if (py < 0 || py >= mask_h) continue;
+        for (int kx = -rad; kx <= rad; ++kx) {
+            const int px = cx + kx;
+            if (px < 0 || px >= mask_w) continue;
+            const float v = raw_mask[py * mask_w + px];
+            sum += v;
+            out_peak = std::max(out_peak, v);
+            ++cnt;
+        }
+    }
+    if (cnt > 0) out_mean = sum / static_cast<float>(cnt);
+}
+
+void isolate_tapped_human_component(
+    std::vector<float>& mask,
+    int w,
+    int h,
+    float focus_norm_x,
+    float focus_norm_y
+) {
+    const int n = w * h;
+    if (w < 8 || h < 8 || static_cast<int>(mask.size()) < n) return;
+    const int cx = std::clamp(static_cast<int>(std::lround(focus_norm_x * (w - 1))), 0, w - 1);
+    const int cy = std::clamp(static_cast<int>(std::lround(focus_norm_y * (h - 1))), 0, h - 1);
+    const int rad = std::clamp(std::min(w, h) / 22, 3, 9);
+    int seed = -1;
+    float best_val = 0.30f;
+    for (int ky = -rad; ky <= rad; ++ky) {
+        const int py = cy + ky;
+        if (py < 0 || py >= h) continue;
+        for (int kx = -rad; kx <= rad; ++kx) {
+            const int px = cx + kx;
+            if (px < 0 || px >= w) continue;
+            const int idx = py * w + px;
+            if (mask[idx] > best_val) {
+                best_val = mask[idx];
+                seed = idx;
+            }
+        }
+    }
+    if (seed < 0) return;
+
+    std::vector<uint8_t> visited(n, 0);
+    std::vector<int> queue;
+    queue.reserve(n / 4);
+    visited[seed] = 1;
+    queue.push_back(seed);
+    int kept = 0;
+    size_t head = 0;
+    while (head < queue.size()) {
+        const int cur = queue[head++];
+        ++kept;
+        const int y = cur / w;
+        const int x = cur - y * w;
+        if (x > 0 && !visited[cur - 1] && mask[cur - 1] >= 0.30f) { visited[cur - 1] = 1; queue.push_back(cur - 1); }
+        if (x < w - 1 && !visited[cur + 1] && mask[cur + 1] >= 0.30f) { visited[cur + 1] = 1; queue.push_back(cur + 1); }
+        if (y > 0 && !visited[cur - w] && mask[cur - w] >= 0.30f) { visited[cur - w] = 1; queue.push_back(cur - w); }
+        if (y < h - 1 && !visited[cur + w] && mask[cur + w] >= 0.30f) { visited[cur + w] = 1; queue.push_back(cur + w); }
+    }
+    // Only suppress disconnected non-tapped people if the tapped component is genuinely substantial
+    if (kept < (n / 40)) return;
+    for (int i = 0; i < n; ++i) {
+        if (!visited[i] && mask[i] >= 0.25f) {
+            mask[i] *= 0.14f;
+        }
+    }
 }
 
 std::mutex g_bokeh_mutex;
@@ -1136,14 +1278,28 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     const bool valid_human = (coverage >= 0.042f && coverage <= 0.86f &&
                               core_ratio >= 0.024f && core_purity >= 0.35f);
     const bool tap_allowed = (allow_tap_object == JNI_TRUE);
+    float tap_human_mean = 0.0f;
+    float tap_human_peak = 0.0f;
+    if (tap_allowed && valid_human) {
+        sample_tap_human_confidence(raw_ptr, mask_w, mask_h, focus_norm_x, focus_norm_y, tap_human_mean, tap_human_peak);
+    }
+    const bool user_tapped_off_human = tap_allowed && valid_human && (tap_human_mean < 0.24f && tap_human_peak < 0.42f);
 
-    bool use_human_mode = valid_human;
+    bool use_human_mode = valid_human && !user_tapped_off_human;
     {
         std::lock_guard<std::mutex> lock(g_bokeh_mutex);
         auto it = g_bokeh_sessions.find(session_handle);
         if (it != g_bokeh_sessions.end()) {
             BokehLiveSession& sess = *it->second;
-            if (valid_human) {
+            if (user_tapped_off_human) {
+                if (sess.prev_was_human) {
+                    sess.prev_alpha.clear();
+                    sess.prev_luma.clear();
+                }
+                sess.human_confirm_streak = 0;
+                sess.human_missing_frames = 0;
+                use_human_mode = false;
+            } else if (valid_human) {
                 sess.human_missing_frames = 0;
                 sess.human_confirm_streak = std::min(12, sess.human_confirm_streak + 1);
                 use_human_mode = (sess.human_confirm_streak >= 2 || sess.prev_was_human);
@@ -1165,13 +1321,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
                 sess.prev_alpha.clear();
                 sess.prev_luma.clear();
             } else {
-                if (tap_allowed != sess.prev_allow_tap) {
+                if (tap_allowed != sess.prev_allow_tap || use_human_mode != sess.prev_was_human) {
                     sess.prev_alpha.clear();
                     sess.prev_luma.clear();
                 }
                 sess.prev_was_human = use_human_mode;
                 sess.prev_allow_tap = tap_allowed;
-                sess.presence_fade = std::min(1.0f, sess.presence_fade + (use_human_mode ? 0.24f : 0.28f));
+                sess.presence_fade = std::min(1.0f, sess.presence_fade + (use_human_mode ? 0.24f : 0.34f));
             }
         }
     }
@@ -1198,6 +1354,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
     std::vector<float> coarse(n);
     if (use_human_mode) {
         bilinear_upscale_mask(raw_ptr, mask_w, mask_h, coarse.data(), out_w, out_h);
+        if (tap_allowed) {
+            isolate_tapped_human_component(coarse, out_w, out_h, focus_norm_x, focus_norm_y);
+        }
     }
     env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
 
