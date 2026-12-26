@@ -1,0 +1,538 @@
+====================================================
+OPTICA - RAPPORT DIAGNOSTIC CAMERA2 (TUCANA STEP 1)
+====================================================
+Package      : org.lineageos.aperture.dev
+Device       : Xiaomi Mi Note 10 (tucana / sm6150)
+Android      : 17 (SDK 37)
+Build ID     : CP2A.260605.016
+Total IDs    : 15 (6 avec aperçu)
+CamX Privilege: Espace utilisateur
+CamX SAT IDs  : CamX SAT 6,8,10,11 (PrivApp requis)
+Dual Bokeh ID : CamX Bokeh 7,9 + Optique
+Concurrent    : Non exposé (handover rapide)
+
+--- RESUME DES TESTS PAR ID ---
+[ID 0 ] Principal 108/27MP     | Aperçu OK   | Apercu=true | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 1 ] Frontale 32MP          | Non testé   | Apercu=true | Role=- | LType=- | 3,85mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3280×2464 | YUV=3280×2464
+[ID 2 ] Téléobjectif 2x        | Aperçu OK   | Apercu=true | Role=- | LType=- | 8,16mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 3 ] Ultra Grand-Angle      | Aperçu OK   | Apercu=true | Role=- | LType=- | 2,35mm f/2,20 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 4 ] Macro 2MP              | Aperçu OK   | Apercu=true | Role=- | LType=- | 1,94mm f/2,40 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=1600×1200 | YUV=1600×1200
+[ID 5 ] Téléobjectif 5x OIS    | Aperçu OK   | Apercu=true | Role=- | LType=- | 8,74mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3264×2448 | YUV=3264×2448
+[ID 6 ] Logique SAT #6         | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 7 ] Dual Bokeh #7          | Non testé   | Apercu=false | Role=- | LType=- | 8,16mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 8 ] Logique SAT #8         | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 9 ] Dual Bokeh #9          | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 10] Logique SAT #10        | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 11] Logique SAT #11        | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 12] Spéciale Type6 #12     | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+[ID 13] Frontale Type6 #13     | Non testé   | Apercu=false | Role=- | LType=- | 3,85mm f/2,00 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=3280×2464 | YUV=3280×2464
+[ID 14] Spéciale Type6 #14     | Non testé   | Apercu=false | Role=- | LType=- | 6,74mm f/1,69 | HW=LEVEL_3 | Preview=1600×1200 | JPEG=4032×3024 | YUV=4032×3024
+
+--- DETAILS TECHNIQUES DES CAPTEURS ---
+Camera ID 0 (Principal 108/27MP — s5khmx_tucana • OIS f/1.69)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 1 (Frontale 32MP — s5kgd1_tucana • Active 3280×2464)
+  ActiveArray : 3280x2464 (8,1 MP)
+  MinFocusDist: 0.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  YUV Sizes   : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  RAW Sizes   : 3280×2464
+  RAW10 Sizes : 3280×2464
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 2 (Téléobjectif 2x — s5k2l7 • 12MP Portrait 8.16mm)
+  ActiveArray : 4032x3024 (12,2 MP)
+  MinFocusDist: 3.3333333 dioptres | OIS=false | ZslCtrl=true | RAW=false
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 4032×3024
+  RAW10 Sizes : 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 3 (Ultra Grand-Angle — imx350_tucana • 20MP 2.35mm)
+  ActiveArray : 5184x3880 (20,1 MP)
+  MinFocusDist: 66.666664 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, HFR_VIDEO, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 5184×3880
+  RAW10 Sizes : 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 4 (Macro 2MP — ov02a10_tucana • 1.94mm AF proche)
+  ActiveArray : 1600x1200 (1,9 MP)
+  MinFocusDist: 50.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 1600×1200, 1440×1080, 1280×960, 1560×720, 1440×720, 1280×720, 800×600, 720×480
+  YUV Sizes   : 1600×1200, 1440×1080, 1280×960, 1560×720, 1440×720, 1280×720, 800×600, 720×480
+  RAW Sizes   : 1600×1200
+  RAW10 Sizes : 1600×1200
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 5 (Téléobjectif 5x OIS — ov08a10_tucana • 8MP OIS 8.74mm)
+  ActiveArray : 3264x2448 (8,0 MP)
+  MinFocusDist: 2.0 dioptres | OIS=true | ZslCtrl=true | RAW=false
+  Previewable : true | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080, 1920×1080
+  YUV Sizes   : 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080, 1920×1080
+  RAW Sizes   : 3264×2448
+  RAW10 Sizes : 3264×2448
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 6 (Logique SAT #6 — CamX role 60 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 4032×3024
+  RAW10 Sizes : 6016×4512, 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 7 (Dual Bokeh #7 — CamX role 61 • Dual Bokeh logique (MIUI))
+  ActiveArray : 4032x3024 (12,2 MP)
+  MinFocusDist: 3.3333333 dioptres | OIS=false | ZslCtrl=true | RAW=false
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 4032×3024
+  RAW10 Sizes : 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 8 (Logique SAT #8 — CamX role 62 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880
+  RAW10 Sizes : 6016×4512, 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 9 (Dual Bokeh #9 — CamX role 63 • Dual Bokeh logique (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 10.0x (MaxDigital=10.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 10 (Logique SAT #10 — CamX role 120 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880, 4032×3024
+  RAW10 Sizes : 6016×4512, 5184×3880, 4032×3024
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 11 (Logique SAT #11 — CamX role 180 • Zoom logique 1–50x (MIUI))
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880, 4032×3024, 3264×2448
+  RAW10 Sizes : 6016×4512, 5184×3880, 4032×3024, 3264×2448
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 12 (Spéciale Type6 #12 — CamX role 100 • logical_camera_type=6)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512
+  RAW10 Sizes : 6016×4512
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 13 (Frontale Type6 #13 — CamX role 101 • logical_camera_type=6)
+  ActiveArray : 3280x2464 (8,1 MP)
+  MinFocusDist: 0.0 dioptres | OIS=false | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  YUV Sizes   : 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388, 1920×1440, 2340×1080, 2160×1080
+  RAW Sizes   : 3280×2464
+  RAW10 Sizes : 3280×2464
+  VendorKeys  : 0 (Sample: )
+
+Camera ID 14 (Spéciale Type6 #14 — CamX role 102 • logical_camera_type=6)
+  ActiveArray : 6016x4512 (27,1 MP)
+  MinFocusDist: 10.0 dioptres | OIS=true | ZslCtrl=true | RAW=true
+  Previewable : false | logicalCameraType=null | xiaomiRole=null
+  LogicalMulti: false | PhysicalIDs=[]
+  ZoomRange   : 1.0x .. 50.0x (MaxDigital=50.0x)
+  Capabilities: BACKWARD_COMPATIBLE, RAW, YUV_REPROC, PRIVATE_REPROC, READ_SENSOR_SETTINGS, MANUAL_SENSOR, BURST_CAPTURE, MANUAL_POST_PROC
+  JPEG Sizes  : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  YUV Sizes   : 4032×3024, 4032×2268, 3840×2160, 3280×2464, 3264×2448, 3008×2256, 3008×1692, 3008×1388
+  RAW Sizes   : 6016×4512, 5184×3880
+  RAW10 Sizes : 6016×4512, 5184×3880
+  VendorKeys  : 0 (Sample: )
+
+--- JOURNAL D'EXECUTION (311 entrees) ---
+04:12:11.054 [INFO] [ID:0] Détecté (public): Principal 108/27MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.101 [INFO] [ID:1] Détecté (public): Frontale 32MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3280×2464, Flash=false, RAW=3280×2464]
+04:12:11.230 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Photo]…
+04:12:11.286 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:12:11.517 [INFO] [ID:0] Session.onConfigured (+187ms)
+04:12:11.529 [INFO] [ID:0] Session configurée (193ms, total=296ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:12:11.664 [INFO] [ID:0] SOF #1 (+139ms, frame=0)
+04:12:11.696 [INFO] [ID:0] SOF #2 (+172ms, frame=1)
+04:12:11.713 [SUCCESS] [ID:0] 1ère trame reçue en 188ms
+04:12:11.764 [INFO] [ID:0] SOF #3 (+239ms, frame=2)
+04:12:11.350 [INFO] [ID:2] Détecté (public): Téléobjectif 2x [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=4032×3024]
+04:12:11.378 [INFO] [ID:3] Détecté (public): Ultra Grand-Angle [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=5184×3880]
+04:12:11.398 [INFO] [ID:4] Détecté (public): Macro 2MP [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=1600×1200, Flash=true, RAW=1600×1200]
+04:12:11.439 [INFO] [ID:5] Détecté (public): Téléobjectif 5x OIS [Aperçu=OUI, LEVEL_3, Preview=1600×1200, JPEG=3264×2448, Flash=true, RAW=3264×2448]
+04:12:11.461 [INFO] [ID:6] Détecté (public): Logique SAT #6 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.488 [INFO] [ID:7] Détecté (public): Dual Bokeh #7 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=4032×3024]
+04:12:11.509 [INFO] [ID:8] Détecté (public): Logique SAT #8 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.530 [INFO] [ID:9] Détecté (public): Dual Bokeh #9 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.589 [INFO] [ID:10] Détecté (public): Logique SAT #10 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.611 [INFO] [ID:11] Détecté (public): Logique SAT #11 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.642 [INFO] [ID:12] Détecté (public): Spéciale Type6 #12 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.662 [INFO] [ID:13] Détecté (public): Frontale Type6 #13 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=3280×2464, Flash=false, RAW=3280×2464]
+04:12:11.696 [INFO] [ID:14] Détecté (public): Spéciale Type6 #14 [Aperçu=NON(Logique), LEVEL_3, Preview=1600×1200, JPEG=4032×3024, Flash=true, RAW=6016×4512]
+04:12:11.699 [SUCCESS] [ID:-] 15 IDs inventoriés (4 auxiliaires aperçu).
+04:12:12.591 [SUCCESS] [ID:0] Flux validé: 15 trames en 1066ms (13.5 fps)
+04:12:16.306 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Photo]…
+04:12:16.647 [INFO] [ID:0] Fermeture ID 0 terminée en 339ms
+04:12:16.679 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:12:16.849 [INFO] [ID:2] Session.onConfigured (+151ms)
+04:12:16.860 [INFO] [ID:2] Session configurée (159ms, total=190ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:12:16.988 [INFO] [ID:2] SOF #1 (+131ms, frame=0)
+04:12:17.016 [SUCCESS] [ID:2] 1ère trame reçue en 159ms
+04:12:17.020 [INFO] [ID:2] SOF #2 (+163ms, frame=1)
+04:12:17.057 [INFO] [ID:2] SOF #3 (+200ms, frame=2)
+04:12:17.488 [SUCCESS] [ID:2] Flux validé: 15 trames en 631ms (23.8 fps)
+04:12:19.425 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Photo]…
+04:12:19.563 [INFO] [ID:2] Fermeture ID 2 terminée en 137ms
+04:12:19.595 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:12:19.772 [INFO] [ID:0] Session.onConfigured (+156ms)
+04:12:19.779 [INFO] [ID:0] Session configurée (160ms, total=192ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:12:19.939 [INFO] [ID:0] SOF #1 (+162ms, frame=0)
+04:12:19.957 [SUCCESS] [ID:0] 1ère trame reçue en 180ms
+04:12:19.976 [INFO] [ID:0] SOF #2 (+199ms, frame=1)
+04:12:20.004 [INFO] [ID:0] SOF #3 (+226ms, frame=2)
+04:12:20.425 [SUCCESS] [ID:0] Flux validé: 15 trames en 647ms (23.2 fps)
+04:12:21.128 [INFO] [ID:0] Fermeture ID 0 terminée en 200ms
+04:12:21.154 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+04:12:21.169 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30]
+04:12:21.637 [INFO] [ID:5] Session.onConfigured (+449ms)
+04:12:21.644 [INFO] [ID:5] Session configurée (451ms, total=485ms): Preview=1440×1080 | Capture=1440×1080 | Mode=Photo
+04:12:21.838 [INFO] [ID:5] SOF #1 (+198ms, frame=0)
+04:12:21.858 [SUCCESS] [ID:5] 1ère trame reçue en 218ms
+04:12:21.888 [INFO] [ID:5] SOF #2 (+247ms, frame=1)
+04:12:21.938 [INFO] [ID:5] SOF #3 (+298ms, frame=2)
+04:12:22.716 [SUCCESS] [ID:5] Flux validé: 15 trames en 1075ms (13.9 fps)
+04:12:32.183 [SUCCESS] [ID:5] Photo HDR+ fusionné (3 trames, 1080×1440, 351 Ko)
+04:12:34.258 [INFO] [ID:5] Fermeture ID 5 terminée en 242ms
+04:12:50.885 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+04:12:50.910 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30]
+04:12:51.452 [INFO] [ID:5] Session.onConfigured (+515ms)
+04:12:51.456 [INFO] [ID:5] Session configurée (517ms, total=570ms): Preview=1440×1080 | Capture=1440×1080 | Mode=Photo
+04:12:51.633 [INFO] [ID:5] SOF #1 (+178ms, frame=0)
+04:12:51.648 [SUCCESS] [ID:5] 1ère trame reçue en 193ms
+04:12:51.665 [INFO] [ID:5] SOF #2 (+210ms, frame=1)
+04:12:51.698 [INFO] [ID:5] SOF #3 (+243ms, frame=2)
+04:12:52.477 [SUCCESS] [ID:5] Flux validé: 15 trames en 1021ms (14.7 fps)
+04:12:53.520 [INFO] [ID:5] Fermeture ID 5 terminée en 656ms
+04:12:53.525 [INFO] [ID:4] Fermeture session précédente et ouverture ID 4 [Photo]…
+04:12:53.536 [INFO] [ID:4] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:12:53.721 [INFO] [ID:4] Session.onConfigured (+161ms)
+04:12:53.727 [INFO] [ID:4] Session configurée (165ms, total=201ms): Preview=1600×1200 | Capture=1600×1200 | Mode=Photo
+04:12:53.870 [INFO] [ID:4] SOF #1 (+145ms, frame=0)
+04:12:53.899 [SUCCESS] [ID:4] 1ère trame reçue en 174ms
+04:12:53.902 [INFO] [ID:4] SOF #2 (+177ms, frame=1)
+04:12:53.936 [INFO] [ID:4] SOF #3 (+211ms, frame=2)
+04:12:54.633 [INFO] [ID:3] Fermeture session précédente et ouverture ID 3 [Photo]…
+04:12:54.876 [INFO] [ID:4] Fermeture ID 4 terminée en 241ms
+04:12:54.906 [INFO] [ID:3] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:12:55.104 [INFO] [ID:3] Session.onConfigured (+176ms)
+04:12:55.116 [INFO] [ID:3] Session configurée (184ms, total=219ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:12:55.260 [INFO] [ID:3] SOF #1 (+147ms, frame=0)
+04:12:55.284 [SUCCESS] [ID:3] 1ère trame reçue en 171ms
+04:12:55.294 [INFO] [ID:3] SOF #2 (+180ms, frame=1)
+04:12:55.327 [INFO] [ID:3] SOF #3 (+214ms, frame=2)
+04:12:56.148 [SUCCESS] [ID:3] Flux validé: 15 trames en 1034ms (14.5 fps)
+04:12:57.867 [INFO] [ID:4] Fermeture session précédente et ouverture ID 4 [Photo]…
+04:12:58.036 [INFO] [ID:3] Fermeture ID 3 terminée en 168ms
+04:12:58.076 [INFO] [ID:4] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:12:58.237 [INFO] [ID:4] Session.onConfigured (+140ms)
+04:12:58.243 [INFO] [ID:4] Session configurée (144ms, total=183ms): Preview=1600×1200 | Capture=1600×1200 | Mode=Photo
+04:12:58.382 [INFO] [ID:4] SOF #1 (+141ms, frame=0)
+04:12:58.411 [SUCCESS] [ID:4] 1ère trame reçue en 170ms
+04:12:58.414 [INFO] [ID:4] SOF #2 (+173ms, frame=1)
+04:12:58.448 [INFO] [ID:4] SOF #3 (+207ms, frame=2)
+04:12:59.398 [SUCCESS] [ID:4] Flux validé: 15 trames en 1156ms (13.0 fps)
+04:13:03.697 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Photo]…
+04:13:03.928 [INFO] [ID:4] Fermeture ID 4 terminée en 228ms
+04:13:03.967 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:13:04.159 [INFO] [ID:0] Session.onConfigured (+172ms)
+04:13:04.163 [INFO] [ID:0] Session configurée (175ms, total=214ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:13:04.324 [INFO] [ID:0] SOF #1 (+161ms, frame=0)
+04:13:04.357 [INFO] [ID:0] SOF #2 (+195ms, frame=1)
+04:13:04.387 [SUCCESS] [ID:0] 1ère trame reçue en 225ms
+04:13:04.393 [INFO] [ID:0] SOF #3 (+231ms, frame=2)
+04:13:04.824 [SUCCESS] [ID:0] Flux validé: 15 trames en 661ms (22.7 fps)
+04:13:08.221 [INFO] [ID:0] Fermeture ID 0 terminée en 177ms
+04:13:08.307 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Bokeh]…
+04:13:08.325 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:13:08.469 [INFO] [ID:2] Session.onConfigured (+122ms)
+04:13:08.474 [INFO] [ID:2] Session configurée (125ms, total=164ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Bokeh
+04:13:08.671 [INFO] [ID:2] SOF #1 (+198ms, frame=0)
+04:13:08.697 [SUCCESS] [ID:2] 1ère trame reçue en 225ms
+04:13:08.730 [INFO] [ID:2] SOF #2 (+258ms, frame=1)
+04:13:08.745 [INFO] [ID:2] SOF #3 (+273ms, frame=2)
+04:13:09.168 [SUCCESS] [ID:2] Flux validé: 15 trames en 695ms (21.6 fps)
+04:14:09.538 [SUCCESS] [ID:2] Bokeh HDR+ fusionné (3 trames, 2700×3600, 1330 Ko)
+04:14:11.413 [INFO] [ID:2] Fermeture ID 2 terminée en 146ms
+04:14:18.828 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Bokeh]…
+04:14:18.847 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:14:19.029 [INFO] [ID:2] Session.onConfigured (+156ms)
+04:14:19.035 [INFO] [ID:2] Session configurée (159ms, total=206ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Bokeh
+04:14:19.314 [INFO] [ID:2] SOF #1 (+281ms, frame=0)
+04:14:19.349 [INFO] [ID:2] SOF #2 (+314ms, frame=1)
+04:14:19.354 [SUCCESS] [ID:2] 1ère trame reçue en 320ms
+04:14:19.432 [INFO] [ID:2] SOF #3 (+399ms, frame=2)
+04:14:19.841 [SUCCESS] [ID:2] Flux validé: 15 trames en 807ms (18.6 fps)
+04:14:37.232 [SUCCESS] [ID:2] Bokeh HDR+ fusionné (3 trames, 2700×3600, 1026 Ko)
+04:14:38.627 [INFO] [ID:2] Fermeture ID 2 terminée en 230ms
+04:14:51.980 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Bokeh]…
+04:14:51.993 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:14:52.175 [INFO] [ID:2] Session.onConfigured (+152ms)
+04:14:52.179 [INFO] [ID:2] Session configurée (153ms, total=197ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Bokeh
+04:14:52.361 [INFO] [ID:2] SOF #1 (+184ms, frame=0)
+04:14:52.395 [SUCCESS] [ID:2] 1ère trame reçue en 218ms
+04:14:52.396 [INFO] [ID:2] SOF #2 (+219ms, frame=1)
+04:14:52.438 [INFO] [ID:2] SOF #3 (+260ms, frame=2)
+04:14:52.858 [SUCCESS] [ID:2] Flux validé: 15 trames en 681ms (22.0 fps)
+04:14:59.273 [INFO] [ID:2] Fermeture ID 2 terminée en 163ms
+04:15:00.656 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Vidéo]…
+04:15:00.684 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:15:00.870 [INFO] [ID:2] Session.onConfigured (+162ms)
+04:15:00.876 [INFO] [ID:2] Session configurée (166ms, total=215ms): Preview=1920×1080 | Capture=4032×3024 | Mode=Vidéo
+04:15:01.005 [INFO] [ID:2] SOF #1 (+131ms, frame=0)
+04:15:01.038 [INFO] [ID:2] SOF #2 (+164ms, frame=1)
+04:15:01.072 [INFO] [ID:2] SOF #3 (+197ms, frame=2)
+04:15:01.104 [SUCCESS] [ID:2] 1ère trame reçue en 230ms
+04:15:01.647 [SUCCESS] [ID:2] Flux validé: 15 trames en 772ms (19.4 fps)
+04:15:10.290 [INFO] [ID:2] Fermeture session précédente et ouverture ID 2 [Photo]…
+04:15:10.440 [INFO] [ID:2] Fermeture ID 2 terminée en 148ms
+04:15:10.474 [INFO] [ID:2] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0] | FPS=[15..15],[30..30],[8..30]
+04:15:10.647 [INFO] [ID:2] Session.onConfigured (+152ms)
+04:15:10.651 [INFO] [ID:2] Session configurée (155ms, total=188ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:15:10.781 [INFO] [ID:2] SOF #1 (+132ms, frame=0)
+04:15:10.812 [INFO] [ID:2] SOF #2 (+162ms, frame=1)
+04:15:10.815 [SUCCESS] [ID:2] 1ère trame reçue en 166ms
+04:15:10.846 [INFO] [ID:2] SOF #3 (+196ms, frame=2)
+04:15:11.272 [SUCCESS] [ID:2] Flux validé: 15 trames en 623ms (24.1 fps)
+04:15:15.624 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:15.783 [INFO] [ID:2] Fermeture ID 2 terminée en 158ms
+04:15:15.828 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:16.004 [INFO] [ID:0] Session.onConfigured (+156ms)
+04:15:16.009 [INFO] [ID:0] Session configurée (159ms, total=202ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:16.169 [INFO] [ID:0] SOF #1 (+161ms, frame=0)
+04:15:16.198 [SUCCESS] [ID:0] 1ère trame reçue en 190ms
+04:15:16.202 [INFO] [ID:0] SOF #2 (+195ms, frame=1)
+04:15:16.268 [INFO] [ID:0] SOF #3 (+261ms, frame=2)
+04:15:17.030 [SUCCESS] [ID:0] Flux validé: 15 trames en 1023ms (14.7 fps)
+04:15:41.971 [ERROR] [ID:0] Échec 108 MP MFSR: Timed out waiting for 18000 ms
+04:15:45.672 [INFO] [ID:0] Fermeture ID 0 terminée en 261ms
+04:15:47.473 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:47.493 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:47.689 [INFO] [ID:0] Session.onConfigured (+177ms)
+04:15:47.703 [INFO] [ID:0] Session configurée (181ms, total=229ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:47.835 [INFO] [ID:0] SOF #1 (+141ms, frame=0)
+04:15:47.865 [INFO] [ID:0] SOF #2 (+171ms, frame=1)
+04:15:47.869 [SUCCESS] [ID:0] 1ère trame reçue en 175ms
+04:15:47.931 [INFO] [ID:0] SOF #3 (+236ms, frame=2)
+04:15:48.358 [SUCCESS] [ID:0] Flux validé: 15 trames en 664ms (22.6 fps)
+04:15:48.980 [INFO] [ID:0] Fermeture ID 0 terminée en 211ms
+04:15:50.765 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:50.794 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:50.971 [INFO] [ID:0] Session.onConfigured (+158ms)
+04:15:50.975 [INFO] [ID:0] Session configurée (160ms, total=209ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:51.109 [INFO] [ID:0] SOF #1 (+135ms, frame=0)
+04:15:51.145 [SUCCESS] [ID:0] 1ère trame reçue en 171ms
+04:15:51.148 [INFO] [ID:0] SOF #2 (+174ms, frame=1)
+04:15:51.209 [INFO] [ID:0] SOF #3 (+235ms, frame=2)
+04:15:51.634 [SUCCESS] [ID:0] Flux validé: 15 trames en 660ms (22.7 fps)
+04:15:52.914 [INFO] [ID:0] Fermeture ID 0 terminée en 218ms
+04:15:53.954 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:53.968 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:53.990 [ERROR] [ID:0] JobCancellationException: StandaloneCoroutine was cancelled
+04:15:54.071 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:54.103 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:54.299 [INFO] [ID:0] Session.onConfigured (+158ms)
+04:15:54.381 [INFO] [ID:0] Fermeture ID 0 terminée en 82ms
+04:15:54.383 [ERROR] [ID:0] JobCancellationException: StandaloneCoroutine was cancelled
+04:15:54.838 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:54.856 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:55.036 [INFO] [ID:0] Session.onConfigured (+157ms)
+04:15:55.040 [INFO] [ID:0] Session configurée (158ms, total=200ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:55.199 [INFO] [ID:0] SOF #1 (+161ms, frame=0)
+04:15:55.232 [INFO] [ID:0] SOF #2 (+194ms, frame=1)
+04:15:55.253 [SUCCESS] [ID:0] 1ère trame reçue en 215ms
+04:15:55.266 [INFO] [ID:0] SOF #3 (+228ms, frame=2)
+04:15:55.695 [SUCCESS] [ID:0] Flux validé: 15 trames en 657ms (22.8 fps)
+04:15:56.326 [INFO] [ID:0] Fermeture ID 0 terminée en 199ms
+04:15:57.352 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:57.379 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:57.411 [ERROR] [ID:0] JobCancellationException: StandaloneCoroutine was cancelled
+04:15:57.451 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:57.480 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:57.672 [INFO] [ID:0] Session.onConfigured (+159ms)
+04:15:57.677 [INFO] [ID:0] Session configurée (162ms, total=220ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:58.050 [INFO] [ID:0] Fermeture ID 0 terminée en 355ms
+04:15:58.155 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:15:58.166 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:15:58.364 [INFO] [ID:0] Session.onConfigured (+170ms)
+04:15:58.369 [INFO] [ID:0] Session configurée (172ms, total=212ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:15:58.532 [INFO] [ID:0] SOF #1 (+165ms, frame=0)
+04:15:58.561 [INFO] [ID:0] SOF #2 (+194ms, frame=1)
+04:15:58.572 [SUCCESS] [ID:0] 1ère trame reçue en 205ms
+04:15:58.595 [INFO] [ID:0] SOF #3 (+228ms, frame=2)
+04:15:59.022 [SUCCESS] [ID:0] Flux validé: 15 trames en 654ms (22.9 fps)
+04:16:00.713 [INFO] [ID:0] Fermeture ID 0 terminée en 263ms
+04:16:48.499 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:16:48.525 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:16:48.728 [INFO] [ID:0] Session.onConfigured (+169ms)
+04:16:48.737 [INFO] [ID:0] Session configurée (172ms, total=237ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:16:48.873 [INFO] [ID:0] SOF #1 (+141ms, frame=0)
+04:16:48.907 [SUCCESS] [ID:0] 1ère trame reçue en 176ms
+04:16:48.911 [INFO] [ID:0] SOF #2 (+180ms, frame=1)
+04:16:49.002 [INFO] [ID:0] SOF #3 (+270ms, frame=2)
+04:16:49.434 [SUCCESS] [ID:0] Flux validé: 15 trames en 703ms (21.3 fps)
+04:17:18.011 [ERROR] [ID:0] Échec 108 MP MFSR: Timed out waiting for 18000 ms
+04:17:20.470 [INFO] [ID:0] Fermeture ID 0 terminée en 273ms
+04:17:22.522 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:17:22.543 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:17:22.733 [INFO] [ID:0] Session.onConfigured (+163ms)
+04:17:22.738 [INFO] [ID:0] Session configurée (165ms, total=215ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:17:22.875 [INFO] [ID:0] SOF #1 (+137ms, frame=0)
+04:17:22.907 [INFO] [ID:0] SOF #2 (+170ms, frame=1)
+04:17:22.911 [SUCCESS] [ID:0] 1ère trame reçue en 174ms
+04:17:22.980 [INFO] [ID:0] SOF #3 (+242ms, frame=2)
+04:17:23.404 [SUCCESS] [ID:0] Flux validé: 15 trames en 666ms (22.5 fps)
+04:17:26.138 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Vidéo]…
+04:17:26.355 [INFO] [ID:0] Fermeture ID 0 terminée en 216ms
+04:17:26.391 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:17:26.563 [INFO] [ID:0] Session.onConfigured (+153ms)
+04:17:26.570 [INFO] [ID:0] Session configurée (156ms, total=191ms): Preview=1920×1080 | Capture=4032×3024 | Mode=Vidéo
+04:17:26.728 [INFO] [ID:0] SOF #1 (+161ms, frame=0)
+04:17:26.763 [INFO] [ID:0] SOF #2 (+195ms, frame=1)
+04:17:26.767 [SUCCESS] [ID:0] 1ère trame reçue en 199ms
+04:17:26.865 [INFO] [ID:0] SOF #3 (+298ms, frame=2)
+04:17:27.290 [SUCCESS] [ID:0] Flux validé: 15 trames en 722ms (20.8 fps)
+04:17:27.998 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [Photo]…
+04:17:28.243 [INFO] [ID:0] Fermeture ID 0 terminée en 244ms
+04:17:28.276 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:17:28.426 [INFO] [ID:0] Session.onConfigured (+129ms)
+04:17:28.432 [INFO] [ID:0] Session configurée (134ms, total=167ms): Preview=1600×1200 | Capture=4032×3024 | Mode=Photo
+04:17:28.593 [INFO] [ID:0] SOF #1 (+161ms, frame=0)
+04:17:28.625 [SUCCESS] [ID:0] 1ère trame reçue en 193ms
+04:17:28.629 [INFO] [ID:0] SOF #2 (+198ms, frame=1)
+04:17:28.692 [INFO] [ID:0] SOF #3 (+261ms, frame=2)
+04:17:29.121 [SUCCESS] [ID:0] Flux validé: 15 trames en 690ms (21.7 fps)
+04:17:30.331 [INFO] [ID:0] Fermeture ID 0 terminée en 377ms
+04:17:30.334 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+04:17:30.344 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30]
+04:17:30.952 [INFO] [ID:5] Session.onConfigured (+586ms)
+04:17:30.973 [INFO] [ID:5] Session configurée (592ms, total=638ms): Preview=1440×1080 | Capture=1440×1080 | Mode=Photo
+04:17:31.170 [INFO] [ID:5] SOF #1 (+200ms, frame=0)
+04:17:31.190 [SUCCESS] [ID:5] 1ère trame reçue en 220ms
+04:17:31.220 [INFO] [ID:5] SOF #2 (+251ms, frame=1)
+04:17:31.269 [INFO] [ID:5] SOF #3 (+300ms, frame=2)
+04:17:31.892 [SUCCESS] [ID:5] Flux validé: 15 trames en 922ms (16.3 fps)
+04:17:42.615 [SUCCESS] [ID:5] Photo HDR+ fusionné (3 trames, 1080×1440, 390 Ko)
+04:17:45.850 [INFO] [ID:5] Fermeture ID 5 terminée en 218ms
+04:17:45.917 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+04:17:45.942 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30]
+04:17:45.960 [ERROR] [ID:5] JobCancellationException: StandaloneCoroutine was cancelled
+04:18:09.304 [INFO] [ID:5] Fermeture session précédente et ouverture ID 5 [LMC 0xF004]…
+04:18:09.334 [INFO] [ID:5] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[15..15],[30..30],[8..30]
+04:18:09.878 [INFO] [ID:5] Session.onConfigured (+513ms)
+04:18:09.882 [INFO] [ID:5] Session configurée (515ms, total=577ms): Preview=1440×1080 | Capture=1440×1080 | Mode=Photo
+04:18:10.061 [INFO] [ID:5] SOF #1 (+181ms, frame=0)
+04:18:10.079 [SUCCESS] [ID:5] 1ère trame reçue en 199ms
+04:18:10.095 [INFO] [ID:5] SOF #2 (+214ms, frame=1)
+04:18:10.128 [INFO] [ID:5] SOF #3 (+248ms, frame=2)
+04:18:10.721 [SUCCESS] [ID:5] Flux validé: 15 trames en 841ms (17.8 fps)
+04:18:14.774 [INFO] [ID:5] Fermeture ID 5 terminée en 206ms
+04:18:14.779 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:18:14.796 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:18:14.969 [INFO] [ID:0] Session.onConfigured (+153ms)
+04:18:14.975 [INFO] [ID:0] Session configurée (157ms, total=192ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:18:15.139 [INFO] [ID:0] SOF #1 (+165ms, frame=0)
+04:18:15.168 [SUCCESS] [ID:0] 1ère trame reçue en 195ms
+04:18:15.170 [INFO] [ID:0] SOF #2 (+197ms, frame=1)
+04:18:15.233 [INFO] [ID:0] SOF #3 (+260ms, frame=2)
+04:18:15.666 [SUCCESS] [ID:0] Flux validé: 15 trames en 692ms (21.7 fps)
+04:18:38.048 [ERROR] [ID:0] Échec 108 MP MFSR: Timed out waiting for 18000 ms
+04:18:40.357 [INFO] [ID:0] Fermeture ID 0 terminée en 256ms
+04:18:44.653 [INFO] [ID:0] Fermeture session précédente et ouverture ID 0 [108 MP]…
+04:18:44.664 [INFO] [ID:0] HAL Caps: HW=LEVEL_3 | partialRes=2 | OIS=[0, 1] | FPS=[3..10],[10..10],[15..15],[30..30],[8..30]
+04:18:44.854 [INFO] [ID:0] Session.onConfigured (+168ms)
+04:18:44.857 [INFO] [ID:0] Session configurée (169ms, total=203ms): Preview=1600×1200 | Capture=4032×3024 | Mode=108 MP
+04:18:44.992 [INFO] [ID:0] SOF #1 (+136ms, frame=0)
+04:18:45.026 [INFO] [ID:0] SOF #2 (+170ms, frame=1)
+04:18:45.032 [SUCCESS] [ID:0] 1ère trame reçue en 176ms
+04:18:45.060 [INFO] [ID:0] SOF #3 (+204ms, frame=2)
+04:18:45.507 [SUCCESS] [ID:0] Flux validé: 15 trames en 651ms (23.0 fps)
+04:19:50.767 [INFO] [ID:0] Fermeture ID 0 terminée en 251ms

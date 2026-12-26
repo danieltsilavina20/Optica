@@ -225,13 +225,13 @@ object HdrProcessor {
                     val wM = when {
                         ev < -0.15f -> {
                             val validAlt = 1f - smoothStep(240f, 253f, al)
-                            val clipPull = smoothStep(220f, 248f, rl)
-                            validAlt * max(gw, clipPull) * (0.20f + 1.85f * smoothStep(148f, 242f, rl))
+                            val clipPull = smoothStep(218f, 248f, rl)
+                            validAlt * max(gw, clipPull) * (0.08f + 2.25f * smoothStep(192f, 248f, rl))
                         }
                         ev > 0.15f -> {
-                            val validAlt = 1f - smoothStep(232f, 250f, al)
-                            val shadowZone = 1f - smoothStep(32f, 168f, rl)
-                            validAlt * gw * (0.25f + 1.35f * shadowZone)
+                            val validAlt = 1f - smoothStep(230f, 248f, al)
+                            val shadowZone = 1f - smoothStep(28f, 152f, rl)
+                            validAlt * gw * (0.14f + 1.45f * shadowZone)
                         }
                         else -> gw
                     }
@@ -388,11 +388,11 @@ object HdrProcessor {
 
     fun toneMapFilmic(x: Float): Float {
         if (x <= 0f) return 0f
-        // Open, luminous middle-grey anchored filmic curve: 0.18 -> ~0.201 (+0.16 EV),
-        // rich open shadows (no black crush!), silky monotonic HDR highlight roll-off past 4.0.
-        val num = x * (2.40f * x + 0.36f)
-        val den = x * (2.40f * x + 0.40f) + 0.56f
-        return (num / den).coerceIn(0f, 1f)
+        // C1-smooth white-preserving shoulder: preserves Normal ISP contrast & pure whites below 0.75 linear,
+        // rolls off extended HDR highlights (>0.75) smoothly with zero dulling or greying.
+        if (x <= 0.75f) return x
+        val over = x - 0.75f
+        return (0.75f + 0.25f * (1f - kotlin.math.exp(-over / 0.25f))).coerceIn(0f, 1f)
     }
 
     private fun computeEmpiricalGain(
@@ -455,26 +455,26 @@ object HdrProcessor {
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
         val evOpenGain = when {
-            isEnhanced -> 1.07f
-            isMultiFrame -> 1.04f
-            else -> 1.02f
+            isEnhanced -> 1.03f
+            isMultiFrame -> 1.02f
+            else -> 1.01f
         }
         val shadowGain = when {
-            isEnhanced -> 0.32f
-            isMultiFrame -> 0.24f
-            else -> 0.16f
+            isEnhanced -> 0.34f
+            isMultiFrame -> 0.26f
+            else -> 0.20f
         }
         val hiGain = when {
-            isEnhanced -> 0.26f
-            isMultiFrame -> 0.22f
-            else -> 0.18f
+            isEnhanced -> 0.24f
+            isMultiFrame -> 0.20f
+            else -> 0.16f
         }
         val satBase = when {
-            isEnhanced -> 1.01f
-            isMultiFrame -> 0.99f
-            else -> 0.98f
+            isEnhanced -> 1.09f
+            isMultiFrame -> 1.07f
+            else -> 1.05f
         }
-        val contrastGain = if (isEnhanced) 0.07f else 0.05f
+        val contrastGain = if (isEnhanced) 0.16f else if (isMultiFrame) 0.13f else 0.11f
         val invHalfW = 1f / max(1f, w * 0.5f)
         val invHalfH = 1f / max(1f, h * 0.5f)
 
@@ -522,28 +522,20 @@ object HdrProcessor {
                 val adaptedLum = max(1e-5f, lum * evOpenGain * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
                 val mappedLum = toneMapFilmic(adaptedLum)
 
-                // Very subtle corner framing (<= 2.5%) so images remain airy and luminous
-                val nx = (x - w * 0.5f) * invHalfW
-                val vigT = (((nx * nx + ny2) - 0.72f) / 1.28f).coerceIn(0f, 1f)
-                val vig = 1f - 0.025f * vigT
-                val vigLum = mappedLum * vig
+                // Preserve crisp full-frame illumination (zero artificial vignette)
+                val vigLum = mappedLum
 
                 val lumScale = vigLum / max(1e-5f, lum)
                 var outR = r * lumScale
                 var outG = g * lumScale
                 var outB = b * lumScale
 
-                val maxC = max(outR, max(outG, outB))
-                val minC = min(outR, min(outG, outB))
-                val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
-                val densityFactor = 1f - 0.018f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f)
-                val anchorLum = vigLum * densityFactor
-
-                val hiDesat = 1f - 0.24f * smoothStep(0.66f, 1.0f, vigLum)
-                val shDesat = 0.88f + 0.12f * smoothStep(0.015f, 0.14f, vigLum)
+                val anchorLum = vigLum
+                val hiDesat = 1f - 0.08f * smoothStep(0.80f, 1.0f, vigLum)
+                val shDesat = 0.95f + 0.05f * smoothStep(0.015f, 0.12f, vigLum)
                 val satGain = satBase * hiDesat * shDesat
 
-                val midWarmMask = smoothStep(0.14f, 0.36f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                val midWarmMask = smoothStep(0.16f, 0.38f, vigLum) * (1f - smoothStep(0.64f, 0.88f, vigLum))
                 outR *= (1f + 0.008f * midWarmMask)
                 outB *= (1f - 0.008f * midWarmMask)
 
@@ -593,26 +585,26 @@ object HdrProcessor {
         val sxScale = (dsW - 1).toFloat() / max(1, w - 1).toFloat()
         val syScale = (dsH - 1).toFloat() / max(1, h - 1).toFloat()
         val evOpenGain = when {
-            isEnhanced -> 1.07f
-            isMultiFrame -> 1.04f
-            else -> 1.02f
+            isEnhanced -> 1.03f
+            isMultiFrame -> 1.02f
+            else -> 1.01f
         }
         val shadowGain = when {
-            isEnhanced -> 0.32f
-            isMultiFrame -> 0.24f
-            else -> 0.16f
+            isEnhanced -> 0.34f
+            isMultiFrame -> 0.26f
+            else -> 0.20f
         }
         val hiGain = when {
-            isEnhanced -> 0.26f
-            isMultiFrame -> 0.22f
-            else -> 0.18f
+            isEnhanced -> 0.24f
+            isMultiFrame -> 0.20f
+            else -> 0.16f
         }
         val satBase = when {
-            isEnhanced -> 1.01f
-            isMultiFrame -> 0.99f
-            else -> 0.98f
+            isEnhanced -> 1.09f
+            isMultiFrame -> 1.07f
+            else -> 1.05f
         }
-        val contrastGain = if (isEnhanced) 0.07f else 0.05f
+        val contrastGain = if (isEnhanced) 0.16f else if (isMultiFrame) 0.13f else 0.11f
         val invHalfW = 1f / max(1f, w * 0.5f)
         val invHalfH = 1f / max(1f, h * 0.5f)
 
@@ -663,25 +655,19 @@ object HdrProcessor {
                     val adaptedLum = max(1e-5f, lum * evOpenGain * blackToe * shadowMult * hiMult * pxHiPull * localContrast)
                     val mappedLum = toneMapFilmic(adaptedLum)
 
-                    val nx = (x - w * 0.5f) * invHalfW
-                    val vigT = (((nx * nx + ny2) - 0.72f) / 1.28f).coerceIn(0f, 1f)
-                    val vigLum = mappedLum * (1f - 0.025f * vigT)
+                    val vigLum = mappedLum
 
                     val lumScale = vigLum / max(1e-5f, lum)
                     var outR = r * lumScale
                     var outG = g * lumScale
                     var outB = b * lumScale
 
-                    val maxC = max(outR, max(outG, outB))
-                    val minC = min(outR, min(outG, outB))
-                    val chromaNorm = if (maxC > 1e-4f) (maxC - minC) / maxC else 0f
-                    val anchorLum = vigLum * (1f - 0.018f * chromaNorm * (1f - vigLum).coerceIn(0f, 1f))
-
-                    val hiDesat = 1f - 0.24f * smoothStep(0.66f, 1.0f, vigLum)
-                    val shDesat = 0.88f + 0.12f * smoothStep(0.015f, 0.14f, vigLum)
+                    val anchorLum = vigLum
+                    val hiDesat = 1f - 0.08f * smoothStep(0.80f, 1.0f, vigLum)
+                    val shDesat = 0.95f + 0.05f * smoothStep(0.015f, 0.12f, vigLum)
                     val satGain = satBase * hiDesat * shDesat
 
-                    val midWarmMask = smoothStep(0.14f, 0.36f, vigLum) * (1f - smoothStep(0.62f, 0.88f, vigLum))
+                    val midWarmMask = smoothStep(0.16f, 0.38f, vigLum) * (1f - smoothStep(0.64f, 0.88f, vigLum))
                     outR *= (1f + 0.008f * midWarmMask)
                     outB *= (1f - 0.008f * midWarmMask)
 

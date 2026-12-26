@@ -337,10 +337,11 @@ object MediaStorageHelper {
                         System.gc()
                         val runtime = Runtime.getRuntime()
                         val freeBytes = (runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())).coerceAtLeast(0L)
-                        // Guard output size so a 434MB ARGB_8888 bitmap doesn't trigger Linux OOM kill on 730G
+                        // Guard output size so a 434MB ARGB_8888 bitmap doesn't trigger Linux OOM kill or 18s+ GC stalls on Snapdragon 730G
                         val effectiveLongSide = when {
-                            targetLongSide >= 12000 && freeBytes < 260L * 1024L * 1024L -> 9024
-                            targetLongSide >= 10000 && freeBytes < 180L * 1024L * 1024L -> 7200
+                            targetLongSide >= 12000 && freeBytes < 360L * 1024L * 1024L -> 8192
+                            targetLongSide >= 12000 && freeBytes < 620L * 1024L * 1024L -> 9024
+                            targetLongSide >= 10000 && freeBytes < 220L * 1024L * 1024L -> 7200
                             else -> targetLongSide
                         }
                         val scale = effectiveLongSide.toFloat() / curLong.coerceAtLeast(1).toFloat()

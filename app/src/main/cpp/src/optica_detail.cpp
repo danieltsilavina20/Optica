@@ -253,12 +253,13 @@ void build_local_luma_map_ds4(
     });
 }
 
-// Open luminous middle-grey anchored Filmic curve: 0.18 -> ~0.201 (+0.16 EV), smooth shoulder compresses extended HDR highlights
+// C1-smooth white-preserving shoulder: preserves Normal ISP contrast & whites below 0.75 linear,
+// rolls off extended HDR highlights (>0.75) smoothly with zero dulling or greying.
 inline float hdr_filmic_tonemap(float x) {
     if (x <= 0.0f) return 0.0f;
-    const float num = x * (2.40f * x + 0.36f);
-    const float den = x * (2.40f * x + 0.40f) + 0.56f;
-    return optica::clamp01(num / den);
+    if (x <= 0.75f) return x;
+    const float over = x - 0.75f;
+    return optica::clamp01(0.75f + 0.25f * (1.0f - std::exp(-over / 0.25f)));
 }
 
 void tone_map_linear_hdr_rgba(
@@ -282,9 +283,9 @@ void tone_map_linear_hdr_rgba(
     build_local_luma_map_ds4(lin_luma.data(), width, height, local_luma);
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    const float ev_open_gain = is_multi_frame ? 1.04f : 1.02f;
-    const float shadow_lift_gain = is_multi_frame ? 0.24f : 0.16f;
-    const float highlight_pull_gain = is_multi_frame ? 0.22f : 0.18f;
+    const float ev_open_gain = is_multi_frame ? 1.02f : 1.01f;
+    const float shadow_lift_gain = is_multi_frame ? 0.26f : 0.20f;
+    const float highlight_pull_gain = is_multi_frame ? 0.20f : 0.16f;
     const float inv_hw = 1.0f / std::max(1.0f, width * 0.5f);
     const float inv_hh = 1.0f / std::max(1.0f, height * 0.5f);
 
@@ -317,36 +318,29 @@ void tone_map_linear_hdr_rgba(
                 const float hi_mult = 1.0f - hi_zone * highlight_pull_gain;
                 const float px_hi = 1.0f - 0.07f * optica::smoothstep(0.68f, 1.32f, lum);
 
-                // Restrained edge-aware local micro-contrast avoids watercolor halos & splatter
-                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.12f);
+                // Clean edge-aware local micro-contrast restores crispness
+                const float detail_ratio = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.14f);
                 const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) *
-                    (1.0f - 0.55f * optica::smoothstep(0.72f, 1.0f, lum));
-                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * ((is_multi_frame ? 0.06f : 0.05f) * snr_gate);
+                    (1.0f - 0.50f * optica::smoothstep(0.74f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail_ratio - 1.0f) * ((is_multi_frame ? 0.13f : 0.11f) * snr_gate);
 
                 const float adapted_lum = std::max(1e-5f, lum * ev_open_gain * black_toe * shadow_mult * hi_mult * px_hi * local_contrast);
                 const float mapped_lum = hdr_filmic_tonemap(adapted_lum);
 
-                // Very subtle corner framing (<= 2.5%) keeps image airy and luminous
-                const float nx = (static_cast<float>(x) - width * 0.5f) * inv_hw;
-                const float vig_t = optica::clamp01(((nx * nx + ny2) - 0.72f) / 1.28f);
-                const float vig_lum = mapped_lum * (1.0f - 0.025f * vig_t);
+                const float vig_lum = mapped_lum;
 
                 const float lum_scale = vig_lum / std::max(1e-5f, lum);
                 float out_r = r * lum_scale;
                 float out_g = g * lum_scale;
                 float out_b = b * lum_scale;
 
-                const float max_c = std::max(out_r, std::max(out_g, out_b));
-                const float min_c = std::min(out_r, std::min(out_g, out_b));
-                const float chroma_norm = (max_c > 1e-4f) ? (max_c - min_c) / max_c : 0.0f;
-                const float anchor_lum = vig_lum * (1.0f - 0.018f * chroma_norm * optica::clamp01(1.0f - vig_lum));
+                const float anchor_lum = vig_lum;
+                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, vig_lum);
+                const float sh_desat = 0.95f + 0.05f * optica::smoothstep(0.015f, 0.12f, vig_lum);
+                const float sat_gain = (is_multi_frame ? 1.07f : 1.05f) * hi_desat * sh_desat;
 
-                const float hi_desat = 1.0f - 0.24f * optica::smoothstep(0.66f, 1.0f, vig_lum);
-                const float sh_desat = 0.88f + 0.12f * optica::smoothstep(0.015f, 0.14f, vig_lum);
-                const float sat_gain = (is_multi_frame ? 1.00f : 0.98f) * hi_desat * sh_desat;
-
-                const float warm_mask = optica::smoothstep(0.14f, 0.36f, vig_lum) *
-                    (1.0f - optica::smoothstep(0.62f, 0.88f, vig_lum));
+                const float warm_mask = optica::smoothstep(0.16f, 0.38f, vig_lum) *
+                    (1.0f - optica::smoothstep(0.64f, 0.88f, vig_lum));
                 out_r *= (1.0f + 0.008f * warm_mask);
                 out_b *= (1.0f - 0.008f * warm_mask);
 
@@ -764,13 +758,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
                     float w_m = 0.0f;
                     if (ev < -0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
-                        const float clip_pull = optica::smoothstep(220.0f, 248.0f, rl);
+                        const float clip_pull = optica::smoothstep(218.0f, 248.0f, rl);
                         const float g_eff = std::max(gw, clip_pull);
-                        w_m = valid_alt * g_eff * (0.20f + 1.85f * optica::smoothstep(148.0f, 242.0f, rl));
+                        w_m = valid_alt * g_eff * (0.08f + 2.25f * optica::smoothstep(192.0f, 248.0f, rl));
                     } else if (ev > 0.15f) {
-                        const float valid_alt = 1.0f - optica::smoothstep(232.0f, 250.0f, al);
-                        const float shadow_zone = 1.0f - optica::smoothstep(32.0f, 168.0f, rl);
-                        w_m = valid_alt * gw * (0.25f + 1.35f * shadow_zone);
+                        const float valid_alt = 1.0f - optica::smoothstep(230.0f, 248.0f, al);
+                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 152.0f, rl);
+                        w_m = valid_alt * gw * (0.14f + 1.45f * shadow_zone);
                     } else {
                         w_m = gw;
                     }

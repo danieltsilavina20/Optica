@@ -1473,8 +1473,9 @@ class OpticaViewModel(
             }
 
             try {
+                val captureTimeoutMs = if (stateSnapshot.cameraMode == OpticaCameraMode.PRO_108MP) 35_000L else 18_000L
                 val result = withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(18_000L) {
+                    withTimeoutOrNull(captureTimeoutMs) {
                         controller.captureStillPhoto(
                             displayRotation = displayRotation,
                             cameraMode = stateSnapshot.cameraMode,

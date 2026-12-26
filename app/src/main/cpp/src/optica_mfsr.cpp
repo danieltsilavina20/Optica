@@ -224,7 +224,7 @@ inline float catmull_rom(float x) {
     return 0.0f;
 }
 
-void sample_bicubic_rgb(
+inline void sample_bilinear_rgb(
     const RgbFrame& f,
     float fx,
     float fy,
@@ -233,39 +233,29 @@ void sample_bicubic_rgb(
     float& out_b,
     float& out_luma
 ) {
-    const int ix = static_cast<int>(std::floor(fx));
-    const int iy = static_cast<int>(std::floor(fy));
-    const float tx = fx - ix;
-    const float ty = fy - iy;
-    const int max_x = f.width - 1;
-    const int max_y = f.height - 1;
+    const float cx = std::clamp(fx, 0.0f, static_cast<float>(f.width - 1));
+    const float cy = std::clamp(fy, 0.0f, static_cast<float>(f.height - 1));
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = std::min(f.width - 1, x0 + 1);
+    const int y1 = std::min(f.height - 1, y0 + 1);
+    const float tx = cx - static_cast<float>(x0);
+    const float ty = cy - static_cast<float>(y0);
+    const float w00 = (1.0f - tx) * (1.0f - ty);
+    const float w10 = tx * (1.0f - ty);
+    const float w01 = (1.0f - tx) * ty;
+    const float w11 = tx * ty;
 
-    float wx[4], wy[4];
-    for (int i = 0; i < 4; ++i) {
-        wx[i] = catmull_rom(tx - (i - 1));
-        wy[i] = catmull_rom(ty - (i - 1));
-    }
+    const int i00 = y0 * f.width + x0;
+    const int i10 = y0 * f.width + x1;
+    const int i01 = y1 * f.width + x0;
+    const int i11 = y1 * f.width + x1;
+    const uint8_t* rgb = f.rgb.data();
 
-    float r = 0.0f, g = 0.0f, b = 0.0f, l = 0.0f;
-    for (int j = 0; j < 4; ++j) {
-        const int sy = std::clamp(iy + j - 1, 0, max_y);
-        const uint8_t* rgb_row = f.rgb.data() + static_cast<size_t>(sy) * f.width * 3;
-        const uint8_t* l_row = f.luma.data() + sy * f.width;
-        const float wj = wy[j];
-        for (int i = 0; i < 4; ++i) {
-            const int sx = std::clamp(ix + i - 1, 0, max_x);
-            const float w = wx[i] * wj;
-            const int p = sx * 3;
-            r += rgb_row[p] * w;
-            g += rgb_row[p + 1] * w;
-            b += rgb_row[p + 2] * w;
-            l += l_row[sx] * w;
-        }
-    }
-    out_r = std::clamp(r, 0.0f, 255.0f);
-    out_g = std::clamp(g, 0.0f, 255.0f);
-    out_b = std::clamp(b, 0.0f, 255.0f);
-    out_luma = std::clamp(l, 0.0f, 255.0f);
+    out_r = rgb[i00 * 3] * w00 + rgb[i10 * 3] * w10 + rgb[i01 * 3] * w01 + rgb[i11 * 3] * w11;
+    out_g = rgb[i00 * 3 + 1] * w00 + rgb[i10 * 3 + 1] * w10 + rgb[i01 * 3 + 1] * w01 + rgb[i11 * 3 + 1] * w11;
+    out_b = rgb[i00 * 3 + 2] * w00 + rgb[i10 * 3 + 2] * w10 + rgb[i01 * 3 + 2] * w01 + rgb[i11 * 3 + 2] * w11;
+    out_luma = f.luma[i00] * w00 + f.luma[i10] * w10 + f.luma[i01] * w01 + f.luma[i11] * w11;
 }
 
 inline uint16_t pack_rgb565(int r, int g, int b) {
@@ -501,45 +491,32 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
     const float* s2l = optica_srgb_to_linear_lut();
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    // Strip-based reconstruction + edge-directed deconvolution + scene grading directly into destination bitmap
-    constexpr int kStripH = 64;
-    const int pad_rows = 2;
-    uint8_t* dst_base = static_cast<uint8_t*>(out_pixels);
+    // Stage 1 (fast, native resolution): Ghost-rejected multi-frame fusion at src_w x src_h
+    std::vector<uint8_t> fused_rgb(static_cast<size_t>(src_w) * src_h * 3);
+    optica::parallel_for(0, src_h, [&](int sy0, int sy1) {
+        for (int sy = sy0; sy < sy1; ++sy) {
+            const int gy = std::clamp(sy / kTileSize, 0, grid_h - 1);
+            const uint8_t* r_rgb = ref->rgb.data() + static_cast<size_t>(sy) * src_w * 3;
+            const uint8_t* r_luma = ref->luma.data() + static_cast<size_t>(sy) * src_w;
+            uint8_t* dst_r = fused_rgb.data() + static_cast<size_t>(sy) * src_w * 3;
+            for (int sx = 0; sx < src_w; ++sx) {
+                const int p = sx * 3;
+                const float rl = static_cast<float>(r_luma[sx]);
+                float acc_r = r_rgb[p] * 1.15f;
+                float acc_g = r_rgb[p + 1] * 1.15f;
+                float acc_b = r_rgb[p + 2] * 1.15f;
+                float acc_w = 1.15f;
 
-    for (int y_base = 0; y_base < dst_h; y_base += kStripH) {
-        const int y_end = std::min(dst_h, y_base + kStripH);
-        const int strip_y0 = std::max(0, y_base - pad_rows);
-        const int strip_y1 = std::min(dst_h, y_end + pad_rows);
-        const int sh = strip_y1 - strip_y0;
-        std::vector<uint8_t> strip_rgb(static_cast<size_t>(dst_w) * sh * 3);
-
-        // Pass 1: Multi-frame sub-pixel Catmull-Rom super-resolution drizzle merge
-        optica::parallel_for(strip_y0, strip_y1, [&](int oy0, int oy1) {
-            for (int oy = oy0; oy < oy1; ++oy) {
-                const float fy = (oy + 0.5f) * scale_y - 0.5f;
-                const int gy = std::clamp(static_cast<int>(fy) / kTileSize, 0, grid_h - 1);
-                uint8_t* srow = strip_rgb.data() + static_cast<size_t>(oy - strip_y0) * dst_w * 3;
-
-                for (int ox = 0; ox < dst_w; ++ox) {
-                    const float fx = (ox + 0.5f) * scale_x - 0.5f;
-                    const int gx = std::clamp(static_cast<int>(fx) / kTileSize, 0, grid_w - 1);
+                if (!alt_indices.empty()) {
+                    const int gx = std::clamp(sx / kTileSize, 0, grid_w - 1);
                     const int tile_idx = gy * grid_w + gx;
-
-                    float rr, rg, rb, rl;
-                    sample_bicubic_rgb(*ref, fx, fy, rr, rg, rb, rl);
-
-                    float acc_r = rr * 1.15f;
-                    float acc_g = rg * 1.15f;
-                    float acc_b = rb * 1.15f;
-                    float acc_w = 1.15f;
-
                     for (size_t k = 0; k < alt_indices.size(); ++k) {
                         const SubPixelShift& sh_uv = alt_grids[k][tile_idx];
                         float ar, ag, ab, al;
-                        sample_bicubic_rgb(
+                        sample_bilinear_rgb(
                             *valid[alt_indices[k]],
-                            fx + sh_uv.dx,
-                            fy + sh_uv.dy,
+                            static_cast<float>(sx) + sh_uv.dx,
+                            static_cast<float>(sy) + sh_uv.dy,
                             ar,
                             ag,
                             ab,
@@ -554,12 +531,91 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                             acc_w += w_m;
                         }
                     }
+                }
+                const float inv = 1.0f / acc_w;
+                dst_r[p] = optica::clamp_u8(static_cast<int>(std::lround(acc_r * inv)));
+                dst_r[p + 1] = optica::clamp_u8(static_cast<int>(std::lround(acc_g * inv)));
+                dst_r[p + 2] = optica::clamp_u8(static_cast<int>(std::lround(acc_b * inv)));
+            }
+        }
+    });
+    // Free source burst frames immediately to cut peak native heap during upscale
+    session.reset();
 
-                    const float inv = 1.0f / acc_w;
+    // Precompute horizontal Catmull-Rom indices and weights once for all output columns
+    const int max_sx = src_w - 1;
+    const int max_sy = src_h - 1;
+    std::vector<int> sx_tbl(static_cast<size_t>(dst_w) * 4);
+    std::vector<float> wx_tbl(static_cast<size_t>(dst_w) * 4);
+    for (int ox = 0; ox < dst_w; ++ox) {
+        const float fx = (ox + 0.5f) * scale_x - 0.5f;
+        const int ix = static_cast<int>(std::floor(fx));
+        const float tx = fx - static_cast<float>(ix);
+        const int base = ox * 4;
+        for (int i = 0; i < 4; ++i) {
+            sx_tbl[base + i] = std::clamp(ix + i - 1, 0, max_sx) * 3;
+            wx_tbl[base + i] = catmull_rom(tx - static_cast<float>(i - 1));
+        }
+    }
+
+    // Strip-based reconstruction + edge-directed deconvolution + scene grading directly into destination bitmap
+    constexpr int kStripH = 64;
+    const int pad_rows = 2;
+    uint8_t* dst_base = static_cast<uint8_t*>(out_pixels);
+
+    for (int y_base = 0; y_base < dst_h; y_base += kStripH) {
+        const int y_end = std::min(dst_h, y_base + kStripH);
+        const int strip_y0 = std::max(0, y_base - pad_rows);
+        const int strip_y1 = std::min(dst_h, y_end + pad_rows);
+        const int sh = strip_y1 - strip_y0;
+        std::vector<uint8_t> strip_rgb(static_cast<size_t>(dst_w) * sh * 3);
+
+        // Pass 1: Fast precomputed-weight Catmull-Rom upscale from denoised multi-frame fused buffer
+        optica::parallel_for(strip_y0, strip_y1, [&](int oy0, int oy1) {
+            for (int oy = oy0; oy < oy1; ++oy) {
+                const float fy = (oy + 0.5f) * scale_y - 0.5f;
+                const int iy = static_cast<int>(std::floor(fy));
+                const float ty = fy - static_cast<float>(iy);
+                const float wy0 = catmull_rom(ty + 1.0f);
+                const float wy1 = catmull_rom(ty);
+                const float wy2 = catmull_rom(ty - 1.0f);
+                const float wy3 = catmull_rom(ty - 2.0f);
+                const uint8_t* row0 = fused_rgb.data() + static_cast<size_t>(std::clamp(iy - 1, 0, max_sy)) * src_w * 3;
+                const uint8_t* row1 = fused_rgb.data() + static_cast<size_t>(std::clamp(iy, 0, max_sy)) * src_w * 3;
+                const uint8_t* row2 = fused_rgb.data() + static_cast<size_t>(std::clamp(iy + 1, 0, max_sy)) * src_w * 3;
+                const uint8_t* row3 = fused_rgb.data() + static_cast<size_t>(std::clamp(iy + 2, 0, max_sy)) * src_w * 3;
+                uint8_t* srow = strip_rgb.data() + static_cast<size_t>(oy - strip_y0) * dst_w * 3;
+
+                for (int ox = 0; ox < dst_w; ++ox) {
+                    const int base = ox * 4;
+                    const int p0 = sx_tbl[base];
+                    const int p1 = sx_tbl[base + 1];
+                    const int p2 = sx_tbl[base + 2];
+                    const int p3 = sx_tbl[base + 3];
+                    const float w0 = wx_tbl[base];
+                    const float w1 = wx_tbl[base + 1];
+                    const float w2 = wx_tbl[base + 2];
+                    const float w3 = wx_tbl[base + 3];
+
+                    const float r0 = row0[p0] * w0 + row0[p1] * w1 + row0[p2] * w2 + row0[p3] * w3;
+                    const float r1 = row1[p0] * w0 + row1[p1] * w1 + row1[p2] * w2 + row1[p3] * w3;
+                    const float r2 = row2[p0] * w0 + row2[p1] * w1 + row2[p2] * w2 + row2[p3] * w3;
+                    const float r3 = row3[p0] * w0 + row3[p1] * w1 + row3[p2] * w2 + row3[p3] * w3;
+
+                    const float g0 = row0[p0 + 1] * w0 + row0[p1 + 1] * w1 + row0[p2 + 1] * w2 + row0[p3 + 1] * w3;
+                    const float g1 = row1[p0 + 1] * w0 + row1[p1 + 1] * w1 + row1[p2 + 1] * w2 + row1[p3 + 1] * w3;
+                    const float g2 = row2[p0 + 1] * w0 + row2[p1 + 1] * w1 + row2[p2 + 1] * w2 + row2[p3 + 1] * w3;
+                    const float g3 = row3[p0 + 1] * w0 + row3[p1 + 1] * w1 + row3[p2 + 1] * w2 + row3[p3 + 1] * w3;
+
+                    const float b0 = row0[p0 + 2] * w0 + row0[p1 + 2] * w1 + row0[p2 + 2] * w2 + row0[p3 + 2] * w3;
+                    const float b1 = row1[p0 + 2] * w0 + row1[p1 + 2] * w1 + row1[p2 + 2] * w2 + row1[p3 + 2] * w3;
+                    const float b2 = row2[p0 + 2] * w0 + row2[p1 + 2] * w1 + row2[p2 + 2] * w2 + row2[p3 + 2] * w3;
+                    const float b3 = row3[p0 + 2] * w0 + row3[p1 + 2] * w1 + row3[p2 + 2] * w2 + row3[p3 + 2] * w3;
+
                     const int p = ox * 3;
-                    srow[p] = optica::clamp_u8(static_cast<int>(std::lround(acc_r * inv)));
-                    srow[p + 1] = optica::clamp_u8(static_cast<int>(std::lround(acc_g * inv)));
-                    srow[p + 2] = optica::clamp_u8(static_cast<int>(std::lround(acc_b * inv)));
+                    srow[p] = optica::clamp_u8(static_cast<int>(r0 * wy0 + r1 * wy1 + r2 * wy2 + r3 * wy3 + 0.5f));
+                    srow[p + 1] = optica::clamp_u8(static_cast<int>(g0 * wy0 + g1 * wy1 + g2 * wy2 + g3 * wy3 + 0.5f));
+                    srow[p + 2] = optica::clamp_u8(static_cast<int>(b0 * wy0 + b1 * wy1 + b2 * wy2 + b3 * wy3 + 0.5f));
                 }
             }
         });

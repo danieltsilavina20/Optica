@@ -85,6 +85,7 @@ data class PreviewSurfaceInput(
     val isSurfaceView: Boolean,
     val viewWidth: Int = 0,
     val viewHeight: Int = 0,
+    val captureFullResPreview: (() -> Bitmap?)? = null,
 )
 
 data class CameraSessionOptions(
@@ -127,6 +128,7 @@ class TucanaCameraController(
     private var activePortraitAnalysisReader: ImageReader? = null
     private var activeRawImageReader: ImageReader? = null
     private var activePreviewSurface: Surface? = null
+    private var activeFullResPreviewCapture: (() -> Bitmap?)? = null
     private var ownsPreviewSurface: Boolean = false
     private var activeNode: CameraNodeInfo? = null
     private var activeCharacteristics: CameraCharacteristics? = null
@@ -793,6 +795,7 @@ class TucanaCameraController(
                 ownsPreviewSurface = false
             }
             activePreviewSurface = previewSurface
+            activeFullResPreviewCapture = surfaceInput.captureFullResPreview
 
             val firstYuvLogged = AtomicBoolean(false)
             val lastPreviewEncodeMs = AtomicLong(0L)
@@ -1705,6 +1708,7 @@ class TucanaCameraController(
         onQuickThumbnail: (Bitmap?) -> Unit = {},
         onLog: (SessionLogEntry) -> Unit,
     ): Result<CapturedPhoto> {
+        var pendingTeleSnapshot: Triple<Bitmap, CameraNodeInfo, Float>? = null
         val grabResult = cameraMutex.withLock {
             val device = activeDevice
             val session = activeSession
@@ -1718,6 +1722,24 @@ class TucanaCameraController(
             }
             if (reader == null) {
                 return@withLock Result.failure<CapturedPhoto>(IllegalStateException("Capture désactivée en mode Preview seul")) to null
+            }
+
+            // On tucana ID 5 (OV08A10, opMode=0xF004), the vendor CamX HAL ignores zoom crops
+            // on the YUV capture stream while echoing SCALER_CROP_REGION / CONTROL_ZOOM_RATIO.
+            // Copy the exact rendered SurfaceView frame when zoomed > 1.04x so the saved photo
+            // matches the live 5x–50x viewfinder FOV pixel-for-pixel with zero flicker.
+            val teleZoomCopyBmp = if (activeTeleProfile != null &&
+                activeZoomRatio > 1.04f &&
+                cameraMode != OpticaCameraMode.VIDEO &&
+                outputFormat == OpticaOutputFormat.JPEG
+            ) {
+                runCatching { activeFullResPreviewCapture?.invoke() }.getOrNull()
+            } else {
+                null
+            }
+            if (teleZoomCopyBmp != null) {
+                pendingTeleSnapshot = Triple(teleZoomCopyBmp, node, activeZoomRatio)
+                return@withLock null to null
             }
 
             if (cameraMode == OpticaCameraMode.AI_CAM) {
@@ -2010,6 +2032,7 @@ class TucanaCameraController(
                     result = captureTotalResult,
                     activeArray = activeArrayForZoom,
                     fallbackZoom = if (activeTeleProfile != null) 1.0f else requestedZoomForGrab,
+                    ignoreHalEcho = activeTeleProfile != null,
                 )
                 val grab = SingleFrameGrab(
                     rawJpegBytes = rawJpegBytes,
@@ -2041,6 +2064,26 @@ class TucanaCameraController(
                     isPortraitCapturePaused = false
                 }
             }
+        }
+
+        val teleSnap = pendingTeleSnapshot
+        if (teleSnap != null) {
+            return finishTeleZoomSnapshot(
+                rawPreviewBmp = teleSnap.first,
+                node = teleSnap.second,
+                cameraMode = cameraMode,
+                aspectRatio = aspectRatio,
+                screenAspectPortrait = screenAspectPortrait,
+                portraitApertureFStop = portraitApertureFStop,
+                hdrMode = hdrMode,
+                requestedZoom = teleSnap.third,
+                onPortraitStage = onPortraitStage,
+                onHdrStage = onHdrStage,
+                onAiStage = onAiStage,
+                onSensorReleased = onSensorReleased,
+                onQuickThumbnail = onQuickThumbnail,
+                onLog = onLog,
+            )
         }
 
         val immediateResult = grabResult.first
@@ -2950,6 +2993,7 @@ class TucanaCameraController(
                         result = hdrResultRef.get(),
                         activeArray = activeArrayForZoom,
                         fallbackZoom = if (activeTeleProfile != null) 1.0f else requestedZoom,
+                        ignoreHalEcho = activeTeleProfile != null,
                     )
                     if (frameZoom < minAppliedHalZoom) minAppliedHalZoom = frameZoom
                     capturedBytes.add(bytes to evFloat)
@@ -2963,7 +3007,7 @@ class TucanaCameraController(
 
             onHdrStage("Fusion $hdrLabel…")
             val decodedFrames = mutableListOf<Pair<Bitmap, Float>>()
-            val maxHdrSide = if (hdrMode == OpticaHdrMode.ENHANCED_HDR) 4096 else 3600
+            val maxHdrSide = 4096
             for ((bytes, ev) in capturedBytes) {
                 val bmp = MediaStorageHelper.decodeOrientedBitmap(bytes, decodeRot) ?: continue
                 val curMax = maxOf(bmp.width, bmp.height)
@@ -3228,6 +3272,7 @@ class TucanaCameraController(
                         result = nightResultRef.get(),
                         activeArray = nightArray,
                         fallbackZoom = if (activeTeleProfile != null) 1.0f else requestedNightZoom,
+                        ignoreHalEcho = activeTeleProfile != null,
                     )
                     if (fz < minNightHalZoom) minNightHalZoom = fz
                     capturedBytesList.add(bytes)
@@ -3361,10 +3406,14 @@ class TucanaCameraController(
                 runAePrecaptureLocked(device, session, node, chars, onLog)
             }
 
+            val requested108Zoom = activeZoomRatio
+            val mfsr108Array = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            var last108HalZoom = requested108Zoom
             val burstBytes = mutableListOf<ByteArray>()
             val frameCount = 2
             for (i in 0 until frameCount) {
                 val frameDeferred = CompletableDeferred<ByteArray>()
+                val mfsr108ResultRef = java.util.concurrent.atomic.AtomicReference<TotalCaptureResult?>(null)
                 pendingCaptureDeferred = frameDeferred
                 reader.setOnImageAvailableListener({ r ->
                     val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -3391,7 +3440,7 @@ class TucanaCameraController(
                     chars = chars,
                     targets = listOf(reader.surface),
                     tele5xProfile = null,
-                    zoomRatio = activeZoomRatio,
+                    zoomRatio = requested108Zoom,
                     flashMode = activeFlashMode,
                     cameraMode = OpticaCameraMode.PRO_108MP,
                     isStillCapture = true,
@@ -3400,13 +3449,30 @@ class TucanaCameraController(
                     captureBuilderSetOrientation(builder, jpegOrientation)
                 }
                 if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
-                    builder.set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+                    builder.set(CaptureRequest.JPEG_QUALITY, 96.toByte())
                 }
-                session.capture(builder.build(), null, cameraHandler)
+                session.capture(
+                    builder.build(),
+                    object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(
+                            session: CameraCaptureSession,
+                            request: CaptureRequest,
+                            result: TotalCaptureResult,
+                        ) {
+                            mfsr108ResultRef.set(result)
+                        }
+                    },
+                    cameraHandler,
+                )
                 val bytes = withTimeoutOrNull(3500L) { frameDeferred.await() }
                 pendingCaptureDeferred = null
                 if (bytes != null) {
                     burstBytes.add(bytes)
+                    last108HalZoom = extractAppliedHalZoom(
+                        result = mfsr108ResultRef.get(),
+                        activeArray = mfsr108Array,
+                        fallbackZoom = requested108Zoom,
+                    )
                 }
             }
 
@@ -3415,12 +3481,19 @@ class TucanaCameraController(
             }
 
             val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
-            val reconstructed = MediaStorageHelper.reconstruct108MpFromBurst(
+            val rawReconstructed = MediaStorageHelper.reconstruct108MpFromBurst(
                 burstJpegs = burstBytes,
                 rotationDegrees = decodeRot,
                 targetAspectWidthOverHeight = targetAspectFloat,
                 targetLongSide = 12032,
-            ) ?: error("Échec reconstruction 108 MP")
+            ) ?: MediaStorageHelper.decodeOrientedBitmap(burstBytes.first(), decodeRot)
+                ?: error("Échec reconstruction 108 MP")
+
+            val reconstructed = applyDigitalZoomCropIfNeeded(
+                source = rawReconstructed,
+                requestedZoom = requested108Zoom,
+                appliedHalZoom = last108HalZoom,
+            ).also { if (it !== rawReconstructed) rawReconstructed.recycle() }
 
             val finished108 = applyFinalPhotoFinishing(
                 source = reconstructed,
@@ -3429,7 +3502,7 @@ class TucanaCameraController(
                 applyIspMastering = maxOf(reconstructed.width, reconstructed.height) <= 6000,
             )
             val finalSizeLabel = "${finished108.width}×${finished108.height}"
-            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finished108, quality = 97)
+            val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finished108, quality = 94)
             val thumbBitmap = createScaledThumbnail(finished108)
             finished108.recycle()
 
@@ -4101,6 +4174,7 @@ class TucanaCameraController(
         activePortraitAnalysisReader = null
         activeRawImageReader = null
         activePreviewSurface = null
+        activeFullResPreviewCapture = null
         ownsPreviewSurface = false
         activeRepeatingCallback = null
         portraitBokehProcessor.close()
@@ -4155,6 +4229,7 @@ class TucanaCameraController(
             activePortraitAnalysisReader = null
             activeRawImageReader = null
             activePreviewSurface = null
+            activeFullResPreviewCapture = null
             ownsPreviewSurface = false
             activeDevice = null
             activeClosedDeferred = null
@@ -4321,25 +4396,22 @@ class TucanaCameraController(
         val clampedZoom = zoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
         val canUseZoomRatioApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             requestKeySet.contains(CaptureRequest.CONTROL_ZOOM_RATIO.name)
-        // tucana ID 5 (OV08A10) uses a pre-R vendor CamX HAL: explicit SCALER_CROP_REGION on
-        // still/YUV captures ensures hardware cropping matches the live preview FOV.
-        val preferScalerCropForStill = isStillCapture &&
+        // tucana ID 5 (OV08A10, opMode=0xF004) ignores zoom on YUV/still streams while echoing
+        // requested crop/ratio in TotalCaptureResult. On fallback still capture, force 1.0x uncropped
+        // so software cropping always produces the exact requested FOV with zero double-crop.
+        val forceUncroppedTeleStill = isStillCapture &&
             tele5xProfile != null &&
-            clampedZoom > 1.01f &&
-            activeArray != null &&
-            activeArray.width() > 0 &&
-            activeArray.height() > 0 &&
-            requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
+            clampedZoom > 1.01f
 
-        if (preferScalerCropForStill && activeArray != null) {
-            val cropW = (activeArray.width() / clampedZoom).roundToInt().coerceIn(2, activeArray.width())
-            val cropH = (activeArray.height() / clampedZoom).roundToInt().coerceIn(2, activeArray.height())
-            val left = (activeArray.width() - cropW) / 2
-            val top = (activeArray.height() - cropH) / 2
+        if (forceUncroppedTeleStill && activeArray != null &&
+            activeArray.width() > 0 && activeArray.height() > 0
+        ) {
             if (canUseZoomRatioApi) {
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f)
             }
-            builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+            if (requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)) {
+                builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, activeArray.width(), activeArray.height()))
+            }
         } else if (canUseZoomRatioApi) {
             if (activeArray != null && activeArray.width() > 0 && activeArray.height() > 0 &&
                 requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
@@ -4623,7 +4695,9 @@ class TucanaCameraController(
         result: TotalCaptureResult?,
         activeArray: Rect?,
         fallbackZoom: Float,
+        ignoreHalEcho: Boolean = false,
     ): Float {
+        if (ignoreHalEcho) return 1.0f
         if (result == null) return fallbackZoom.coerceAtLeast(1.0f)
         var ratioZoom = 1.0f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -4643,6 +4717,158 @@ class TucanaCameraController(
             cropZoom = maxOf(zw, zh).coerceAtLeast(1.0f)
         }
         return (ratioZoom.coerceAtLeast(1.0f) * cropZoom).coerceAtLeast(1.0f)
+    }
+
+    /**
+     * Completes a zoomed ID 5 (OV08A10) capture using the exact rendered SurfaceView PixelCopy
+     * frame, applying HDR / Portrait / AI / aspect-ratio / effect / transparent watermark finishing.
+     */
+    private suspend fun finishTeleZoomSnapshot(
+        rawPreviewBmp: Bitmap,
+        node: CameraNodeInfo,
+        cameraMode: OpticaCameraMode,
+        aspectRatio: OpticaAspectRatio,
+        screenAspectPortrait: Float?,
+        portraitApertureFStop: Float,
+        hdrMode: OpticaHdrMode,
+        requestedZoom: Float,
+        onPortraitStage: (String) -> Unit,
+        onHdrStage: (String) -> Unit,
+        onAiStage: (String) -> Unit,
+        onSensorReleased: () -> Unit,
+        onQuickThumbnail: (Bitmap?) -> Unit,
+        onLog: (SessionLogEntry) -> Unit,
+    ): Result<CapturedPhoto> {
+        return try {
+            onSensorReleased()
+            onQuickThumbnail(createScaledThumbnail(rawPreviewBmp))
+
+            var work = if (rawPreviewBmp.isMutable && rawPreviewBmp.config == Bitmap.Config.ARGB_8888) {
+                rawPreviewBmp
+            } else {
+                rawPreviewBmp.copy(Bitmap.Config.ARGB_8888, true).also {
+                    if (it !== rawPreviewBmp) rawPreviewBmp.recycle()
+                }
+            }
+
+            val isBokehMode = cameraMode == OpticaCameraMode.BOKEH
+            val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT
+            val applyHdr = (hdrMode == OpticaHdrMode.HDR ||
+                hdrMode == OpticaHdrMode.HDR_PLUS ||
+                hdrMode == OpticaHdrMode.ENHANCED_HDR) &&
+                (cameraMode == OpticaCameraMode.PHOTO || isBokehMode || isOpticalPortrait)
+
+            if (applyHdr) {
+                onHdrStage("Traitement HDR…")
+                val hdrOut = HdrProcessor.applySingleFrameHdr(work)
+                if (hdrOut !== work) {
+                    work.recycle()
+                    work = hdrOut
+                }
+            }
+
+            val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
+            if (targetAspectFloat != null) {
+                val cropped = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
+                    bitmap = work,
+                    targetAspectWidthOverHeight = targetAspectFloat,
+                    upscaleTargetLongSide = null,
+                )
+                if (cropped !== work) {
+                    work.recycle()
+                    work = cropped
+                }
+            }
+
+            if (isBokehMode) {
+                val (fx, fy) = activeFocusDisplayNorm
+                val pRes = portraitBokehProcessor.processStillPortraitWithData(
+                    fullResBitmap = work,
+                    apertureFStop = portraitApertureFStop,
+                    focusNormX = fx,
+                    focusNormY = fy,
+                    focusDistanceGain = activeFocusDofGain,
+                    lensId = node.id,
+                    allowTapObject = isPortraitObjectFocusArmed ||
+                        (SystemClock.elapsedRealtime() - lastLiveBokehActiveMs <= 3500L),
+                    onStage = onPortraitStage,
+                )
+                if (pRes.renderedBitmap !== work) {
+                    work.recycle()
+                    work = pRes.renderedBitmap
+                }
+            } else if (isOpticalPortrait) {
+                onPortraitStage("Traitement Portrait…")
+                val gcam = GcamPortraitPostProcessor.process(
+                    source = work,
+                    isFront = node.facing == CameraFacingKind.FRONT,
+                    lensId = node.id,
+                    sensorProfile = TucanaProfileManager.profileForLens(node.id),
+                )
+                if (gcam !== work) {
+                    work.recycle()
+                    work = gcam
+                }
+            } else if (cameraMode == OpticaCameraMode.AI_CAM) {
+                val det = activeAiDetection
+                onAiStage("IA · ${det.badgeLabel}")
+                val nativeGraded = OpticaNativeEngine.applyAiSceneGrading(work, det.scene.ordinal)
+                AiCamPostProcessor.applySmartScenePolish(
+                    bitmap = work,
+                    sceneOrdinal = det.scene.ordinal,
+                    nativeAlreadyApplied = nativeGraded,
+                )
+            }
+
+            val finished = applyFinalPhotoFinishing(
+                source = work,
+                isFront = node.facing == CameraFacingKind.FRONT,
+                lensId = node.id,
+                applyIspMastering = !applyHdr && !isBokehMode && !isOpticalPortrait,
+            )
+            val sizeLabel = "${finished.width}×${finished.height}"
+            val jpegBytes = MediaStorageHelper.compressBitmapToJpeg(finished, quality = 95)
+            val thumb = createScaledThumbnail(finished)
+            finished.recycle()
+
+            val suffix = when {
+                isBokehMode -> "Bokeh"
+                isOpticalPortrait -> "Portrait"
+                hdrMode == OpticaHdrMode.ENHANCED_HDR && applyHdr -> "HDR_Enhanced"
+                hdrMode == OpticaHdrMode.HDR_PLUS && applyHdr -> "HDR+"
+                applyHdr -> "HDR"
+                else -> "Zoom"
+            }
+            val uri = MediaStorageHelper.saveJpegCapture(
+                context = context,
+                jpegBytes = jpegBytes,
+                cameraId = node.id,
+                badge = node.shortBadge,
+                suffix = suffix,
+            ).getOrThrow()
+
+            val totalZoomLabel = String.format(Locale.US, "%.0f", requestedZoom * 5f)
+            onLog(
+                logEntry(
+                    node.id,
+                    LogLevel.SUCCESS,
+                    "Capture télé exact ${totalZoomLabel}x ($sizeLabel, ${jpegBytes.size / 1024} Ko)",
+                ),
+            )
+            Result.success(
+                CapturedPhoto(
+                    uri = uri,
+                    cameraId = node.id,
+                    resolutionLabel = sizeLabel,
+                    byteSize = jpegBytes.size,
+                    thumbnail = thumb,
+                ),
+            )
+        } catch (t: Throwable) {
+            if (!rawPreviewBmp.isRecycled) rawPreviewBmp.recycle()
+            onLog(logEntry(node.id, LogLevel.ERROR, "Échec capture télé zoom: ${t.message}"))
+            Result.failure(t)
+        }
     }
 
     /**

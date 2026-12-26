@@ -24,10 +24,11 @@ struct HdrProSession {
 
 inline float hdr_filmic(float x) {
     if (x <= 0.0f) return 0.0f;
-    // Open luminous middle-grey anchored filmic curve: 0.18 -> ~0.201 (+0.16 EV), zero black crush, silky highlight headroom
-    const float num = x * (2.40f * x + 0.36f);
-    const float den = x * (2.40f * x + 0.40f) + 0.56f;
-    return optica::clamp01(num / den);
+    // C1-smooth white-preserving shoulder: preserves Normal ISP contrast & whites below 0.75 linear,
+    // rolls off extended HDR highlights (>0.75) smoothly with zero dulling or greying.
+    if (x <= 0.75f) return x;
+    const float over = x - 0.75f;
+    return optica::clamp01(0.75f + 0.25f * (1.0f - std::exp(-over / 0.25f)));
 }
 
 std::pair<int, int> estimate_global_shift(const HdrProFrame& ref, const HdrProFrame& alt) {
@@ -259,13 +260,13 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
 
                     if (alt.ev < -0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
-                        const float clip_pull = optica::smoothstep(220.0f, 248.0f, rl);
+                        const float clip_pull = optica::smoothstep(218.0f, 248.0f, rl);
                         const float g_eff = std::max(gw, clip_pull);
-                        wm = valid_alt * g_eff * (0.20f + 1.85f * optica::smoothstep(148.0f, 242.0f, rl));
+                        wm = valid_alt * g_eff * (0.08f + 2.25f * optica::smoothstep(192.0f, 248.0f, rl));
                     } else if (alt.ev > 0.15f) {
-                        const float valid_alt = 1.0f - optica::smoothstep(232.0f, 250.0f, al);
-                        const float shadow_zone = 1.0f - optica::smoothstep(32.0f, 168.0f, rl);
-                        wm = valid_alt * gw * (0.25f + 1.35f * shadow_zone);
+                        const float valid_alt = 1.0f - optica::smoothstep(230.0f, 248.0f, al);
+                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 152.0f, rl);
+                        wm = valid_alt * gw * (0.14f + 1.45f * shadow_zone);
                     } else {
                         wm = gw;
                     }
@@ -345,41 +346,34 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
                 const int i = y * w + x;
                 const float lum = lin_luma[i];
 
-                // Clean natural GCam/Leica HDR response: silky tone roll-off with zero blotchy halos
-                const float ev_open_gain = 1.04f;
-                const float black_toe = 1.0f - 0.025f * (1.0f - optica::smoothstep(0.0f, 0.025f, lum));
-                const float sh_z = (1.0f - optica::smoothstep(0.04f, 0.28f, loc)) * optica::smoothstep(0.008f, 0.04f, lum);
-                const float hi_z = optica::smoothstep(0.54f, 1.42f, loc);
-                const float px_hi = 1.0f - 0.06f * optica::smoothstep(0.70f, 1.38f, lum);
+                // Crisp natural GCam HDR+ response: luminous shadows, white-preserving highlights, rich color
+                const float ev_open_gain = 1.02f;
+                const float black_toe = 1.0f - 0.02f * (1.0f - optica::smoothstep(0.0f, 0.022f, lum));
+                const float sh_z = (1.0f - optica::smoothstep(0.04f, 0.28f, loc)) * optica::smoothstep(0.006f, 0.035f, lum);
+                const float hi_z = optica::smoothstep(0.56f, 1.42f, loc);
+                const float px_hi = 1.0f - 0.05f * optica::smoothstep(0.76f, 1.42f, lum);
 
-                // Restrained edge-aware micro-contrast avoids watercolor halos & splatter
-                const float detail = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.12f);
-                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) * (1.0f - 0.55f * optica::smoothstep(0.72f, 1.0f, lum));
-                const float local_contrast = 1.0f + (detail - 1.0f) * (0.06f * snr_gate);
+                // Clean edge-aware micro-contrast restores crispness after multi-frame alignment
+                const float detail = std::clamp((lum + 0.08f) / (loc + 0.08f), 0.90f, 1.14f);
+                const float snr_gate = optica::smoothstep(0.025f, 0.095f, lum) * (1.0f - 0.50f * optica::smoothstep(0.74f, 1.0f, lum));
+                const float local_contrast = 1.0f + (detail - 1.0f) * (0.14f * snr_gate);
 
-                const float adapted = std::max(1e-5f, lum * ev_open_gain * black_toe * (1.0f + sh_z * 0.24f) * (1.0f - hi_z * 0.22f) * px_hi * local_contrast);
+                const float adapted = std::max(1e-5f, lum * ev_open_gain * black_toe * (1.0f + sh_z * 0.28f) * (1.0f - hi_z * 0.20f) * px_hi * local_contrast);
                 const float mapped = hdr_filmic(adapted);
 
-                // Very subtle corner framing (<= 2.5%) keeps image airy and luminous
-                const float nx = (static_cast<float>(x) - w * 0.5f) * inv_hw;
-                const float vig_t = optica::clamp01(((nx * nx + ny2) - 0.72f) / 1.28f);
-                const float vig_lum = mapped * (1.0f - 0.025f * vig_t);
+                const float vig_lum = mapped;
 
                 const float ls = vig_lum / std::max(1e-5f, lum);
                 float rr = acc_r[i] * ls;
                 float gg = acc_g[i] * ls;
                 float bb = acc_b[i] * ls;
 
-                const float max_c = std::max(rr, std::max(gg, bb));
-                const float min_c = std::min(rr, std::min(gg, bb));
-                const float chroma_norm = (max_c > 1e-4f) ? (max_c - min_c) / max_c : 0.0f;
-                const float anchor_lum = vig_lum * (1.0f - 0.018f * chroma_norm * optica::clamp01(1.0f - vig_lum));
+                const float anchor_lum = vig_lum;
+                const float hi_desat = 1.0f - 0.08f * optica::smoothstep(0.80f, 1.0f, vig_lum);
+                const float sh_desat = 0.95f + 0.05f * optica::smoothstep(0.015f, 0.12f, vig_lum);
+                const float sat = 1.07f * hi_desat * sh_desat;
 
-                const float hi_desat = 1.0f - 0.24f * optica::smoothstep(0.66f, 1.0f, vig_lum);
-                const float sh_desat = 0.88f + 0.12f * optica::smoothstep(0.015f, 0.14f, vig_lum);
-                const float sat = 1.00f * hi_desat * sh_desat;
-
-                const float warm_mask = optica::smoothstep(0.14f, 0.36f, vig_lum) * (1.0f - optica::smoothstep(0.62f, 0.88f, vig_lum));
+                const float warm_mask = optica::smoothstep(0.16f, 0.38f, vig_lum) * (1.0f - optica::smoothstep(0.64f, 0.88f, vig_lum));
                 rr *= (1.0f + 0.008f * warm_mask);
                 bb *= (1.0f - 0.008f * warm_mask);
 
