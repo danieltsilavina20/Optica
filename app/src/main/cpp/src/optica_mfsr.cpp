@@ -70,9 +70,9 @@ void estimate_global_shift(
         }
     }
 
-    const int max_s = std::clamp(32 / step, 2, 10);
-    const int mx = std::max(max_s + 2, cw / 6);
-    const int my = std::max(max_s + 2, ch / 6);
+    const int max_s = std::clamp(std::min(32 / step, std::min(cw, ch) / 6), 2, 10);
+    const int mx = std::clamp(std::max(max_s + 2, cw / 6), max_s, std::max(max_s, cw / 2 - 2));
+    const int my = std::clamp(std::max(max_s + 2, ch / 6), max_s, std::max(max_s, ch / 2 - 2));
 
     int best_cx = 0, best_cy = 0;
     double best_sad = 1e18;
@@ -82,15 +82,20 @@ void estimate_global_shift(
             int cnt = 0;
             for (int cy = my; cy < ch - my; ++cy) {
                 for (int cx = mx; cx < cw - mx; ++cx) {
-                    sad += std::abs(ac[(cy + dy) * cw + (cx + dx)] - rc[cy * cw + cx]);
+                    const int ay = cy + dy;
+                    const int ax = cx + dx;
+                    if (ay < 0 || ay >= ch || ax < 0 || ax >= cw) continue;
+                    sad += std::abs(ac[ay * cw + ax] - rc[cy * cw + cx]);
                     ++cnt;
                 }
             }
-            const double avg = sad / std::max(1, cnt);
-            if (avg < best_sad) {
-                best_sad = avg;
-                best_cx = dx;
-                best_cy = dy;
+            if (cnt > 0) {
+                const double avg = sad / static_cast<double>(cnt);
+                if (avg < best_sad) {
+                    best_sad = avg;
+                    best_cx = dx;
+                    best_cy = dy;
+                }
             }
         }
     }
@@ -98,8 +103,9 @@ void estimate_global_shift(
     const int base_dx = best_cx * step;
     const int base_dy = best_cy * step;
     const int fr = std::clamp(step / 2 + 2, 2, 5);
-    const int fmx = std::max(std::abs(base_dx) + fr + 4, w / 4);
-    const int fmy = std::max(std::abs(base_dy) + fr + 4, h / 4);
+    const int fmx = std::min(w / 2 - 2, std::max(std::abs(base_dx) + fr + 2, w / 4));
+    const int fmy = std::min(h / 2 - 2, std::max(std::abs(base_dy) + fr + 2, h / 4));
+    const int fstep = (std::min(w, h) < 320) ? 2 : 4;
 
     int best_dx = base_dx, best_dy = base_dy;
     double best_fsad = 1e18;
@@ -107,18 +113,24 @@ void estimate_global_shift(
         for (int dx = base_dx - fr; dx <= base_dx + fr; ++dx) {
             double sad = 0.0;
             int cnt = 0;
-            for (int y = fmy; y < h - fmy; y += 4) {
-                for (int x = fmx; x < w - fmx; x += 4) {
-                    sad += std::abs(static_cast<int>(alt.luma[(y + dy) * w + (x + dx)]) -
+            for (int y = std::max(0, fmy); y < h - std::max(0, fmy); y += fstep) {
+                const int ay = y + dy;
+                if (ay < 0 || ay >= h) continue;
+                for (int x = std::max(0, fmx); x < w - std::max(0, fmx); x += fstep) {
+                    const int ax = x + dx;
+                    if (ax < 0 || ax >= w) continue;
+                    sad += std::abs(static_cast<int>(alt.luma[ay * w + ax]) -
                                     static_cast<int>(ref.luma[y * w + x]));
                     ++cnt;
                 }
             }
-            const double avg = sad / std::max(1, cnt);
-            if (avg < best_fsad) {
-                best_fsad = avg;
-                best_dx = dx;
-                best_dy = dy;
+            if (cnt > 0) {
+                const double avg = sad / static_cast<double>(cnt);
+                if (avg < best_fsad) {
+                    best_fsad = avg;
+                    best_dx = dx;
+                    best_dy = dy;
+                }
             }
         }
     }
@@ -456,10 +468,17 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
         if (f.width == src_w && f.height == src_h) valid.push_back(&f);
     }
 
+    if (valid.empty() || src_w < 8 || src_h < 8) {
+        AndroidBitmap_unlockPixels(env, out_bitmap);
+        return JNI_FALSE;
+    }
+
+    std::vector<double> sharp_energies(valid.size(), 0.0);
     int ref_idx = 0;
     double best_e = -1.0;
     for (size_t i = 0; i < valid.size(); ++i) {
         const double e = frame_sharpness_energy(*valid[i]);
+        sharp_energies[i] = e;
         if (e > best_e) {
             best_e = e;
             ref_idx = static_cast<int>(i);
@@ -467,69 +486,104 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
     }
     const RgbFrame* ref = valid[ref_idx];
 
-    // Precompute tighter local tile sub-pixel alignment grids for sharper micro-detail registration
-    constexpr int kTileSize = 64;
-    const int grid_w = (src_w + kTileSize - 1) / kTileSize;
-    const int grid_h = (src_h + kTileSize - 1) / kTileSize;
+    // Adaptive tile size gives fine alignment grids on compact zoomed ID 5 crops (e.g. 176x140)
+    // and ultra-fast alignment on 12-27 MP frames for 108 MP MFSR.
+    const int tile_size = (std::min(src_w, src_h) < 320) ? 32 : 64;
+    const int grid_w = std::max(1, (src_w + tile_size - 1) / tile_size);
+    const int grid_h = std::max(1, (src_h + tile_size - 1) / tile_size);
 
     std::vector<int> alt_indices;
+    std::vector<float> alt_sharp_weights;
     std::vector<std::vector<SubPixelShift>> alt_grids;
     for (int i = 0; i < static_cast<int>(valid.size()); ++i) {
         if (i == ref_idx) continue;
         int gdx = 0, gdy = 0;
         estimate_global_shift(*ref, *valid[i], gdx, gdy);
         std::vector<SubPixelShift> grid;
-        compute_tile_alignment_grid(*ref, *valid[i], gdx, gdy, kTileSize, grid_w, grid_h, grid);
+        compute_tile_alignment_grid(*ref, *valid[i], gdx, gdy, tile_size, grid_w, grid_h, grid);
+        const float sw = (best_e > 1e-3)
+            ? std::clamp(static_cast<float>(sharp_energies[i] / best_e), 0.45f, 1.0f)
+            : 0.85f;
         alt_indices.push_back(i);
+        alt_sharp_weights.push_back(sw);
         alt_grids.push_back(std::move(grid));
     }
 
     const float scale_x = static_cast<float>(src_w) / static_cast<float>(dst_w);
     const float scale_y = static_cast<float>(src_h) / static_cast<float>(dst_h);
-    const float fine_gain = (scene_profile == 9 || scene_profile == 6) ? 0.86f : 0.72f;
-    const float med_gain = (scene_profile == 9 || scene_profile == 6) ? 0.42f : 0.34f;
+    const float fine_gain = (scene_profile == 9 || scene_profile == 6) ? 0.84f : 0.68f;
+    const float med_gain = (scene_profile == 9 || scene_profile == 6) ? 0.38f : 0.30f;
     const float* s2l = optica_srgb_to_linear_lut();
     const uint8_t* l2s = optica_linear_to_srgb_lut();
 
-    // Stage 1 (fast, native resolution): Ghost-rejected multi-frame fusion at src_w x src_h
+    // Stage 1 (GCam Sabre robust merge): lucky-frame reference + bilinear tile-shift interpolation
+    // + shadow/edge-adaptive Cauchy/Wiener temporal fusion (zero ghosting, zero block seams)
     std::vector<uint8_t> fused_rgb(static_cast<size_t>(src_w) * src_h * 3);
     optica::parallel_for(0, src_h, [&](int sy0, int sy1) {
         for (int sy = sy0; sy < sy1; ++sy) {
-            const int gy = std::clamp(sy / kTileSize, 0, grid_h - 1);
+            const float fgy = (static_cast<float>(sy) + 0.5f) / static_cast<float>(tile_size) - 0.5f;
+            const int gy0 = std::clamp(static_cast<int>(std::floor(fgy)), 0, grid_h - 1);
+            const int gy1 = std::min(grid_h - 1, gy0 + 1);
+            const float ty = optica::clamp01(fgy - static_cast<float>(gy0));
+
             const uint8_t* r_rgb = ref->rgb.data() + static_cast<size_t>(sy) * src_w * 3;
             const uint8_t* r_luma = ref->luma.data() + static_cast<size_t>(sy) * src_w;
+            const uint8_t* r_luma_u = ref->luma.data() + static_cast<size_t>(std::max(0, sy - 1)) * src_w;
+            const uint8_t* r_luma_d = ref->luma.data() + static_cast<size_t>(std::min(src_h - 1, sy + 1)) * src_w;
             uint8_t* dst_r = fused_rgb.data() + static_cast<size_t>(sy) * src_w * 3;
+
             for (int sx = 0; sx < src_w; ++sx) {
                 const int p = sx * 3;
                 const float rl = static_cast<float>(r_luma[sx]);
-                float acc_r = r_rgb[p] * 1.15f;
-                float acc_g = r_rgb[p + 1] * 1.15f;
-                float acc_b = r_rgb[p + 2] * 1.15f;
-                float acc_w = 1.15f;
+                const int xl = std::max(0, sx - 1);
+                const int xr = std::min(src_w - 1, sx + 1);
+                const float local_grad = static_cast<float>(
+                    std::abs(static_cast<int>(r_luma[xr]) - static_cast<int>(r_luma[xl])) +
+                    std::abs(static_cast<int>(r_luma_d[sx]) - static_cast<int>(r_luma_u[sx]))
+                );
+                // Shadow-adaptive read noise + edge phase tolerance (Sabre robustness model)
+                const float sigma = std::max(4.5f, 11.0f - 0.035f * rl) + 0.14f * local_grad;
+                const float inv_scale = 1.0f / (1.8f * sigma);
+
+                float acc_r = r_rgb[p] * 1.25f;
+                float acc_g = r_rgb[p + 1] * 1.25f;
+                float acc_b = r_rgb[p + 2] * 1.25f;
+                float acc_w = 1.25f;
 
                 if (!alt_indices.empty()) {
-                    const int gx = std::clamp(sx / kTileSize, 0, grid_w - 1);
-                    const int tile_idx = gy * grid_w + gx;
+                    const float fgx = (static_cast<float>(sx) + 0.5f) / static_cast<float>(tile_size) - 0.5f;
+                    const int gx0 = std::clamp(static_cast<int>(std::floor(fgx)), 0, grid_w - 1);
+                    const int gx1 = std::min(grid_w - 1, gx0 + 1);
+                    const float tx = optica::clamp01(fgx - static_cast<float>(gx0));
+
                     for (size_t k = 0; k < alt_indices.size(); ++k) {
-                        const SubPixelShift& sh_uv = alt_grids[k][tile_idx];
+                        const auto& g = alt_grids[k];
+                        const SubPixelShift& s00 = g[gy0 * grid_w + gx0];
+                        const SubPixelShift& s10 = g[gy0 * grid_w + gx1];
+                        const SubPixelShift& s01 = g[gy1 * grid_w + gx0];
+                        const SubPixelShift& s11 = g[gy1 * grid_w + gx1];
+                        const float fdx = (s00.dx * (1.0f - tx) + s10.dx * tx) * (1.0f - ty) +
+                            (s01.dx * (1.0f - tx) + s11.dx * tx) * ty;
+                        const float fdy = (s00.dy * (1.0f - tx) + s10.dy * tx) * (1.0f - ty) +
+                            (s01.dy * (1.0f - tx) + s11.dy * tx) * ty;
+
                         float ar, ag, ab, al;
                         sample_bilinear_rgb(
                             *valid[alt_indices[k]],
-                            static_cast<float>(sx) + sh_uv.dx,
-                            static_cast<float>(sy) + sh_uv.dy,
+                            static_cast<float>(sx) + fdx,
+                            static_cast<float>(sy) + fdy,
                             ar,
                             ag,
                             ab,
                             al
                         );
-                        const float diff = std::abs(al - rl);
-                        if (diff < 28.0f) {
-                            const float w_m = diff <= 10.0f ? 1.0f : (28.0f - diff) / 18.0f;
-                            acc_r += ar * w_m;
-                            acc_g += ag * w_m;
-                            acc_b += ab * w_m;
-                            acc_w += w_m;
-                        }
+                        const float norm_diff = std::abs(al - rl) * inv_scale;
+                        if (norm_diff > 3.5f) continue; // Reject fast motion ghosts cleanly
+                        const float w_m = (1.0f / (1.0f + norm_diff * norm_diff)) * alt_sharp_weights[k];
+                        acc_r += ar * w_m;
+                        acc_g += ag * w_m;
+                        acc_b += ab * w_m;
+                        acc_w += w_m;
                     }
                 }
                 const float inv = 1.0f / acc_w;
@@ -644,12 +698,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         int g = r_cur[p + 1];
                         int b = r_cur[p + 2];
 
-                        const float avg_l1 = (
-                            (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) +
-                            (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) +
-                            (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) +
-                            (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2])
-                        ) / (4.0f * 256.0f);
+                        const float l_l = (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) / 256.0f;
+                        const float l_r = (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) / 256.0f;
+                        const float l_u = (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) / 256.0f;
+                        const float l_d = (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2]) / 256.0f;
+                        const float avg_l1 = (l_l + l_r + l_u + l_d) * 0.25f;
                         const float avg_l2 = (
                             (77 * r_cur[pl2] + 150 * r_cur[pl2 + 1] + 29 * r_cur[pl2 + 2]) +
                             (77 * r_cur[pr2] + 150 * r_cur[pr2 + 1] + 29 * r_cur[pr2 + 2]) +
@@ -663,7 +716,12 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
                         if (edge_e > coring) {
                             const float mask = std::clamp((edge_e - coring) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp((hf1 * fine_gain + hf2 * med_gain) * mask, -26.0f, 26.0f);
+                            const float raw_boost = (hf1 * fine_gain + hf2 * med_gain) * mask;
+                            // Overshoot clamp eliminates ringing halos on crisp high-contrast edges
+                            const float local_min = std::min({cur_l, l_l, l_r, l_u, l_d});
+                            const float local_max = std::max({cur_l, l_l, l_r, l_u, l_d});
+                            const float clamped_l = std::clamp(cur_l + raw_boost, local_min - 2.0f, local_max + 2.0f);
+                            const float boost = std::clamp(clamped_l - cur_l, -22.0f, 22.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));
@@ -693,12 +751,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         int g = r_cur[p + 1];
                         int b = r_cur[p + 2];
 
-                        const float avg_l1 = (
-                            (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) +
-                            (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) +
-                            (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) +
-                            (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2])
-                        ) / (4.0f * 256.0f);
+                        const float l_l = (77 * r_cur[pl] + 150 * r_cur[pl + 1] + 29 * r_cur[pl + 2]) / 256.0f;
+                        const float l_r = (77 * r_cur[pr] + 150 * r_cur[pr + 1] + 29 * r_cur[pr + 2]) / 256.0f;
+                        const float l_u = (77 * r_up[p] + 150 * r_up[p + 1] + 29 * r_up[p + 2]) / 256.0f;
+                        const float l_d = (77 * r_dn[p] + 150 * r_dn[p + 1] + 29 * r_dn[p + 2]) / 256.0f;
+                        const float avg_l1 = (l_l + l_r + l_u + l_d) * 0.25f;
                         const float avg_l2 = (
                             (77 * r_cur[pl2] + 150 * r_cur[pl2 + 1] + 29 * r_cur[pl2 + 2]) +
                             (77 * r_cur[pr2] + 150 * r_cur[pr2 + 1] + 29 * r_cur[pr2 + 2]) +
@@ -712,7 +769,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                         const float edge_e = std::max(std::abs(hf1), std::abs(hf2));
                         if (edge_e > coring) {
                             const float mask = std::clamp((edge_e - coring) / 10.0f, 0.0f, 1.0f);
-                            const float boost = std::clamp((hf1 * fine_gain + hf2 * med_gain) * mask, -26.0f, 26.0f);
+                            const float raw_boost = (hf1 * fine_gain + hf2 * med_gain) * mask;
+                            const float local_min = std::min({cur_l, l_l, l_r, l_u, l_d});
+                            const float local_max = std::max({cur_l, l_l, l_r, l_u, l_d});
+                            const float clamped_l = std::clamp(cur_l + raw_boost, local_min - 2.0f, local_max + 2.0f);
+                            const float boost = std::clamp(clamped_l - cur_l, -22.0f, 22.0f);
                             r = static_cast<int>(std::lround(r + boost));
                             g = static_cast<int>(std::lround(g + boost));
                             b = static_cast<int>(std::lround(b + boost));

@@ -447,9 +447,6 @@ fun CameraPreviewSurface(
                                                             isSurfaceView = true,
                                                             viewWidth = width,
                                                             viewHeight = height,
-                                                            captureFullResPreview = {
-                                                                captureFullResSurfaceViewSnapshot(surfaceViewRef)
-                                                            },
                                                         ),
                                                     ),
                                                 )
@@ -868,32 +865,6 @@ private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
             pixelCopyHandler,
         )
         latch.await(150L, TimeUnit.MILLISECONDS)
-        if (ok) bmp else {
-            bmp.recycle()
-            null
-        }
-    }.getOrNull()
-}
-
-private fun captureFullResSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
-    if (sv == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
-    if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
-    return runCatching {
-        val w = sv.width.coerceIn(320, 1440)
-        val h = sv.height.coerceIn(320, 1920)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val latch = CountDownLatch(1)
-        var ok = false
-        PixelCopy.request(
-            sv,
-            bmp,
-            { result ->
-                ok = (result == PixelCopy.SUCCESS)
-                latch.countDown()
-            },
-            pixelCopyHandler,
-        )
-        latch.await(450L, TimeUnit.MILLISECONDS)
         if (ok) bmp else {
             bmp.recycle()
             null

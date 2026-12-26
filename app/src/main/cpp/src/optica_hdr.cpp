@@ -113,6 +113,73 @@ float empirical_gain(const HdrProFrame& ref, const HdrProFrame& alt) {
     return 1.0f;
 }
 
+struct HdrProTileVec {
+    int dx = 0;
+    int dy = 0;
+};
+
+void align_local_tiles(
+    const HdrProFrame& ref,
+    const HdrProFrame& alt,
+    int base_dx,
+    int base_dy,
+    float srgb_gain,
+    int tile_size,
+    int grid_w,
+    int grid_h,
+    std::vector<HdrProTileVec>& out_grid
+) {
+    out_grid.resize(static_cast<size_t>(grid_w) * grid_h);
+    const int w = ref.width;
+    const int h = ref.height;
+    constexpr int r = 4;
+
+    optica::parallel_for(0, grid_h, [&](int gy0, int gy1) {
+        for (int gy = gy0; gy < gy1; ++gy) {
+            const int ys = gy * tile_size;
+            const int ye = std::min(h, ys + tile_size);
+            for (int gx = 0; gx < grid_w; ++gx) {
+                const int xs = gx * tile_size;
+                const int xe = std::min(w, xs + tile_size);
+                int bdx = base_dx;
+                int bdy = base_dy;
+                double best_sad = 1e18;
+
+                for (int oy = -r; oy <= r; ++oy) {
+                    for (int ox = -r; ox <= r; ++ox) {
+                        const int dx = base_dx + ox;
+                        const int dy = base_dy + oy;
+                        double sad = 0.0;
+                        int cnt = 0;
+                        for (int y = ys; y < ye; y += 2) {
+                            const int sy = y + dy;
+                            if (sy < 0 || sy >= h) continue;
+                            for (int x = xs; x < xe; x += 2) {
+                                const int sx = x + dx;
+                                if (sx < 0 || sx >= w) continue;
+                                const float rl = ref.luma[y * w + x];
+                                const float al = alt.luma[sy * w + sx];
+                                if (rl > 244.0f || al > 246.0f) continue;
+                                sad += std::abs(al * srgb_gain - rl);
+                                ++cnt;
+                            }
+                        }
+                        if (cnt > 12) {
+                            const double avg = sad / static_cast<double>(cnt);
+                            if (avg < best_sad) {
+                                best_sad = avg;
+                                bdx = dx;
+                                bdy = dy;
+                            }
+                        }
+                    }
+                }
+                out_grid[gy * grid_w + gx] = {bdx, bdy};
+            }
+        }
+    });
+}
+
 } // namespace
 
 extern "C" {
@@ -226,7 +293,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
         }
     });
 
-    // Tile-aware linear merge with robust motion ghost rejection
+    // GCam HDR+ tile-level local alignment + bilinear shift interpolation + Cauchy/Wiener merge
+    constexpr int kTileSize = 64;
+    const int grid_w = std::max(1, (w + kTileSize - 1) / kTileSize);
+    const int grid_h = std::max(1, (h + kTileSize - 1) / kTileSize);
+
     for (int fi = 0; fi < static_cast<int>(sess->frames.size()); ++fi) {
         if (fi == ref_idx) continue;
         const HdrProFrame& alt = sess->frames[fi];
@@ -235,27 +306,51 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
         const float gain = empirical_gain(ref, alt);
         const float srgb_gain = std::pow(gain, 1.0f / 2.2f);
         const std::pair<int, int> shift = estimate_global_shift(ref, alt);
-        const int dx = shift.first;
-        const int dy = shift.second;
+        std::vector<HdrProTileVec> tile_grid;
+        align_local_tiles(ref, alt, shift.first, shift.second, srgb_gain, kTileSize, grid_w, grid_h, tile_grid);
 
         optica::parallel_for(0, h, [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
-                const int sy = y + dy;
-                if (sy < 0 || sy >= h) continue;
+                const float fgy = (static_cast<float>(y) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+                const int gy0 = std::clamp(static_cast<int>(std::floor(fgy)), 0, grid_h - 1);
+                const int gy1 = std::min(grid_h - 1, gy0 + 1);
+                const float ty = optica::clamp01(fgy - static_cast<float>(gy0));
                 const int r_row = y * w;
-                const int a_row = sy * w;
+
                 for (int x = 0; x < w; ++x) {
-                    const int sx = x + dx;
-                    if (sx < 0 || sx >= w) continue;
+                    const float fgx = (static_cast<float>(x) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+                    const int gx0 = std::clamp(static_cast<int>(std::floor(fgx)), 0, grid_w - 1);
+                    const int gx1 = std::min(grid_w - 1, gx0 + 1);
+                    const float tx = optica::clamp01(fgx - static_cast<float>(gx0));
+
+                    const HdrProTileVec& v00 = tile_grid[gy0 * grid_w + gx0];
+                    const HdrProTileVec& v10 = tile_grid[gy0 * grid_w + gx1];
+                    const HdrProTileVec& v01 = tile_grid[gy1 * grid_w + gx0];
+                    const HdrProTileVec& v11 = tile_grid[gy1 * grid_w + gx1];
+                    const float fdx = (v00.dx * (1.0f - tx) + v10.dx * tx) * (1.0f - ty) +
+                        (v01.dx * (1.0f - tx) + v11.dx * tx) * ty;
+                    const float fdy = (v00.dy * (1.0f - tx) + v10.dy * tx) * (1.0f - ty) +
+                        (v01.dy * (1.0f - tx) + v11.dy * tx) * ty;
+
+                    const int sx = x + static_cast<int>(std::lround(fdx));
+                    const int sy = y + static_cast<int>(std::lround(fdy));
+                    if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+
                     const int ri = r_row + x;
-                    const int ai = a_row + sx;
+                    const int ai = sy * w + sx;
 
                     const float rl = ref.luma[ri];
                     const float al = alt.luma[ai];
                     const float diff = std::abs(al * srgb_gain - rl);
-                    // Continuous Gaussian ghost weight prevents patchy hard seams around edges & motion
-                    const float ghost_sigma = (alt.ev < -0.15f) ? 20.0f : 16.0f;
-                    const float gw = std::exp(-(diff * diff) / (2.0f * ghost_sigma * ghost_sigma));
+                    // GCam Sabre/Wiener Cauchy robustness kernel with shadow-adaptive noise floor
+                    const float noise_floor = std::max(8.0f, 20.0f - 0.045f * rl);
+                    const float sigma = (alt.ev < -0.15f) ? std::max(18.0f, noise_floor) : noise_floor;
+                    const float r_diff = diff / sigma;
+                    const float gw = 1.0f / (1.0f + r_diff * r_diff);
+
+                    // Mertens-style well-exposedness term for clean midtone SNR boost
+                    const float alt_norm = al / 255.0f;
+                    const float well_exp = std::exp(-((alt_norm - 0.5f) * (alt_norm - 0.5f)) / (2.0f * 0.28f * 0.28f));
                     float wm = 0.0f;
 
                     if (alt.ev < -0.15f) {
@@ -266,9 +361,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
                     } else if (alt.ev > 0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(230.0f, 248.0f, al);
                         const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 152.0f, rl);
-                        wm = valid_alt * gw * (0.14f + 1.45f * shadow_zone);
+                        wm = valid_alt * gw * (0.14f + 1.45f * shadow_zone) * (0.65f + 0.35f * well_exp);
                     } else {
-                        wm = gw;
+                        wm = gw * (0.65f + 0.35f * well_exp);
                     }
 
                     if (wm <= 0.005f) continue;
@@ -322,8 +417,6 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
     auto* out_base = static_cast<uint8_t*>(out_ptr);
     const float sx_s = static_cast<float>(ds_w - 1) / std::max(1, w - 1);
     const float sy_s = static_cast<float>(ds_h - 1) / std::max(1, h - 1);
-    const float inv_hw = 1.0f / std::max(1.0f, w * 0.5f);
-    const float inv_hh = 1.0f / std::max(1.0f, h * 0.5f);
 
     optica::parallel_for(0, h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
@@ -331,8 +424,6 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrProMerge(
             const int iy0 = std::clamp(static_cast<int>(fy_f), 0, ds_h - 1);
             const int iy1 = std::min(ds_h - 1, iy0 + 1);
             const float fy = fy_f - iy0;
-            const float ny = (static_cast<float>(y) - h * 0.5f) * inv_hh;
-            const float ny2 = ny * ny;
             uint8_t* out_row = out_base + y * out_stride;
 
             for (int x = 0; x < w; ++x) {

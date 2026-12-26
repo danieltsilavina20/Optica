@@ -108,10 +108,16 @@ Java_com_example_camera_OpticaNativeEngine_nativeApplyChromaLumaDenoise(
                     y_final = ys / ws;
                 }
 
-                // Restrained shadow-biased chroma cleanup prevents green/magenta speckles without color bleeding
+                // GCam-style chroma-first shadow suppression crushes zoom/night color speckles cleanly
+                // while keeping well-lit subjects (skin, foliage, sky gradients) crisp and natural
                 const float cb_sm = (cb_out[i] - 0.5f) * 255.0f;
                 const float cr_sm = (cr_out[i] - 0.5f) * 255.0f;
-                const float c_blend = std::clamp(c_str * (1.0f - 0.40f * (y_c / 255.0f)), 0.0f, 0.75f);
+                const float shadow_boost = 1.0f + 0.25f * (1.0f - optica::smoothstep(24.0f, 110.0f, y_c));
+                const float c_blend = std::clamp(
+                    c_str * shadow_boost * (1.0f - 0.42f * (y_c / 255.0f)),
+                    0.0f,
+                    0.82f
+                );
                 const float cb_val = (c_str > 0.02f)
                     ? (cb_buf[i] + (cb_sm - cb_buf[i]) * c_blend)
                     : cb_buf[i];

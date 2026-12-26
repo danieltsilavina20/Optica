@@ -13,6 +13,7 @@ import com.example.camera.PortraitMetadataHelper
 import com.example.camera.PortraitOpticalLens
 import com.example.camera.PortraitSegmentationEngine
 import com.example.camera.PortraitXmpMetadata
+import com.example.camera.SuperResZoomProcessor
 import com.example.camera.WatermarkMetadata
 import com.example.camera.WatermarkProcessor
 import com.example.camera.model.AiCamDetectionState
@@ -758,5 +759,58 @@ class OpticaComputationalTest {
         assertTrue(archTune.clarityStrength > nightTune.clarityStrength)
         assertTrue(nightTune.shadowCoring > archTune.shadowCoring)
         assertTrue(AiCamScene.entries.all { AiCamPostProcessor.tuneFor(it).clarityStrength >= 0f })
+    }
+
+    @Test
+    fun `SuperResZoomProcessor computes exact padded crop box preserving requested zoom FOV`() {
+        val box = SuperResZoomProcessor.computePaddedCropBox(
+            srcWidth = 1440,
+            srcHeight = 1080,
+            remainingZoom = 10.0f,
+            padPx = 16,
+        )
+        assertEquals(144 + 32, box.width)
+        assertEquals(108 + 32, box.height)
+        assertEquals(144f / box.width.toFloat(), box.innerWidthNorm, 0.002f)
+        assertEquals(108f / box.height.toFloat(), box.innerHeightNorm, 0.002f)
+        assertTrue(box.left >= 0 && box.top >= 0)
+        assertTrue(box.left + box.width <= 1440 && box.top + box.height <= 1080)
+    }
+
+    @Test
+    fun `SuperResZoomProcessor Sabre merge reduces noise and rejects moving ghosts`() {
+        val w = 48
+        val h = 36
+        val n = w * h
+        // Reference frame (sharpest bar contrast 210 vs 120): clean neutral 120 gray patch
+        val ref = IntArray(n) { i ->
+            val x = i % w
+            val v = if (x in 18..28) 210 else 120
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        // Frame 1: slight +2 noise on flat area, softer bar, plus a bright moving ghost square at x=38..44, y=10..20
+        val altGhost = IntArray(n) { i ->
+            val x = i % w
+            val y = i / w
+            val isGhost = x in 38..44 && y in 10..20
+            val base = if (isGhost) 250 else if (x in 18..28) 198 else 122
+            (0xFF shl 24) or (base shl 16) or (base shl 8) or base
+        }
+        // Frame 2: slight -2 noise on flat area (cancels alt1 noise when merged!)
+        val altClean = IntArray(n) { i ->
+            val x = i % w
+            val v = if (x in 18..28) 196 else 118
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+
+        val merged = SuperResZoomProcessor.mergePixelsSabre(listOf(ref, altGhost, altClean), w, h)
+        val flatIdx = 14 * w + 8
+        val flatLuma = (merged[flatIdx] shr 16) and 0xFF
+        val ghostIdx = 15 * w + 41
+        val ghostLuma = (merged[ghostIdx] shr 16) and 0xFF
+
+        // Noise cancels cleanly around 120 and moving bright ghost (250) is strongly rejected
+        assertTrue("Expected flat region near 120, got $flatLuma", flatLuma in 118..122)
+        assertTrue("Expected moving ghost rejected near 120, got $ghostLuma", ghostLuma in 116..126)
     }
 }
