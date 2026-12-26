@@ -1492,8 +1492,9 @@ class PortraitBokehProcessor(
             validBg[i] = bgW > 0.16f
             if (highlightBloom && bgW > 0.06f) {
                 val lum = r * 0.2126f + g * 0.7152f + b * 0.0722f
-                if (lum > 0.56f) {
-                    val boost = 1f + (lum - 0.56f) * 0.58f * bgW
+                if (lum > 0.44f) {
+                    val hiNorm = (lum - 0.44f) / 0.56f
+                    val boost = 1f + hiNorm.pow(1.30f) * 1.85f * bgW
                     r *= boost
                     g *= boost
                     b *= boost
@@ -1539,7 +1540,8 @@ class PortraitBokehProcessor(
         for (t in 0 until tapCount) {
             val ox = offsets[t * 2]
             val oy = offsets[t * 2 + 1]
-            tapRimW[t] = 0.95f + 0.10f * (ox * ox + oy * oy)
+            val rNorm = sqrt(ox * ox + oy * oy)
+            tapRimW[t] = 0.80f + 0.42f * smoothStep(0.60f, 0.96f, rNorm)
         }
 
         val outPix = IntArray(n)
@@ -1584,8 +1586,8 @@ class PortraitBokehProcessor(
                 var avgG = sumG * inv
                 var avgB = sumB * inv
                 val lum = avgR * 0.2126f + avgG * 0.7152f + avgB * 0.0722f
-                if (lum > 0.86f) {
-                    val roll = 1f / (1f + (lum - 0.86f) * 0.35f)
+                if (lum > 0.88f) {
+                    val roll = 1f / (1f + (lum - 0.88f) * 0.22f)
                     avgR *= roll
                     avgG *= roll
                     avgB *= roll

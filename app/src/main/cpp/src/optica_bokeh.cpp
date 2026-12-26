@@ -682,8 +682,9 @@ void render_foreground_excluded_bokeh(
 
                 if (highlight_bloom && bg_w > 0.05f) {
                     const float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                    if (lum > 0.56f) {
-                        const float boost = 1.0f + (lum - 0.56f) * 0.58f * bg_w;
+                    if (lum > 0.44f) {
+                        const float hi_norm = (lum - 0.44f) / 0.56f;
+                        const float boost = 1.0f + std::pow(hi_norm, 1.30f) * 1.85f * bg_w;
                         r *= boost;
                         g *= boost;
                         b *= boost;
@@ -769,9 +770,10 @@ void render_foreground_excluded_bokeh(
                     const int sy = std::clamp(static_cast<int>(std::lround(y + oy * local_r)), 0, max_y);
                     const int sidx = sy * w + sx;
 
-                    // Creamy Gaussian-leica optical profile: soft central fill + clean rounded edge
-                    const float r2 = tx * tx + ty * ty;
-                    const float ap_w = (0.96f + 0.08f * r2) * (bg_weight[sidx] > 0.30f ? 1.0f : 0.65f);
+                    // Crisp Leica spherical-aberration aperture disc profile (clear orbs, zero icy haze)
+                    const float r_norm = std::sqrt(tx * tx + ty * ty);
+                    const float rim_w = 0.80f + 0.42f * optica::smoothstep(0.60f, 0.96f, r_norm);
+                    const float ap_w = rim_w * (bg_weight[sidx] > 0.25f ? 1.0f : 0.60f);
                     sum_r += lin_r[sidx] * ap_w;
                     sum_g += lin_g[sidx] * ap_w;
                     sum_b += lin_b[sidx] * ap_w;
@@ -782,10 +784,10 @@ void render_foreground_excluded_bokeh(
                 float ar = (sum_r * inv) * vig;
                 float ag = (sum_g * inv) * vig;
                 float ab = (sum_b * inv) * vig;
-                // Smooth highlight shoulder keeps bright specular orbs rich & organic without harsh clipping
-                ar = optica::clamp01(ar / (1.0f + std::max(0.0f, ar - 0.90f) * 0.42f));
-                ag = optica::clamp01(ag / (1.0f + std::max(0.0f, ag - 0.90f) * 0.42f));
-                ab = optica::clamp01(ab / (1.0f + std::max(0.0f, ab - 0.90f) * 0.42f));
+                // Gentle highlight shoulder keeps specular bokeh discs luminous without clipping flat
+                ar = optica::clamp01(ar / (1.0f + std::max(0.0f, ar - 0.88f) * 0.24f));
+                ag = optica::clamp01(ag / (1.0f + std::max(0.0f, ag - 0.88f) * 0.24f));
+                ab = optica::clamp01(ab / (1.0f + std::max(0.0f, ab - 0.88f) * 0.24f));
 
                 if (overlay_mode) {
                     const float a_f = optica::clamp01(bg_mix * depth * strength) * 0.96f;
