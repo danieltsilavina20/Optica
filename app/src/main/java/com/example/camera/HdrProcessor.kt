@@ -208,6 +208,10 @@ object HdrProcessor {
             accW[i] = wRef
         }
 
+        val motionTile = 32
+        val mgW = max(1, (refW + motionTile - 1) / motionTile)
+        val mgH = max(1, (refH + motionTile - 1) / motionTile)
+
         for (fIdx in valid.indices) {
             if (fIdx == refIdx) continue
             val altPix = framePixels[fIdx]
@@ -216,42 +220,161 @@ object HdrProcessor {
             val gain = computeEmpiricalGain(refLuma, altLuma, ev)
             val srgbGain = gain.pow(1f / 2.2f)
             val (dx, dy) = estimateHdrPlusTranslation(refLuma, altLuma, refW, refH)
+            val motionThresh = if (ev < -0.15f) 20.0f else 16.5f
 
+            // Pass A: Build 32x32 tile static-confidence map (1.0 = static, 0.0 = moving subject/limb)
+            val rawStatic = FloatArray(mgW * mgH) { 1.0f }
+            for (my in 0 until mgH) {
+                val ys = my * motionTile
+                val ye = min(refH, ys + motionTile)
+                for (mx in 0 until mgW) {
+                    val xs = mx * motionTile
+                    val xe = min(refW, xs + motionTile)
+                    var totalCnt = 0
+                    var movingCnt = 0
+                    var errSum = 0f
+                    var y = ys
+                    while (y < ye) {
+                        val sy = y + dy
+                        if (sy in 0 until refH) {
+                            val rRow = y * refW
+                            val aRow = sy * refW
+                            var x = xs
+                            while (x < xe) {
+                                val sx = x + dx
+                                if (sx in 0 until refW) {
+                                    val ri = rRow + x
+                                    val ai = aRow + sx
+                                    val rl = refLuma[ri]
+                                    val al = altLuma[ai]
+                                    if (!(rl > 246f && al > 244f)) {
+                                        val rc = refPix[ri]
+                                        val ac = altPix[ai]
+                                        val rr = (rc shr 16) and 0xFF
+                                        val rg = (rc shr 8) and 0xFF
+                                        val rb = rc and 0xFF
+                                        val ar = (ac shr 16) and 0xFF
+                                        val ag = (ac shr 8) and 0xFF
+                                        val ab = ac and 0xFF
+                                        val lErr = abs(al * srgbGain - rl)
+                                        val cRg = abs((ar - ag) * srgbGain - (rr - rg))
+                                        val cBg = abs((ab - ag) * srgbGain - (rb - rg))
+                                        val cErr = 0.5f * (cRg + cBg)
+                                        val jErr = max(lErr, cErr * 1.15f)
+                                        errSum += jErr
+                                        if (jErr > motionThresh) movingCnt++
+                                        totalCnt++
+                                    }
+                                }
+                                x += 2
+                            }
+                        }
+                        y += 2
+                    }
+                    if (totalCnt >= 8) {
+                        val frac = movingCnt.toFloat() / totalCnt.toFloat()
+                        val meanErr = errSum / totalCnt.toFloat()
+                        val cFrac = 1f - smoothStep(0.06f, 0.20f, frac)
+                        val cMean = 1f - smoothStep(7.5f, 18.0f, meanErr)
+                        rawStatic[my * mgW + mx] = min(cFrac, cMean)
+                    }
+                }
+            }
+
+            // Feather dilation: any strongly moving neighbor dampens adjacent limb/hair border tiles
+            val tileStatic = FloatArray(mgW * mgH) { 1.0f }
+            for (my in 0 until mgH) {
+                val y0 = max(0, my - 1)
+                val y1 = min(mgH - 1, my + 1)
+                for (mx in 0 until mgW) {
+                    val x0 = max(0, mx - 1)
+                    val x1 = min(mgW - 1, mx + 1)
+                    val minC = rawStatic[my * mgW + mx]
+                    var neighborMin = 1.0f
+                    for (ny in y0..y1) {
+                        for (nx in x0..x1) {
+                            neighborMin = min(neighborMin, rawStatic[ny * mgW + nx])
+                        }
+                    }
+                    tileStatic[my * mgW + mx] = min(minC, neighborMin * 0.65f + minC * 0.35f)
+                }
+            }
+
+            // Pass B: Merge with bilinear tile-confidence + joint luma/chroma Tukey biweight hard cutoff
+            val maxMyF = (mgH - 1).toFloat()
+            val maxMxF = (mgW - 1).toFloat()
             for (y in 0 until refH) {
                 val sy = y + dy
                 if (sy < 0 || sy >= refH) continue
+                val fmy = ((y + 0.5f) / motionTile.toFloat() - 0.5f).coerceIn(0f, maxMyF)
+                val my0 = fmy.toInt()
+                val my1 = min(mgH - 1, my0 + 1)
+                val mty = fmy - my0
+                val row0 = my0 * mgW
+                val row1 = my1 * mgW
                 val rRow = y * refW
                 val aRow = sy * refW
                 for (x in 0 until refW) {
                     val sx = x + dx
                     if (sx < 0 || sx >= refW) continue
+                    val fmx = ((x + 0.5f) / motionTile.toFloat() - 0.5f).coerceIn(0f, maxMxF)
+                    val mx0 = fmx.toInt()
+                    val mx1 = min(mgW - 1, mx0 + 1)
+                    val mtx = fmx - mx0
+                    val staticConf =
+                        (tileStatic[row0 + mx0] * (1f - mtx) + tileStatic[row0 + mx1] * mtx) * (1f - mty) +
+                        (tileStatic[row1 + mx0] * (1f - mtx) + tileStatic[row1 + mx1] * mtx) * mty
+                    if (staticConf <= 0.04f) continue
+
                     val ri = rRow + x
                     val ai = aRow + sx
-
                     val rl = refLuma[ri]
                     val al = altLuma[ai]
-                    val diff = abs(al * srgbGain - rl)
-                    val sigma = if (ev < -0.15f) 20f else 16f
-                    val gw = kotlin.math.exp(-(diff * diff) / (2f * sigma * sigma))
+                    val rc = refPix[ri]
+                    val ac = altPix[ai]
+                    val rr = (rc shr 16) and 0xFF
+                    val rg = (rc shr 8) and 0xFF
+                    val rb = rc and 0xFF
+                    val ar = (ac shr 16) and 0xFF
+                    val ag = (ac shr 8) and 0xFF
+                    val ab = ac and 0xFF
+
+                    val lDiff = abs(al * srgbGain - rl)
+                    val cRg = abs((ar - ag) * srgbGain - (rr - rg))
+                    val cBg = abs((ab - ag) * srgbGain - (rb - rg))
+                    val cDiff = 0.5f * (cRg + cBg)
+
+                    val lSigma = max(5.5f, 12.0f - 0.030f * rl)
+                    val cSigma = max(6.0f, 13.0f - 0.025f * rl)
+                    val lNorm = lDiff / if (ev < -0.15f) max(10.5f, lSigma) else lSigma
+                    val cNorm = cDiff / cSigma
+                    val rJoint = max(lNorm, cNorm) / 2.2f
+                    val gw = if (rJoint < 1.0f) {
+                        val t = 1.0f - rJoint * rJoint
+                        t * t
+                    } else {
+                        0.0f
+                    }
+
                     val wM = when {
                         ev < -0.15f -> {
                             val validAlt = 1f - smoothStep(240f, 253f, al)
-                            val clipPull = smoothStep(218f, 248f, rl)
-                            validAlt * max(gw, clipPull) * (0.08f + 2.25f * smoothStep(192f, 248f, rl))
+                            val chromaOk = 1f - smoothStep(14f, 34f, cDiff)
+                            val clipPull = smoothStep(228f, 250f, rl) * staticConf * chromaOk
+                            validAlt * max(gw, clipPull) * staticConf * (0.08f + 2.30f * smoothStep(196f, 248f, rl))
                         }
                         ev > 0.15f -> {
-                            val validAlt = 1f - smoothStep(230f, 248f, al)
-                            val shadowZone = 1f - smoothStep(28f, 152f, rl)
-                            validAlt * gw * (0.14f + 1.45f * shadowZone)
+                            val validAlt = 1f - smoothStep(228f, 246f, al)
+                            val shadowZone = 1f - smoothStep(28f, 148f, rl)
+                            validAlt * gw * staticConf * (0.12f + 1.45f * shadowZone)
                         }
-                        else -> gw
+                        else -> gw * staticConf
                     }
-                    if (wM <= 0.005f) continue
+                    if (wM <= 0.008f) continue
 
-                    val ac = altPix[ai]
-                    accR[ri] += srgbToLinearLut[(ac shr 16) and 0xFF] * gain * wM
-                    accG[ri] += srgbToLinearLut[(ac shr 8) and 0xFF] * gain * wM
-                    accB[ri] += srgbToLinearLut[ac and 0xFF] * gain * wM
+                    accR[ri] += srgbToLinearLut[ar] * gain * wM
+                    accG[ri] += srgbToLinearLut[ag] * gain * wM
+                    accB[ri] += srgbToLinearLut[ab] * gain * wM
                     accW[ri] += wM
                 }
             }

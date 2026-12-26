@@ -159,7 +159,7 @@ object SuperResZoomProcessor {
                 }
                 val upscaled = upscaleCatmullRom(fused, outPadW, outPadH)
                 if (upscaled !== fused) fused.recycle()
-                applyOvershootClampedSharpenInPlace(upscaled, strength = 0.48f)
+                applyOvershootClampedSharpenInPlace(upscaled, strength = 0.54f)
                 paddedResult = upscaled
             }
 
@@ -264,10 +264,15 @@ object SuperResZoomProcessor {
                 val sigma = max(4.5f, 11.0f - 0.035f * rl) + 0.14f * localGrad
                 val invScale = 1.0f / (1.8f * sigma)
 
-                var accR = ((rc shr 16) and 0xFF) * 1.25f
-                var accG = ((rc shr 8) and 0xFF) * 1.25f
-                var accB = (rc and 0xFF) * 1.25f
+                val rRef = (rc shr 16) and 0xFF
+                val gRef = (rc shr 8) and 0xFF
+                val bRef = rc and 0xFF
+                var accR = rRef * 1.25f
+                var accG = gRef * 1.25f
+                var accB = bRef * 1.25f
                 var accW = 1.25f
+                val refRg = (rRef - gRef).toFloat()
+                val refBg = (bRef - gRef).toFloat()
 
                 for (k in altIndices.indices) {
                     val altPix = frames[altIndices[k]]
@@ -294,11 +299,6 @@ object SuperResZoomProcessor {
                     val i11 = iy1 * width + ix1
 
                     val al = altLuma[i00] * w00 + altLuma[i10] * w10 + altLuma[i01] * w01 + altLuma[i11] * w11
-                    val diff = abs(al - rl)
-                    val norm = diff * invScale
-                    if (norm > 3.5f) continue // Robust motion ghost rejection
-
-                    val wCauchy = (1.0f / (1.0f + norm * norm)) * altWeights[k]
                     val c00 = altPix[i00]
                     val c10 = altPix[i10]
                     val c01 = altPix[i01]
@@ -311,10 +311,20 @@ object SuperResZoomProcessor {
                     val ab = (c00 and 0xFF) * w00 + (c10 and 0xFF) * w10 +
                         (c01 and 0xFF) * w01 + (c11 and 0xFF) * w11
 
-                    accR += ar * wCauchy
-                    accG += ag * wCauchy
-                    accB += ab * wCauchy
-                    accW += wCauchy
+                    // Joint luma + chroma Tukey biweight hard cutoff (zero ghosting on moving subjects)
+                    val lNorm = abs(al - rl) * invScale
+                    val cRg = abs((ar - ag) - refRg)
+                    val cBg = abs((ab - ag) - refBg)
+                    val cNorm = (0.5f * (cRg + cBg)) * invScale
+                    val rJoint = max(lNorm, cNorm * 1.15f) / 2.3f
+                    if (rJoint >= 1.0f) continue
+
+                    val t = 1.0f - rJoint * rJoint
+                    val wTukey = (t * t) * altWeights[k]
+                    accR += ar * wTukey
+                    accG += ag * wTukey
+                    accB += ab * wTukey
+                    accW += wTukey
                 }
 
                 val inv = 1.0f / accW

@@ -315,10 +315,14 @@ static jboolean execute_hdr_pro_merge_impl(
         }
     });
 
-    // GCam HDR+ tile-level local alignment + bilinear sub-pixel RGB/luma resampling + Cauchy/Wiener merge
+    // GCam HDR+ tile-level local alignment + 32px dilated motion-veto map + bilinear sub-pixel merge
+    // + joint luma/chroma Tukey biweight hard cutoff (eliminates double-exposure ghosting on moving subjects)
     constexpr int kTileSize = 64;
+    constexpr int kMotionTile = 32;
     const int grid_w = std::max(1, (w + kTileSize - 1) / kTileSize);
     const int grid_h = std::max(1, (h + kTileSize - 1) / kTileSize);
+    const int mg_w = std::max(1, (w + kMotionTile - 1) / kMotionTile);
+    const int mg_h = std::max(1, (h + kMotionTile - 1) / kMotionTile);
 
     for (int fi = 0; fi < static_cast<int>(sess->frames.size()); ++fi) {
         if (fi == ref_idx) continue;
@@ -331,15 +335,133 @@ static jboolean execute_hdr_pro_merge_impl(
         std::vector<HdrProTileVec> tile_grid;
         align_local_tiles(ref, alt, shift.first, shift.second, srgb_gain, kTileSize, grid_w, grid_h, tile_grid);
 
+        // Pass A: Build 32x32 tile motion-confidence map (1.0 = static, 0.0 = moving subject/limb)
+        std::vector<float> raw_static(static_cast<size_t>(mg_w) * mg_h, 1.0f);
+        optica::parallel_for(0, mg_h, [&](int my0, int my1) {
+            for (int my = my0; my < my1; ++my) {
+                const int ys = my * kMotionTile;
+                const int ye = std::min(h, ys + kMotionTile);
+                const int cy = std::min(h - 1, (ys + ye) / 2);
+                const float fgy = (static_cast<float>(cy) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+                const int gy0 = std::clamp(static_cast<int>(std::floor(fgy)), 0, grid_h - 1);
+                const int gy1 = std::min(grid_h - 1, gy0 + 1);
+                const float ty = optica::clamp01(fgy - static_cast<float>(gy0));
+
+                for (int mx = 0; mx < mg_w; ++mx) {
+                    const int xs = mx * kMotionTile;
+                    const int xe = std::min(w, xs + kMotionTile);
+                    const int cx = std::min(w - 1, (xs + xe) / 2);
+                    const float fgx = (static_cast<float>(cx) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
+                    const int gx0 = std::clamp(static_cast<int>(std::floor(fgx)), 0, grid_w - 1);
+                    const int gx1 = std::min(grid_w - 1, gx0 + 1);
+                    const float tx = optica::clamp01(fgx - static_cast<float>(gx0));
+
+                    const HdrProTileVec& v00 = tile_grid[gy0 * grid_w + gx0];
+                    const HdrProTileVec& v10 = tile_grid[gy0 * grid_w + gx1];
+                    const HdrProTileVec& v01 = tile_grid[gy1 * grid_w + gx0];
+                    const HdrProTileVec& v11 = tile_grid[gy1 * grid_w + gx1];
+                    const int mdx = static_cast<int>(std::lround(
+                        (v00.dx * (1.0f - tx) + v10.dx * tx) * (1.0f - ty) +
+                        (v01.dx * (1.0f - tx) + v11.dx * tx) * ty
+                    ));
+                    const int mdy = static_cast<int>(std::lround(
+                        (v00.dy * (1.0f - tx) + v10.dy * tx) * (1.0f - ty) +
+                        (v01.dy * (1.0f - tx) + v11.dy * tx) * ty
+                    ));
+
+                    int total_cnt = 0;
+                    int moving_cnt = 0;
+                    float err_sum = 0.0f;
+                    for (int y = ys; y < ye; y += 2) {
+                        const int sy = y + mdy;
+                        if (sy < 0 || sy >= h) continue;
+                        for (int x = xs; x < xe; x += 2) {
+                            const int sx = x + mdx;
+                            if (sx < 0 || sx >= w) continue;
+                            const int ri = y * w + x;
+                            const int ai = sy * w + sx;
+                            const float rl = ref.luma[ri];
+                            const float al = alt.luma[ai];
+                            // Ignore doubly-saturated clipped regions where gain ratio breaks down
+                            if (rl > 246.0f && al > 244.0f) continue;
+
+                            const uint8_t* rp = ref.rgba.data() + ri * 4;
+                            const uint8_t* ap = alt.rgba.data() + ai * 4;
+                            const float l_err = std::abs(al * srgb_gain - rl);
+                            const float c_rg = std::abs(
+                                static_cast<float>(ap[0] - ap[1]) * srgb_gain -
+                                static_cast<float>(rp[0] - rp[1])
+                            );
+                            const float c_bg = std::abs(
+                                static_cast<float>(ap[2] - ap[1]) * srgb_gain -
+                                static_cast<float>(rp[2] - rp[1])
+                            );
+                            const float c_err = 0.5f * (c_rg + c_bg);
+                            const float j_err = std::max(l_err, c_err * 1.15f);
+                            err_sum += j_err;
+                            const float thresh = (alt.ev < -0.15f) ? 20.0f : 16.5f;
+                            if (j_err > thresh) {
+                                moving_cnt++;
+                            }
+                            total_cnt++;
+                        }
+                    }
+
+                    if (total_cnt >= 8) {
+                        const float frac = static_cast<float>(moving_cnt) / static_cast<float>(total_cnt);
+                        const float mean_err = err_sum / static_cast<float>(total_cnt);
+                        const float c_frac = 1.0f - optica::smoothstep(0.06f, 0.20f, frac);
+                        const float c_mean = 1.0f - optica::smoothstep(7.5f, 18.0f, mean_err);
+                        raw_static[my * mg_w + mx] = std::min(c_frac, c_mean);
+                    }
+                }
+            }
+        });
+
+        // Dilate motion veto by 1 tile (min over 3x3 neighborhood) to seal moving limb/hair halos
+        std::vector<float> tile_static(static_cast<size_t>(mg_w) * mg_h, 1.0f);
+        for (int my = 0; my < mg_h; ++my) {
+            const int y0 = std::max(0, my - 1);
+            const int y1 = std::min(mg_h - 1, my + 1);
+            for (int mx = 0; mx < mg_w; ++mx) {
+                const int x0 = std::max(0, mx - 1);
+                const int x1 = std::min(mg_w - 1, mx + 1);
+                float min_c = raw_static[my * mg_w + mx];
+                float neighbor_min = 1.0f;
+                for (int ny = y0; ny <= y1; ++ny) {
+                    for (int nx = x0; nx <= x1; ++nx) {
+                        neighbor_min = std::min(neighbor_min, raw_static[ny * mg_w + nx]);
+                    }
+                }
+                // Feather dilation: any strongly moving neighbor strongly dampens border tiles
+                tile_static[my * mg_w + mx] = std::min(min_c, neighbor_min * 0.65f + min_c * 0.35f);
+            }
+        }
+
+        // Pass B: Sub-pixel bilinear merge with Tukey biweight hard cutoff + tile motion veto
         optica::parallel_for(0, h, [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 const float fgy = (static_cast<float>(y) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
                 const int gy0 = std::clamp(static_cast<int>(std::floor(fgy)), 0, grid_h - 1);
                 const int gy1 = std::min(grid_h - 1, gy0 + 1);
                 const float ty = optica::clamp01(fgy - static_cast<float>(gy0));
+
+                const float fmy = (static_cast<float>(y) + 0.5f) / static_cast<float>(kMotionTile) - 0.5f;
+                const int my0 = std::clamp(static_cast<int>(std::floor(fmy)), 0, mg_h - 1);
+                const int my1 = std::min(mg_h - 1, my0 + 1);
+                const float mty = optica::clamp01(fmy - static_cast<float>(my0));
                 const int r_row = y * w;
 
                 for (int x = 0; x < w; ++x) {
+                    const float fmx = (static_cast<float>(x) + 0.5f) / static_cast<float>(kMotionTile) - 0.5f;
+                    const int mx0 = std::clamp(static_cast<int>(std::floor(fmx)), 0, mg_w - 1);
+                    const int mx1 = std::min(mg_w - 1, mx0 + 1);
+                    const float mtx = optica::clamp01(fmx - static_cast<float>(mx0));
+                    const float static_conf =
+                        (tile_static[my0 * mg_w + mx0] * (1.0f - mtx) + tile_static[my0 * mg_w + mx1] * mtx) * (1.0f - mty) +
+                        (tile_static[my1 * mg_w + mx0] * (1.0f - mtx) + tile_static[my1 * mg_w + mx1] * mtx) * mty;
+                    if (static_conf <= 0.04f) continue;
+
                     const float fgx = (static_cast<float>(x) + 0.5f) / static_cast<float>(kTileSize) - 0.5f;
                     const int gx0 = std::clamp(static_cast<int>(std::floor(fgx)), 0, grid_w - 1);
                     const int gx1 = std::min(grid_w - 1, gx0 + 1);
@@ -376,16 +498,35 @@ static jboolean execute_hdr_pro_merge_impl(
                     const int i11 = i01 + 1;
 
                     const int ri = r_row + x;
+                    const uint8_t* rp = ref.rgba.data() + ri * 4;
+                    const uint8_t* p00 = alt.rgba.data() + i00 * 4;
+                    const uint8_t* p10 = alt.rgba.data() + i10 * 4;
+                    const uint8_t* p01 = alt.rgba.data() + i01 * 4;
+                    const uint8_t* p11 = alt.rgba.data() + i11 * 4;
+
                     const float rl = ref.luma[ri];
                     const float al = w00 * alt.luma[i00] + w10 * alt.luma[i10] +
                         w01 * alt.luma[i01] + w11 * alt.luma[i11];
-                    const float diff = std::abs(al * srgb_gain - rl);
+                    const float ar_s = w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0];
+                    const float ag_s = w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1];
+                    const float ab_s = w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2];
 
-                    // Tighter Cauchy ghost/blur rejection keeps micro-texture razor sharp
-                    const float noise_floor = std::max(6.5f, 14.5f - 0.035f * rl);
-                    const float sigma = (alt.ev < -0.15f) ? std::max(14.0f, noise_floor) : noise_floor;
-                    const float r_diff = diff / sigma;
-                    const float gw = 1.0f / (1.0f + r_diff * r_diff);
+                    const float l_diff = std::abs(al * srgb_gain - rl);
+                    const float c_rg = std::abs((ar_s - ag_s) * srgb_gain - static_cast<float>(rp[0] - rp[1]));
+                    const float c_bg = std::abs((ab_s - ag_s) * srgb_gain - static_cast<float>(rp[2] - rp[1]));
+                    const float c_diff = 0.5f * (c_rg + c_bg);
+
+                    // Joint luma + chroma Tukey biweight with hard zero cutoff (zero transparent ghost silhouettes!)
+                    const float l_sigma = std::max(5.5f, 12.0f - 0.030f * rl);
+                    const float c_sigma = std::max(6.0f, 13.0f - 0.025f * rl);
+                    const float l_norm = l_diff / ((alt.ev < -0.15f) ? std::max(10.5f, l_sigma) : l_sigma);
+                    const float c_norm = c_diff / c_sigma;
+                    const float r_joint = std::max(l_norm, c_norm) / 2.2f;
+                    float gw = 0.0f;
+                    if (r_joint < 1.0f) {
+                        const float t = 1.0f - r_joint * r_joint;
+                        gw = t * t;
+                    }
 
                     // Mertens-style well-exposedness term for clean midtone SNR boost
                     const float alt_norm = al / 255.0f;
@@ -394,22 +535,20 @@ static jboolean execute_hdr_pro_merge_impl(
 
                     if (alt.ev < -0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
-                        const float clip_pull = optica::smoothstep(218.0f, 248.0f, rl);
+                        // Recover clipped highlights ONLY when tile is static & chroma agrees (never ghost white shirts/dolls!)
+                        const float chroma_ok = 1.0f - optica::smoothstep(14.0f, 34.0f, c_diff);
+                        const float clip_pull = optica::smoothstep(228.0f, 250.0f, rl) * static_conf * chroma_ok;
                         const float g_eff = std::max(gw, clip_pull);
-                        wm = valid_alt * g_eff * (0.08f + 2.30f * optica::smoothstep(192.0f, 248.0f, rl));
+                        wm = valid_alt * g_eff * static_conf * (0.08f + 2.30f * optica::smoothstep(196.0f, 248.0f, rl));
                     } else if (alt.ev > 0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(228.0f, 246.0f, al);
                         const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 148.0f, rl);
-                        wm = valid_alt * gw * (0.12f + 1.45f * shadow_zone) * (0.65f + 0.35f * well_exp);
+                        wm = valid_alt * gw * static_conf * (0.12f + 1.45f * shadow_zone) * (0.65f + 0.35f * well_exp);
                     } else {
-                        wm = gw * (0.65f + 0.35f * well_exp);
+                        wm = gw * static_conf * (0.65f + 0.35f * well_exp);
                     }
 
-                    if (wm <= 0.005f) continue;
-                    const uint8_t* p00 = alt.rgba.data() + i00 * 4;
-                    const uint8_t* p10 = alt.rgba.data() + i10 * 4;
-                    const uint8_t* p01 = alt.rgba.data() + i01 * 4;
-                    const uint8_t* p11 = alt.rgba.data() + i11 * 4;
+                    if (wm <= 0.008f) continue;
                     const float ar = w00 * s2l[p00[0]] + w10 * s2l[p10[0]] + w01 * s2l[p01[0]] + w11 * s2l[p11[0]];
                     const float ag = w00 * s2l[p00[1]] + w10 * s2l[p10[1]] + w01 * s2l[p01[1]] + w11 * s2l[p11[1]];
                     const float ab = w00 * s2l[p00[2]] + w10 * s2l[p10[2]] + w01 * s2l[p01[2]] + w11 * s2l[p11[2]];

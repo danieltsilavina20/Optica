@@ -820,6 +820,39 @@ class OpticaComputationalTest {
     }
 
     @Test
+    fun `SuperResZoomProcessor Tukey biweight rejects iso-luminant moving chroma ghosts`() {
+        val w = 48
+        val h = 36
+        val n = w * h
+        // Reference: neutral gray (120, 120, 120), luma ~= 120, with high-contrast bar for lucky-frame lock
+        val ref = IntArray(n) { i ->
+            val x = i % w
+            val v = if (x in 16..26) 220 else 120
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        // Alt frame: moving object at x=36..43, y=10..20 has nearly identical luma (~120)
+        // but strong orange-red chroma (195, 92, 65 -> luma ~120.0)!
+        val altChromaGhost = IntArray(n) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 36..43 && y in 10..20) {
+                (0xFF shl 24) or (195 shl 16) or (92 shl 8) or 65
+            } else {
+                val v = if (x in 16..26) 210 else 120
+                (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
+        val merged = SuperResZoomProcessor.mergePixelsSabre(listOf(ref, altChromaGhost), w, h)
+        val ghostPx = merged[15 * w + 39]
+        val r = (ghostPx shr 16) and 0xFF
+        val g = (ghostPx shr 8) and 0xFF
+        val b = ghostPx and 0xFF
+        assertEquals("Expected exact zero chroma leak on R", 120, r)
+        assertEquals("Expected exact zero chroma leak on G", 120, g)
+        assertEquals("Expected exact zero chroma leak on B", 120, b)
+    }
+
+    @Test
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())

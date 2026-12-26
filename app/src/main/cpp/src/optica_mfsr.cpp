@@ -622,9 +622,14 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteMfsrWithProfile(
                             ab,
                             al
                         );
-                        const float norm_diff = std::abs(al - rl) * inv_scale;
-                        if (norm_diff > 3.5f) continue; // Reject fast motion ghosts cleanly
-                        const float w_m = (1.0f / (1.0f + norm_diff * norm_diff)) * alt_sharp_weights[k];
+                        const float l_norm = std::abs(al - rl) * inv_scale;
+                        const float c_rg = std::abs((ar - ag) - static_cast<float>(static_cast<int>(r_rgb[p]) - static_cast<int>(r_rgb[p + 1])));
+                        const float c_bg = std::abs((ab - ag) - static_cast<float>(static_cast<int>(r_rgb[p + 2]) - static_cast<int>(r_rgb[p + 1])));
+                        const float c_norm = (0.5f * (c_rg + c_bg)) * inv_scale;
+                        const float r_joint = std::max(l_norm, c_norm * 1.15f) / 2.3f;
+                        if (r_joint >= 1.0f) continue; // Hard zero reject for moving subjects & limbs
+                        const float t = 1.0f - r_joint * r_joint;
+                        const float w_m = (t * t) * alt_sharp_weights[k];
                         acc_r += ar * w_m;
                         acc_g += ag * w_m;
                         acc_b += ab * w_m;

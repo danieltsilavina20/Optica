@@ -765,38 +765,76 @@ Java_com_example_camera_OpticaNativeEngine_nativeExecuteHdrMerge(
                         (v01.dx * (1.0f - tx) + v11.dx * tx) * ty;
                     const float fdy = (v00.dy * (1.0f - tx) + v10.dy * tx) * (1.0f - ty) +
                         (v01.dy * (1.0f - tx) + v11.dy * tx) * ty;
-                    const int sx = x + static_cast<int>(std::lround(fdx));
-                    const int sy = y + static_cast<int>(std::lround(fdy));
-                    if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+                    // Bilinear sub-pixel sampling prevents softness on fine textures
+                    const float fsx = static_cast<float>(x) + fdx;
+                    const float fsy = static_cast<float>(y) + fdy;
+                    if (fsx < 0.0f || fsx >= static_cast<float>(w - 1) ||
+                        fsy < 0.0f || fsy >= static_cast<float>(h - 1)) {
+                        continue;
+                    }
+                    const int sx0 = static_cast<int>(std::floor(fsx));
+                    const int sy0 = static_cast<int>(std::floor(fsy));
+                    const float fx = fsx - static_cast<float>(sx0);
+                    const float fy = fsy - static_cast<float>(sy0);
+                    const float w00 = (1.0f - fx) * (1.0f - fy);
+                    const float w10 = fx * (1.0f - fy);
+                    const float w01 = (1.0f - fx) * fy;
+                    const float w11 = fx * fy;
 
-                    const int sidx = sy * w + sx;
-                    const int ap = sidx * 4;
-                    const float al = alt->luma[sidx];
+                    const int i00 = sy0 * w + sx0;
+                    const int i10 = i00 + 1;
+                    const int i01 = i00 + w;
+                    const int i11 = i01 + 1;
+                    const uint8_t* rp = ref->rgba.data() + p4;
+                    const uint8_t* p00 = alt->rgba.data() + i00 * 4;
+                    const uint8_t* p10 = alt->rgba.data() + i10 * 4;
+                    const uint8_t* p01 = alt->rgba.data() + i01 * 4;
+                    const uint8_t* p11 = alt->rgba.data() + i11 * 4;
+
+                    const float al = w00 * alt->luma[i00] + w10 * alt->luma[i10] +
+                        w01 * alt->luma[i01] + w11 * alt->luma[i11];
+                    const float ar_s = w00 * p00[0] + w10 * p10[0] + w01 * p01[0] + w11 * p11[0];
+                    const float ag_s = w00 * p00[1] + w10 * p10[1] + w01 * p01[1] + w11 * p11[1];
+                    const float ab_s = w00 * p00[2] + w10 * p10[2] + w01 * p01[2] + w11 * p11[2];
+
                     const float gain = alt_gains[k];
                     const float srgb_gain = alt_srgb_gains[k];
                     const float ev = alt->ev_offset;
 
-                    // Continuous Gaussian ghost weight prevents patchy blotches from hard cutoffs
-                    const float diff = std::abs(al * srgb_gain - rl);
-                    const float ghost_sigma = (ev < -0.15f) ? 20.0f : 16.0f;
-                    const float gw = std::exp(-(diff * diff) / (2.0f * ghost_sigma * ghost_sigma));
+                    // Joint luma + chroma Tukey biweight with hard zero cutoff (eliminates double exposures)
+                    const float l_diff = std::abs(al * srgb_gain - rl);
+                    const float c_rg = std::abs((ar_s - ag_s) * srgb_gain - static_cast<float>(rp[0] - rp[1]));
+                    const float c_bg = std::abs((ab_s - ag_s) * srgb_gain - static_cast<float>(rp[2] - rp[1]));
+                    const float c_diff = 0.5f * (c_rg + c_bg);
+                    const float l_sigma = (ev < -0.15f) ? 13.0f : 10.5f;
+                    const float r_joint = std::max(l_diff / l_sigma, c_diff / 12.0f) / 2.2f;
+                    float gw = 0.0f;
+                    if (r_joint < 1.0f) {
+                        const float t = 1.0f - r_joint * r_joint;
+                        gw = t * t;
+                    }
+
                     float w_m = 0.0f;
                     if (ev < -0.15f) {
                         const float valid_alt = 1.0f - optica::smoothstep(240.0f, 253.0f, al);
-                        const float clip_pull = optica::smoothstep(218.0f, 248.0f, rl);
+                        const float chroma_ok = 1.0f - optica::smoothstep(14.0f, 34.0f, c_diff);
+                        const float clip_pull = optica::smoothstep(228.0f, 250.0f, rl) * chroma_ok;
                         const float g_eff = std::max(gw, clip_pull);
-                        w_m = valid_alt * g_eff * (0.08f + 2.25f * optica::smoothstep(192.0f, 248.0f, rl));
+                        w_m = valid_alt * g_eff * (0.08f + 2.25f * optica::smoothstep(196.0f, 248.0f, rl));
                     } else if (ev > 0.15f) {
-                        const float valid_alt = 1.0f - optica::smoothstep(230.0f, 248.0f, al);
-                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 152.0f, rl);
-                        w_m = valid_alt * gw * (0.14f + 1.45f * shadow_zone);
+                        const float valid_alt = 1.0f - optica::smoothstep(228.0f, 246.0f, al);
+                        const float shadow_zone = 1.0f - optica::smoothstep(28.0f, 148.0f, rl);
+                        w_m = valid_alt * gw * (0.12f + 1.45f * shadow_zone);
                     } else {
                         w_m = gw;
                     }
-                    if (w_m <= 0.005f) continue;
-                    acc_r += (s2l[alt->rgba[ap]] * gain) * w_m;
-                    acc_g += (s2l[alt->rgba[ap + 1]] * gain) * w_m;
-                    acc_b += (s2l[alt->rgba[ap + 2]] * gain) * w_m;
+                    if (w_m <= 0.008f) continue;
+                    const float ar = w00 * s2l[p00[0]] + w10 * s2l[p10[0]] + w01 * s2l[p01[0]] + w11 * s2l[p11[0]];
+                    const float ag = w00 * s2l[p00[1]] + w10 * s2l[p10[1]] + w01 * s2l[p01[1]] + w11 * s2l[p11[1]];
+                    const float ab = w00 * s2l[p00[2]] + w10 * s2l[p10[2]] + w01 * s2l[p01[2]] + w11 * s2l[p11[2]];
+                    acc_r += (ar * gain) * w_m;
+                    acc_g += (ag * gain) * w_m;
+                    acc_b += (ab * gain) * w_m;
                     acc_w += w_m;
                 }
 

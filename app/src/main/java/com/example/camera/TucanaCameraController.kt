@@ -4474,6 +4474,7 @@ class TucanaCameraController(
         flashMode: OpticaFlashMode = OpticaFlashMode.OFF,
         cameraMode: OpticaCameraMode = OpticaCameraMode.PHOTO,
         isStillCapture: Boolean = false,
+        forceUncroppedTeleCrop: Boolean = true,
     ): CaptureRequest.Builder {
         val builder = device.createCaptureRequest(template)
         targets.forEach { builder.addTarget(it) }
@@ -4487,9 +4488,11 @@ class TucanaCameraController(
         val canUseZoomRatioApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             requestKeySet.contains(CaptureRequest.CONTROL_ZOOM_RATIO.name)
         // tucana ID 5 (OV08A10, opMode=0xF004) ignores zoom on YUV/still streams while echoing
-        // requested crop/ratio in TotalCaptureResult. On fallback still capture, force 1.0x uncropped
-        // so software cropping always produces the exact requested FOV with zero double-crop.
+        // requested crop/ratio in TotalCaptureResult. On reader-only / non-preview still capture,
+        // force 1.0x uncropped so software cropping produces the exact requested FOV with zero
+        // double-crop AND zero zoom-bounce flicker on the live preview surface.
         val forceUncroppedTeleStill = isStillCapture &&
+            forceUncroppedTeleCrop &&
             tele5xProfile != null &&
             clampedZoom > 1.01f
 
@@ -4844,137 +4847,233 @@ class TucanaCameraController(
         val burst = ArrayList<ByteArray>(targetFrames)
         val burstBitmaps = ArrayList<Bitmap>(targetFrames)
         val isYuvOnly = activeTeleProfile?.yuvOnlyPreview == true
+        // Keep flash steady across the entire burst to prevent visible flash/AE flicker mid-capture
+        val burstFlashMode = if (activeFlashMode == OpticaFlashMode.TORCH) {
+            OpticaFlashMode.TORCH
+        } else {
+            OpticaFlashMode.OFF
+        }
 
         return try {
             onHdrStage("Super Res Zoom (${targetFrames} vues)…")
             if (!isYuvOnly) {
                 runCatching { reader.acquireLatestImage()?.close() }
-            }
 
-            val targets = if (isYuvOnly) {
-                listOf(reader.surface)
-            } else {
-                listOfNotNull(activePreviewSurface, reader.surface).distinct()
-            }
+                suspend fun runBatchedBurst(
+                    burstTargets: List<Surface>,
+                    forceUncroppedCrop: Boolean,
+                ): Boolean {
+                    val acceptBurst = AtomicBoolean(true)
+                    val failedCount = AtomicInteger(0)
+                    val burstLock = Any()
+                    val doneDeferred = CompletableDeferred<Boolean>()
+                    var collected = 0
 
-            for (i in 0 until targetFrames) {
-                val frameDeferred = if (useDirectYuvBitmap) null else CompletableDeferred<ByteArray>()
-                val bitmapDeferred = if (useDirectYuvBitmap) CompletableDeferred<Bitmap>() else null
-                pendingCaptureDeferred = frameDeferred
-                pendingCaptureBitmapDeferred = bitmapDeferred
-                pendingCaptureBitmapRotation = jpegOrientation
-
-                if (!isYuvOnly) {
                     reader.setOnImageAvailableListener({ r ->
-                        val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                        val img = r.acquireNextImage() ?: return@setOnImageAvailableListener
                         try {
-                            if (bitmapDeferred != null) {
+                            if (!acceptBurst.get()) return@setOnImageAvailableListener
+                            if (useDirectYuvBitmap) {
                                 val fastBmp = convertYuvImageToBitmapFast(img, jpegOrientation)
-                                if (!bitmapDeferred.isCompleted) {
-                                    if (fastBmp != null) {
-                                        bitmapDeferred.complete(fastBmp)
-                                    } else {
-                                        bitmapDeferred.completeExceptionally(
-                                            IllegalStateException("Native YUV->RGBA unavailable"),
-                                        )
+                                if (fastBmp != null) {
+                                    var isDone = false
+                                    synchronized(burstLock) {
+                                        if (acceptBurst.get() && burstBitmaps.size < targetFrames) {
+                                            burstBitmaps.add(fastBmp)
+                                            collected = burstBitmaps.size
+                                            isDone = collected >= targetFrames
+                                        } else {
+                                            fastBmp.recycle()
+                                        }
                                     }
-                                } else {
-                                    fastBmp?.recycle()
+                                    if (isDone && !doneDeferred.isCompleted) {
+                                        doneDeferred.complete(true)
+                                    }
                                 }
-                            } else if (frameDeferred != null) {
+                            } else {
                                 val bytes = if (img.format == ImageFormat.YUV_420_888) {
                                     encodeYuvImageToJpeg(img, jpegOrientation)
                                 } else {
                                     val buffer = img.planes[0].buffer
                                     ByteArray(buffer.remaining()).also { buffer.get(it) }
                                 }
-                                if (!frameDeferred.isCompleted) {
-                                    frameDeferred.complete(bytes)
+                                var isDone = false
+                                synchronized(burstLock) {
+                                    if (acceptBurst.get() && burst.size < targetFrames) {
+                                        burst.add(bytes)
+                                        collected = burst.size
+                                        isDone = collected >= targetFrames
+                                    }
+                                }
+                                if (isDone && !doneDeferred.isCompleted) {
+                                    doneDeferred.complete(true)
                                 }
                             }
-                        } catch (t: Throwable) {
-                            if (bitmapDeferred != null && !bitmapDeferred.isCompleted) {
-                                bitmapDeferred.completeExceptionally(t)
-                            }
-                            if (frameDeferred != null && !frameDeferred.isCompleted) {
-                                frameDeferred.completeExceptionally(t)
+                        } catch (_: Throwable) {
+                            if (failedCount.incrementAndGet() >= targetFrames &&
+                                collected == 0 &&
+                                !doneDeferred.isCompleted
+                            ) {
+                                doneDeferred.complete(false)
                             }
                         } finally {
                             img.close()
                         }
                     }, cameraHandler)
-                }
 
-                val builder = buildSafeRequest(
-                    device = device,
-                    template = CameraDevice.TEMPLATE_PREVIEW,
-                    node = node,
-                    requestKeySet = activeSupportedRequestKeys,
-                    chars = chars,
-                    targets = targets,
-                    tele5xProfile = activeTeleProfile,
-                    zoomRatio = requestedZoom,
-                    flashMode = if (i == 0) activeFlashMode else OpticaFlashMode.OFF,
-                    cameraMode = cameraMode,
-                    isStillCapture = true,
-                )
-                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
-                    builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
-                }
-                if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
-                    builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
-                }
-
-                val gotFrame = try {
-                    session.capture(
-                        builder.build(),
-                        object : CameraCaptureSession.CaptureCallback() {
-                            override fun onCaptureFailed(
-                                session: CameraCaptureSession,
-                                request: CaptureRequest,
-                                failure: CaptureFailure,
-                            ) {
-                                val err = IllegalStateException("SRZ frame $i failed (reason=${failure.reason})")
-                                if (bitmapDeferred != null && !bitmapDeferred.isCompleted) {
-                                    bitmapDeferred.completeExceptionally(err)
-                                }
-                                if (frameDeferred != null && !frameDeferred.isCompleted) {
-                                    frameDeferred.completeExceptionally(err)
-                                }
-                            }
-                        },
-                        cameraHandler,
-                    )
-                    val timeoutMs = if (i == 0) 2000L else 1200L
-                    if (bitmapDeferred != null) {
-                        val bmp = withTimeoutOrNull(timeoutMs) { bitmapDeferred.await() }
-                        if (bmp != null) {
-                            burstBitmaps.add(bmp)
-                            true
-                        } else {
-                            false
+                    val requests = ArrayList<CaptureRequest>(targetFrames)
+                    for (i in 0 until targetFrames) {
+                        val builder = buildSafeRequest(
+                            device = device,
+                            template = CameraDevice.TEMPLATE_PREVIEW,
+                            node = node,
+                            requestKeySet = activeSupportedRequestKeys,
+                            chars = chars,
+                            targets = burstTargets,
+                            tele5xProfile = activeTeleProfile,
+                            zoomRatio = requestedZoom,
+                            flashMode = burstFlashMode,
+                            cameraMode = cameraMode,
+                            isStillCapture = true,
+                            forceUncroppedTeleCrop = forceUncroppedCrop,
+                        )
+                        if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                            builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
                         }
-                    } else if (frameDeferred != null) {
-                        val bytes = withTimeoutOrNull(timeoutMs) { frameDeferred.await() }
-                        if (bytes != null) {
-                            burst.add(bytes)
-                            true
-                        } else {
-                            false
+                        if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                            builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
                         }
-                    } else {
-                        false
+                        requests.add(builder.build())
                     }
-                } catch (_: Throwable) {
-                    false
-                } finally {
-                    pendingCaptureDeferred = null
-                    pendingCaptureBitmapDeferred = null
+
+                    try {
+                        session.captureBurst(
+                            requests,
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureFailed(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    failure: CaptureFailure,
+                                ) {
+                                    if (failedCount.incrementAndGet() >= targetFrames &&
+                                        synchronized(burstLock) { collected == 0 } &&
+                                        !doneDeferred.isCompleted
+                                    ) {
+                                        doneDeferred.complete(false)
+                                    }
+                                }
+                            },
+                            cameraHandler,
+                        )
+                        withTimeoutOrNull(2600L) { doneDeferred.await() }
+                    } catch (_: Throwable) {
+                        // Fall through to caller's check
+                    } finally {
+                        acceptBurst.set(false)
+                    }
+                    return synchronized(burstLock) {
+                        burst.isNotEmpty() || burstBitmaps.isNotEmpty()
+                    }
                 }
 
-                val collected = if (useDirectYuvBitmap) burstBitmaps.size else burst.size
-                if (!gotFrame && collected >= 2) {
-                    break
+                // Attempt A (Zero-flicker): reader-only back-to-back burst at 1.0x uncropped.
+                // Preview surface is untouched so it never bounces max-zoom -> 1.0x -> max-zoom!
+                val gotReaderOnly = runBatchedBurst(
+                    burstTargets = listOf(reader.surface),
+                    forceUncroppedCrop = true,
+                )
+                if (!gotReaderOnly) {
+                    // Attempt B (Fallback for strict CamX sessions): include preview surface
+                    // but keep requestedZoom steady so live preview has zero zoom-bounce flicker.
+                    val fallbackTargets = listOfNotNull(activePreviewSurface, reader.surface).distinct()
+                    runBatchedBurst(
+                        burstTargets = fallbackTargets,
+                        forceUncroppedCrop = false,
+                    )
+                }
+            } else {
+                // yuvOnlyPreview shares one repeating YUV stream with live preview (maxImages=2).
+                // Keep forceUncroppedTeleCrop=false and steady flash so live preview never flickers.
+                val targets = listOf(reader.surface)
+                for (i in 0 until targetFrames) {
+                    val frameDeferred = if (useDirectYuvBitmap) null else CompletableDeferred<ByteArray>()
+                    val bitmapDeferred = if (useDirectYuvBitmap) CompletableDeferred<Bitmap>() else null
+                    pendingCaptureDeferred = frameDeferred
+                    pendingCaptureBitmapDeferred = bitmapDeferred
+                    pendingCaptureBitmapRotation = jpegOrientation
+
+                    val builder = buildSafeRequest(
+                        device = device,
+                        template = CameraDevice.TEMPLATE_PREVIEW,
+                        node = node,
+                        requestKeySet = activeSupportedRequestKeys,
+                        chars = chars,
+                        targets = targets,
+                        tele5xProfile = activeTeleProfile,
+                        zoomRatio = requestedZoom,
+                        flashMode = burstFlashMode,
+                        cameraMode = cameraMode,
+                        isStillCapture = true,
+                        forceUncroppedTeleCrop = false,
+                    )
+                    if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_ORIENTATION.name)) {
+                        builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
+                    }
+                    if (activeSupportedRequestKeys.contains(CaptureRequest.JPEG_QUALITY.name)) {
+                        builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                    }
+
+                    val gotFrame = try {
+                        session.capture(
+                            builder.build(),
+                            object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureFailed(
+                                    session: CameraCaptureSession,
+                                    request: CaptureRequest,
+                                    failure: CaptureFailure,
+                                ) {
+                                    val err = IllegalStateException("SRZ frame $i failed (reason=${failure.reason})")
+                                    if (bitmapDeferred != null && !bitmapDeferred.isCompleted) {
+                                        bitmapDeferred.completeExceptionally(err)
+                                    }
+                                    if (frameDeferred != null && !frameDeferred.isCompleted) {
+                                        frameDeferred.completeExceptionally(err)
+                                    }
+                                }
+                            },
+                            cameraHandler,
+                        )
+                        val timeoutMs = if (i == 0) 2000L else 1200L
+                        if (bitmapDeferred != null) {
+                            val bmp = withTimeoutOrNull(timeoutMs) { bitmapDeferred.await() }
+                            if (bmp != null) {
+                                burstBitmaps.add(bmp)
+                                true
+                            } else {
+                                false
+                            }
+                        } else if (frameDeferred != null) {
+                            val bytes = withTimeoutOrNull(timeoutMs) { frameDeferred.await() }
+                            if (bytes != null) {
+                                burst.add(bytes)
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } catch (_: Throwable) {
+                        false
+                    } finally {
+                        pendingCaptureDeferred = null
+                        pendingCaptureBitmapDeferred = null
+                    }
+
+                    val collected = if (useDirectYuvBitmap) burstBitmaps.size else burst.size
+                    if (!gotFrame && collected >= 2) {
+                        break
+                    }
                 }
             }
 
@@ -5050,7 +5149,7 @@ class TucanaCameraController(
                 frames = decodedFrames,
                 requestedZoom = grab.requestedZoom,
                 appliedHalZoom = grab.appliedHalZoom,
-                targetLongSide = 1600,
+                targetLongSide = 2048,
             ) ?: error("Échec reconstruction Super Res Zoom")
 
             for (f in decodedFrames) {
@@ -5077,8 +5176,8 @@ class TucanaCameraController(
                 if (OpticaNativeEngine.isDenoiseLoaded) {
                     OpticaNativeEngine.applyChromaLumaDenoise(
                         bitmap = work,
-                        chromaStrength = 0.38f,
-                        lumaStrength = 0.05f,
+                        chromaStrength = 0.42f,
+                        lumaStrength = 0.06f,
                     )
                 }
                 onHdrStage("Traitement HDR+…")
