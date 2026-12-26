@@ -2667,6 +2667,7 @@ class TucanaCameraController(
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
                         lensId = node.id,
+                        depthPolicyOverride = DepthScenePolicy.AI_CAM_PORTRAIT,
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
@@ -2677,6 +2678,7 @@ class TucanaCameraController(
                         focusNormX = fx,
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
+                        depthPolicy = DepthScenePolicy.AI_CAM_FOOD,
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
@@ -2687,6 +2689,7 @@ class TucanaCameraController(
                         focusNormX = fx,
                         focusNormY = fy,
                         focusDistanceGain = activeFocusDofGain,
+                        depthPolicy = DepthScenePolicy.AI_CAM_MACRO,
                         onStage = { s -> onAiStage("IA · $s") },
                     ).also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }

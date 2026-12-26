@@ -287,6 +287,41 @@ object OpticaNativeEngine {
         }.getOrDefault(false)
     }
 
+    fun renderOpticalPortraitWithDepth(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        maskArray: FloatArray,
+        maskWidth: Int,
+        maskHeight: Int,
+        depthCocArray: FloatArray?,
+        depthWidth: Int,
+        depthHeight: Int,
+        apertureFStop: Float,
+        focusNormX: Float,
+        focusNormY: Float,
+        liveOverlayMode: Boolean,
+        focusGain: Float,
+    ): Boolean {
+        if (!isBokehLoaded) return false
+        return runCatching {
+            nativeRenderOpticalPortraitWithDepth(
+                srcBitmap,
+                dstBitmap,
+                maskArray,
+                maskWidth,
+                maskHeight,
+                depthCocArray,
+                depthWidth,
+                depthHeight,
+                apertureFStop,
+                focusNormX,
+                focusNormY,
+                liveOverlayMode,
+                focusGain,
+            )
+        }.getOrDefault(false)
+    }
+
     fun refinePortraitMatte(
         analysisBitmap: Bitmap,
         inMaskArray: FloatArray,
@@ -535,6 +570,22 @@ object OpticaNativeEngine {
         maskArray: FloatArray,
         maskW: Int,
         maskH: Int,
+        apertureFStop: Float,
+        focusNormX: Float,
+        focusNormY: Float,
+        liveOverlayMode: Boolean,
+        focusGain: Float,
+    ): Boolean
+
+    private external fun nativeRenderOpticalPortraitWithDepth(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        maskArray: FloatArray,
+        maskW: Int,
+        maskH: Int,
+        depthCocArray: FloatArray?,
+        depthW: Int,
+        depthH: Int,
         apertureFStop: Float,
         focusNormX: Float,
         focusNormY: Float,

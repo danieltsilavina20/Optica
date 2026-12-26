@@ -910,6 +910,190 @@ class OpticaComputationalTest {
     }
 
     @Test
+    fun `depth plane fusion keeps co-planar adjacent object sharp and blurs distant planes monotonically`() {
+        val w = 48
+        val h = 32
+        val seg = FloatArray(w * h)
+        val nearDepth = FloatArray(w * h)
+
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                when {
+                    // Subject A (focus anchor, near plane = 0.82) — segmented by 2D model
+                    x in 6..14 && y in 8..24 -> {
+                        seg[i] = 1.0f
+                        nearDepth[i] = 0.82f
+                    }
+                    // Adjacent Object/Subject B (same exact focal plane = 0.80) — MISSED by 2D mask!
+                    x in 18..26 && y in 8..24 -> {
+                        seg[i] = 0.0f
+                        nearDepth[i] = 0.80f
+                    }
+                    // Mid-distance wall behind them (0.48)
+                    x in 28..37 -> {
+                        seg[i] = 0.0f
+                        nearDepth[i] = 0.48f
+                    }
+                    // Far distant background (0.12)
+                    else -> {
+                        seg[i] = 0.0f
+                        nearDepth[i] = 0.12f
+                    }
+                }
+            }
+        }
+
+        val fusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = nearDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 10f / (w - 1),
+            focusNormY = 16f / (h - 1),
+            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
+            apertureFStop = 2.0f,
+        )
+
+        assertTrue("Scene with real 3D separation must enable bokeh", fusion.shouldApplyBokeh)
+        val subjAAlpha = fusion.refinedAlpha[16 * w + 10]
+        val adjBAlpha = fusion.refinedAlpha[16 * w + 22]
+        val adjBCoc = fusion.physicalDepthCoc[16 * w + 22]
+        val midCoc = fusion.physicalDepthCoc[16 * w + 33]
+        val farCoc = fusion.physicalDepthCoc[16 * w + 43]
+
+        assertTrue("Tapped subject A must stay sharp ($subjAAlpha)", subjAAlpha >= 0.90f)
+        assertTrue("Adjacent co-planar object B must be rescued sharp ($adjBAlpha)", adjBAlpha >= 0.85f)
+        assertTrue("Adjacent co-planar object B must have near-zero blur ($adjBCoc)", adjBCoc <= 0.08f)
+        assertTrue("Mid background must blur more than co-planar object ($midCoc > $adjBCoc)", midCoc > adjBCoc + 0.30f)
+        assertTrue("Far background must blur stronger than mid background ($farCoc >= $midCoc)", farCoc >= midCoc)
+        assertTrue("Far background must reach strong optical bokeh ($farCoc)", farCoc >= 0.80f)
+    }
+
+    @Test
+    fun `depth plane fusion aborts fake bokeh on flat documents and landscapes`() {
+        val w = 32
+        val h = 24
+        val seg = FloatArray(w * h) { 0.8f }
+        val flatDepth = FloatArray(w * h) { 0.50f }
+
+        val docRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = flatDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 0.5f,
+            focusNormY = 0.5f,
+            policy = com.example.camera.DepthScenePolicy.AI_CAM_DOCUMENT,
+        )
+        assertFalse("Documents must never receive fake bokeh", docRes.shouldApplyBokeh)
+
+        val variedDepth = FloatArray(w * h) { i -> (i % w).toFloat() / (w - 1) }
+        val landscapeRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = variedDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 0.5f,
+            focusNormY = 0.5f,
+            policy = com.example.camera.DepthScenePolicy.AI_CAM_LANDSCAPE,
+        )
+        assertFalse("Landscape policy must stay sharp across all depth planes", landscapeRes.shouldApplyBokeh)
+
+        val flatObjectRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = flatDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 0.5f,
+            focusNormY = 0.5f,
+            policy = com.example.camera.DepthScenePolicy.AI_CAM_FOOD,
+        )
+        assertFalse("Flat tabletop with no depth spread must abort fake bokeh", flatObjectRes.shouldApplyBokeh)
+    }
+
+    @Test
+    fun `AI Cam group policy widens focal band and releases far background leaks`() {
+        val w = 40
+        val h = 24
+        val seg = FloatArray(w * h) { i ->
+            val x = i % w
+            // Over-expanded 2D mask leaking onto a far distant wall on the right
+            if (x in 5..30) 0.90f else 0.0f
+        }
+        val nearDepth = FloatArray(w * h) { i ->
+            val x = i % w
+            when {
+                x < 18 -> 0.80f // Subject plane
+                x < 24 -> 0.68f // Slightly behind second group member
+                else -> 0.15f   // Far distant wall leaked into 2D mask!
+            }
+        }
+
+        val portraitFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = nearDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 0.25f,
+            focusNormY = 0.5f,
+            policy = com.example.camera.DepthScenePolicy.BOKEH_PORTRAIT,
+        )
+        val groupFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = nearDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 0.25f,
+            focusNormY = 0.5f,
+            policy = com.example.camera.DepthScenePolicy.AI_CAM_GROUP,
+            hasMultipleFaces = true,
+        )
+
+        assertTrue(
+            "AI Cam group band (${groupFusion.sharpBand}) must be wider than single portrait (${portraitFusion.sharpBand})",
+            groupFusion.sharpBand > portraitFusion.sharpBand,
+        )
+        assertTrue(
+            "Far wall leak inside 2D mask must be released by 3D depth (${portraitFusion.refinedAlpha[12 * w + 28]})",
+            portraitFusion.refinedAlpha[12 * w + 28] < 0.50f,
+        )
+        assertTrue(
+            "Released far wall must receive non-zero bokeh (${portraitFusion.physicalDepthCoc[12 * w + 28]})",
+            portraitFusion.physicalDepthCoc[12 * w + 28] > 0.35f,
+        )
+    }
+
+    @Test
+    fun `focal depth sampling resists single specular outlier pixel`() {
+        val w = 24
+        val h = 24
+        val depth = FloatArray(w * h) { 0.72f }
+        // Single corrupt outlier spike right under tap center
+        depth[12 * w + 12] = 0.02f
+        val sampled = com.example.camera.DepthPlaneFusionEngine.sampleFocalDepth(
+            nearDepth = depth,
+            w = w,
+            h = h,
+            focusNormX = 12f / (w - 1),
+            focusNormY = 12f / (h - 1),
+        )
+        assertEquals(0.72f, sampled, 0.02f)
+    }
+
+    @Test
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())

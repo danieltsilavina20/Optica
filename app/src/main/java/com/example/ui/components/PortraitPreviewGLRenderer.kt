@@ -200,10 +200,14 @@ class PortraitPreviewGLRenderer(
     @Volatile
     private var awaitingTapMaskSync: Boolean = false
     @Volatile
+    private var awaitingDepthSync: Boolean = false
+    @Volatile
     private var tapTargetX: Float = 0.5f
     @Volatile
     private var tapTargetY: Float = 0.45f
     private var lastMaskSubjectMode: PortraitSubjectMode? = null
+    private var lastDepthGeneration: Int = -1
+    private var lastDepthCalibrated: Boolean = false
     private var lastAfFocusedState: Boolean = true
     private var lastSyncFocusX: Float = 0.5f
     private var lastSyncFocusY: Float = 0.45f
@@ -360,15 +364,17 @@ class PortraitPreviewGLRenderer(
         val nx = normX.coerceIn(0.08f, 0.92f)
         val ny = normY.coerceIn(0.08f, 0.92f)
         if (isExplicitTap) {
-            // Instant optical rack-focus pull right on the user's tap so detection & mask swap
-            // happen completely invisibly behind a real lens-defocus transition.
+            // Instant full optical rack-focus pull right on the user's tap so detection,
+            // mask swap, AND 3D depth AI calibration happen completely invisibly behind a total lens-defocus veil.
             awaitingTapMaskSync = true
+            awaitingDepthSync = true
             tapTargetX = nx
             tapTargetY = ny
-            triggerRackVeil(640L)
-            animRackBlur = maxOf(animRackBlur, 0.62f)
+            triggerRackVeil(820L)
+            animRackBlur = maxOf(animRackBlur, 0.78f)
         } else if (abs(nx - targetFocusNormX) > 0.04f || abs(ny - targetFocusNormY) > 0.04f) {
-            triggerRackVeil(420L)
+            triggerRackVeil(460L)
+            animRackBlur = maxOf(animRackBlur, 0.54f)
         }
         targetFocusNormX = nx
         targetFocusNormY = ny
@@ -727,10 +733,28 @@ class PortraitPreviewGLRenderer(
                 awaitingTapMaskSync = false
             }
         } else if (lastMaskSubjectMode != null && frame.subjectMode != lastMaskSubjectMode) {
-            triggerRackVeil(380L)
+            // Automatic subject-mode transition masked behind full rack-focus veil
+            triggerRackVeil(460L)
+            animRackBlur = maxOf(animRackBlur, 0.64f)
         } else if (abs(nx - lastSyncFocusX) > 0.16f || abs(ny - lastSyncFocusY) > 0.16f) {
-            triggerRackVeil(360L)
+            triggerRackVeil(420L)
+            animRackBlur = maxOf(animRackBlur, 0.58f)
         }
+        // Keep automatic live 3D depth calibration / plane-shift completely invisible to the user
+        val depthChanged = lastDepthGeneration >= 0 && frame.depthGeneration > lastDepthGeneration
+        val depthJustCalibrated = !lastDepthCalibrated && frame.depthCalibrated
+        if (awaitingDepthSync) {
+            if (depthChanged || frame.subjectMode == PortraitSubjectMode.STANDBY_SHARP || (!frame.isDepthCalibrating && frame.depthCalibrated)) {
+                awaitingDepthSync = false
+            }
+        } else if ((depthJustCalibrated && frame.subjectMode != PortraitSubjectMode.STANDBY_SHARP) ||
+            (depthChanged && !frame.isDepthCalibrating && abs(nx - lastSyncFocusX) + abs(ny - lastSyncFocusY) > 0.08f)
+        ) {
+            triggerRackVeil(440L)
+            animRackBlur = maxOf(animRackBlur, 0.60f)
+        }
+        lastDepthGeneration = frame.depthGeneration
+        lastDepthCalibrated = frame.depthCalibrated
         lastMaskSubjectMode = frame.subjectMode
         lastSyncFocusX = nx
         lastSyncFocusY = ny
@@ -820,13 +844,15 @@ class PortraitPreviewGLRenderer(
             val rackElapsed = nowMs - rackTriggeredAtMs
             if (targetRackBlur > 0.01f) {
                 val maskSynced = !awaitingTapMaskSync &&
+                    !awaitingDepthSync &&
                     (hasValidMask || lastMaskSubjectMode == PortraitSubjectMode.STANDBY_SHARP)
                 val afSettled = animFocusGain >= 0.86f
-                val minPullMs = if (rackMaxHoldMs >= 600L) 240L else 165L
+                val minPullMs = if (rackMaxHoldMs >= 700L) 280L else 190L
                 if ((rackElapsed >= minPullMs && maskSynced && afSettled) || rackElapsed >= rackMaxHoldMs) {
                     targetRackBlur = 0f
                     rackMaxHoldMs = 0L
                     awaitingTapMaskSync = false
+                    awaitingDepthSync = false
                 }
             }
             val rackRate = if (targetRackBlur > animRackBlur) 0.50f else 0.16f
@@ -1458,7 +1484,7 @@ class PortraitPreviewGLRenderer(
 
             vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
                 // 19-tap golden-angle optical defocus disc with gentle highlight bloom (zero hex ringing)
-                float maxR = 20.0 * uRackBlurMix;
+                float maxR = 26.0 * uRackBlurMix;
                 vec3 acc = centerRgb * 1.15;
                 float wSum = 1.15;
                 for (int i = 0; i < 18; i++) {
@@ -1520,7 +1546,7 @@ class PortraitPreviewGLRenderer(
                 // Only run the 13-tap rack-focus veil during active AF/mask sync transitions
                 if (uRackBlurMix > 0.01) {
                     vec3 veil = sampleRackDefocus(vCamUv, sharp);
-                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.85, uRackBlurMix));
+                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.72, uRackBlurMix));
                 }
                 fragColor = vec4(baseOut, 1.0);
             }
@@ -1781,7 +1807,7 @@ class PortraitPreviewGLRenderer(
             varying vec2 vScreenUv;
 
             vec3 sampleRackDefocus(vec2 uv, vec3 centerRgb) {
-                float maxR = 20.0 * uRackBlurMix;
+                float maxR = 26.0 * uRackBlurMix;
                 vec3 acc = centerRgb * 1.15;
                 float wSum = 1.15;
                 for (int i = 0; i < 18; i++) {
@@ -1839,7 +1865,7 @@ class PortraitPreviewGLRenderer(
 
                 if (uRackBlurMix > 0.01) {
                     vec3 veil = sampleRackDefocus(vCamUv, sharp);
-                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.85, uRackBlurMix));
+                    baseOut = mix(baseOut, veil, smoothstep(0.0, 0.72, uRackBlurMix));
                 }
                 gl_FragColor = vec4(baseOut, 1.0);
             }

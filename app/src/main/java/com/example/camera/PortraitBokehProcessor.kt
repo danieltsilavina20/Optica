@@ -34,6 +34,9 @@ data class PortraitStillResult(
     val apertureFStop: Float,
     val lensId: String,
     val engineLabel: String,
+    val depthCocMap: FloatArray? = null,
+    val depthSpread: Float = 0f,
+    val physicalDepthActive: Boolean = false,
 )
 
 data class LivePortraitMaskFrame(
@@ -48,6 +51,11 @@ data class LivePortraitMaskFrame(
     val detectedEyeFocusNorm: Pair<Float, Float>? = null,
     val detectedSubjectBox: SubjectBoxNorm? = null,
     val subjectMode: PortraitSubjectMode = PortraitSubjectMode.STANDBY_SHARP,
+    val depthCalibrated: Boolean = false,
+    val depthSpread: Float = 0f,
+    val depthGeneration: Int = 0,
+    val isDepthCalibrating: Boolean = false,
+    val physicalDepthActive: Boolean = false,
 )
 
 enum class PortraitOpticalLens(
@@ -120,6 +128,13 @@ class PortraitBokehProcessor(
 ) {
 
     private val segmentationEngine = PortraitSegmentationEngine(context)
+    private val depthEstimator = OfflineDepthEstimator(context)
+
+    @Volatile
+    private var pendingTapDepthRefresh: Boolean = false
+
+    @Volatile
+    private var lastAppliedDepthGen: Int = 0
 
     private val liveFaceDetector: FaceDetector by lazy {
         val options = FaceDetectorOptions.Builder()
@@ -182,6 +197,8 @@ class PortraitBokehProcessor(
         cachedFaceBoxNorm = null
         lastGoodLiveSnapshot = null
         kotlinMissingFrames = 0
+        pendingTapDepthRefresh = true
+        depthEstimator.resetLiveDepthCache()
     }
 
     private val srgbToLinearLut = FloatArray(256) { i ->
@@ -210,6 +227,12 @@ class PortraitBokehProcessor(
         allowTapObject: Boolean = false,
     ): LivePortraitMaskFrame? {
         return runCatching {
+            // Trigger non-blocking offline 3D depth calibration (immediate on explicit tap, throttled otherwise)
+            val forceDepthNow = pendingTapDepthRefresh
+            if (forceDepthNow) pendingTapDepthRefresh = false
+            depthEstimator.requestLiveDepthRefresh(sourceBitmap, forceImmediate = forceDepthNow)
+            val liveDepth = depthEstimator.getFreshLiveDepth()
+
             // Responsive face cadence: every 2 frames while actively tracking a face, every 4 when idle (cool thermals)
             val faceStride = if (cachedLiveFaces.isNotEmpty() || cachedFaceBoxNorm != null) 2 else 4
             val shouldRunFaces = (liveFrameCounter % faceStride == 0) || (liveFrameCounter <= 2)
@@ -321,26 +344,49 @@ class PortraitBokehProcessor(
                             activeFacesForMask.isNotEmpty() || segResult.isHumanDetected -> PortraitSubjectMode.HUMAN_ACTIVE
                             else -> PortraitSubjectMode.STANDBY_SHARP
                         }
-                        val resolvedBox = faceBox ?: if (resolvedMode != PortraitSubjectMode.STANDBY_SHARP) {
+                        val depthFusion = applyLiveDepthFusionToRgba(
+                            rgbaOut = rgbaOut,
+                            outW = outW,
+                            outH = outH,
+                            liveDepth = liveDepth,
+                            focusNormX = effectiveFocusX,
+                            focusNormY = effectiveFocusY,
+                            resolvedMode = resolvedMode,
+                            hasMultipleFaces = activeFacesForMask.size >= 2,
+                        )
+                        val finalMode = if (depthFusion != null && !depthFusion.shouldApplyBokeh && resolvedMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
+                            PortraitSubjectMode.STANDBY_SHARP
+                        } else {
+                            resolvedMode
+                        }
+                        val finalPresence = if (finalMode == PortraitSubjectMode.STANDBY_SHARP) 0f else presence
+                        val depthGen = liveDepth?.generation ?: lastAppliedDepthGen
+                        if (liveDepth != null) lastAppliedDepthGen = liveDepth.generation
+                        val resolvedBox = faceBox ?: if (finalMode != PortraitSubjectMode.STANDBY_SHARP) {
                             extractRobustMaskSubjectBox(rgbaOut, outW, outH)
                         } else {
                             null
                         }
-                        if (presence > 0.15f && rgbaOut.size >= outW * outH * 4) {
-                            snapshotLiveMask(rgbaOut, outW, outH, resolvedMode == PortraitSubjectMode.HUMAN_ACTIVE)
+                        if (finalPresence > 0.15f && rgbaOut.size >= outW * outH * 4) {
+                            snapshotLiveMask(rgbaOut, outW, outH, finalMode == PortraitSubjectMode.HUMAN_ACTIVE)
                         }
                         return@runCatching LivePortraitMaskFrame(
                             rgbaBytes = rgbaOut,
                             width = outW,
                             height = outH,
-                            presenceAlpha = presence,
+                            presenceAlpha = finalPresence,
                             afFocused = afFocused,
                             focusNormX = effectiveFocusX,
                             focusNormY = effectiveFocusY,
                             focusDistanceNorm = focusDistanceNorm,
                             detectedEyeFocusNorm = eyeAnchor,
                             detectedSubjectBox = resolvedBox,
-                            subjectMode = resolvedMode,
+                            subjectMode = finalMode,
+                            depthCalibrated = depthFusion != null,
+                            depthSpread = depthFusion?.depthSpread ?: 0f,
+                            depthGeneration = depthGen,
+                            isDepthCalibrating = depthEstimator.isCalibratingLive,
+                            physicalDepthActive = depthFusion != null && depthFusion.shouldApplyBokeh,
                         )
                     }
                 }
@@ -363,21 +409,107 @@ class PortraitBokehProcessor(
                 allowTapObject = allowTapObject,
                 outRgba = rgbaOut,
             )
-            val fallbackBox = faceBox ?: if (fallbackFrame.subjectMode != PortraitSubjectMode.STANDBY_SHARP) {
+            val fallbackFusion = applyLiveDepthFusionToRgba(
+                rgbaOut = fallbackFrame.rgbaBytes,
+                outW = fallbackFrame.width,
+                outH = fallbackFrame.height,
+                liveDepth = liveDepth,
+                focusNormX = effectiveFocusX,
+                focusNormY = effectiveFocusY,
+                resolvedMode = fallbackFrame.subjectMode,
+                hasMultipleFaces = activeFacesForMask.size >= 2,
+            )
+            val finalFallbackMode = if (fallbackFusion != null && !fallbackFusion.shouldApplyBokeh &&
+                fallbackFrame.subjectMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE
+            ) {
+                PortraitSubjectMode.STANDBY_SHARP
+            } else {
+                fallbackFrame.subjectMode
+            }
+            val finalFallbackPresence = if (finalFallbackMode == PortraitSubjectMode.STANDBY_SHARP) 0f else fallbackFrame.presenceAlpha
+            val fallbackDepthGen = liveDepth?.generation ?: lastAppliedDepthGen
+            if (liveDepth != null) lastAppliedDepthGen = liveDepth.generation
+            val fallbackBox = faceBox ?: if (finalFallbackMode != PortraitSubjectMode.STANDBY_SHARP) {
                 extractRobustMaskSubjectBox(fallbackFrame.rgbaBytes, fallbackFrame.width, fallbackFrame.height)
             } else {
                 null
             }
-            if (fallbackFrame.presenceAlpha > 0.15f && fallbackFrame.rgbaBytes.size >= fallbackFrame.width * fallbackFrame.height * 4) {
+            if (finalFallbackPresence > 0.15f && fallbackFrame.rgbaBytes.size >= fallbackFrame.width * fallbackFrame.height * 4) {
                 snapshotLiveMask(
                     fallbackFrame.rgbaBytes,
                     fallbackFrame.width,
                     fallbackFrame.height,
-                    fallbackFrame.subjectMode == PortraitSubjectMode.HUMAN_ACTIVE,
+                    finalFallbackMode == PortraitSubjectMode.HUMAN_ACTIVE,
                 )
             }
-            fallbackFrame.copy(detectedSubjectBox = fallbackBox)
+            fallbackFrame.copy(
+                presenceAlpha = finalFallbackPresence,
+                subjectMode = finalFallbackMode,
+                detectedSubjectBox = fallbackBox,
+                depthCalibrated = fallbackFusion != null,
+                depthSpread = fallbackFusion?.depthSpread ?: 0f,
+                depthGeneration = fallbackDepthGen,
+                isDepthCalibrating = depthEstimator.isCalibratingLive,
+                physicalDepthActive = fallbackFusion != null && fallbackFusion.shouldApplyBokeh,
+            )
         }.getOrNull()
+    }
+
+    /**
+     * Fuses the latest offline 3D neural depth map directly into the live RG(BA) mask texture:
+     *  - Channel R: co-planar-safe foreground alpha (adjacent subjects/objects on same plane stay sharp)
+     *  - Channel G: true physical Circle-of-Confusion (`0` = focal plane sharp, `255` = distant background)
+     */
+    private fun applyLiveDepthFusionToRgba(
+        rgbaOut: ByteArray,
+        outW: Int,
+        outH: Int,
+        liveDepth: DepthMapData?,
+        focusNormX: Float,
+        focusNormY: Float,
+        resolvedMode: PortraitSubjectMode,
+        hasMultipleFaces: Boolean,
+    ): DepthFusionResult? {
+        if (liveDepth == null || resolvedMode == PortraitSubjectMode.STANDBY_SHARP) return null
+        val n = outW * outH
+        if (n <= 0 || rgbaOut.size < n * 4) return null
+        val segAlpha = FloatArray(n) { i -> (rgbaOut[i * 4].toInt() and 0xFF) / 255f }
+        val policy = when {
+            resolvedMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE -> DepthScenePolicy.BOKEH_OBJECT
+            hasMultipleFaces -> DepthScenePolicy.BOKEH_GROUP
+            else -> DepthScenePolicy.BOKEH_PORTRAIT
+        }
+        val fusion = DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = segAlpha,
+            maskW = outW,
+            maskH = outH,
+            nearDepth = liveDepth.nearValues,
+            depthW = liveDepth.width,
+            depthH = liveDepth.height,
+            focusNormX = focusNormX,
+            focusNormY = focusNormY,
+            policy = policy,
+            hasMultipleFaces = hasMultipleFaces,
+            protectCoreMask = if (resolvedMode == PortraitSubjectMode.HUMAN_ACTIVE) segAlpha else null,
+        )
+        if (!fusion.shouldApplyBokeh) {
+            if (resolvedMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
+                for (i in 0 until n) {
+                    val p = i * 4
+                    rgbaOut[p] = 0
+                    rgbaOut[p + 1] = 0
+                    rgbaOut[p + 2] = 0
+                    rgbaOut[p + 3] = 255.toByte()
+                }
+            }
+            return fusion
+        }
+        for (i in 0 until n) {
+            val p = i * 4
+            rgbaOut[p] = (fusion.refinedAlpha[i] * 255f).roundToInt().coerceIn(0, 255).toByte()
+            rgbaOut[p + 1] = (fusion.physicalDepthCoc[i] * 255f).roundToInt().coerceIn(0, 255).toByte()
+        }
+        return fusion
     }
 
     private fun snapshotLiveMask(rgba: ByteArray, w: Int, h: Int, isHuman: Boolean) {
@@ -586,6 +718,7 @@ class PortraitBokehProcessor(
         focusDistanceGain: Float = 1.0f,
         lensId: String = "0",
         allowTapObject: Boolean = false,
+        depthPolicyOverride: DepthScenePolicy? = null,
         onStage: (String) -> Unit = {},
     ): Bitmap = processStillPortraitWithData(
         fullResBitmap = fullResBitmap,
@@ -595,6 +728,7 @@ class PortraitBokehProcessor(
         focusDistanceGain = focusDistanceGain,
         lensId = lensId,
         allowTapObject = allowTapObject,
+        depthPolicyOverride = depthPolicyOverride,
         onStage = onStage,
     ).renderedBitmap
 
@@ -606,6 +740,7 @@ class PortraitBokehProcessor(
         focusDistanceGain: Float = 1.0f,
         lensId: String = "0",
         allowTapObject: Boolean = false,
+        depthPolicyOverride: DepthScenePolicy? = null,
         onStage: (String) -> Unit = {},
     ): PortraitStillResult {
         val fallbackMaskW = 64
@@ -796,9 +931,67 @@ class PortraitBokehProcessor(
                         colorPolished[i].coerceIn(0f, 1f)
                     }
                 }
-                val outAlpha = hairPolished
+                var outAlpha = hairPolished
                 if (faces.isNotEmpty()) {
                     reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
+                }
+
+                // True offline 3D monocular depth AI fusion: preserves co-planar adjacent subjects/objects
+                // and computes real focal-plane Circle-of-Confusion for progressive optical bokeh.
+                onStage("Profondeur 3D IA offline…")
+                val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 392)
+                var depthCocForRender: FloatArray? = null
+                var depthSpread = 0f
+                var physicalDepthActive = false
+                if (stillDepth != null) {
+                    val policy = when {
+                        depthPolicyOverride == DepthScenePolicy.AI_CAM_PORTRAIT && faces.size >= 2 -> DepthScenePolicy.AI_CAM_GROUP
+                        depthPolicyOverride != null -> depthPolicyOverride
+                        !hasHuman -> DepthScenePolicy.BOKEH_OBJECT
+                        faces.size >= 2 -> DepthScenePolicy.BOKEH_GROUP
+                        else -> DepthScenePolicy.BOKEH_PORTRAIT
+                    }
+                    val fusion = DepthPlaneFusionEngine.fuseWithSegmentation(
+                        segAlpha = outAlpha,
+                        maskW = aW,
+                        maskH = aH,
+                        nearDepth = stillDepth.nearValues,
+                        depthW = stillDepth.width,
+                        depthH = stillDepth.height,
+                        focusNormX = effectiveFocusX,
+                        focusNormY = effectiveFocusY,
+                        policy = policy,
+                        apertureFStop = apertureFStop,
+                        hasMultipleFaces = faces.size >= 2,
+                        protectCoreMask = if (hasHuman) hairPolished else null,
+                    )
+                    depthSpread = fusion.depthSpread
+                    if (!fusion.shouldApplyBokeh && depthPolicyOverride != null) {
+                        // AI Cam safety: flat or all-distant scenes stay 100% crisp with zero fake bokeh
+                        return PortraitStillResult(
+                            renderedBitmap = fullResBitmap,
+                            alphaMap = FloatArray(aW * aH) { 1f },
+                            maskWidth = aW,
+                            maskHeight = aH,
+                            focusNormX = effectiveFocusX,
+                            focusNormY = effectiveFocusY,
+                            apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
+                            lensId = lensId,
+                            engineLabel = "$engineUsed + DepthFlatSharp",
+                            depthCocMap = fusion.physicalDepthCoc,
+                            depthSpread = depthSpread,
+                            physicalDepthActive = true,
+                        )
+                    }
+                    if (fusion.shouldApplyBokeh) {
+                        outAlpha = fusion.refinedAlpha
+                        if (faces.isNotEmpty()) {
+                            reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
+                        }
+                        depthCocForRender = fusion.physicalDepthCoc
+                        physicalDepthActive = true
+                        engineUsed = "$engineUsed + ${stillDepth.modelLabel}"
+                    }
                 }
 
                 val rendered = renderStillBokehWithMask(
@@ -811,6 +1004,7 @@ class PortraitBokehProcessor(
                     focusNormY = effectiveFocusY,
                     focusDistanceGain = focusDistanceGain,
                     lensId = lensId,
+                    customDepthMap = depthCocForRender,
                     onStage = onStage,
                 )
 
@@ -824,6 +1018,9 @@ class PortraitBokehProcessor(
                     apertureFStop = apertureFStop.coerceIn(1.4f, 8.0f),
                     lensId = lensId,
                     engineLabel = engineUsed,
+                    depthCocMap = depthCocForRender,
+                    depthSpread = depthSpread,
+                    physicalDepthActive = physicalDepthActive,
                 )
             } finally {
                 if (analysisBitmap !== fullResBitmap && !analysisBitmap.isRecycled) {
@@ -860,17 +1057,22 @@ class PortraitBokehProcessor(
         focusNormY: Float = 0.45f,
         focusDistanceGain: Float = 1.0f,
         lensId: String = "2",
+        customDepthMap: FloatArray? = null,
         onStage: (String) -> Unit = {},
     ): Bitmap {
         val clampedAperture = apertureFStop.coerceIn(1.4f, 8.0f)
         val lensProfile = PortraitOpticalLens.fromLensId(lensId)
         val dofGain = (focusDistanceGain.coerceIn(0.72f, 1.30f) * lensProfile.bokehScale).coerceIn(0.60f, 1.48f)
-        val depthMap = buildContinuousDepthFalloff(
-            alpha = alphaMap,
-            w = maskW,
-            h = maskH,
-            focusNormY = focusNormY,
-        )
+        val depthMap = if (customDepthMap != null && customDepthMap.size >= maskW * maskH) {
+            customDepthMap
+        } else {
+            buildContinuousDepthFalloff(
+                alpha = alphaMap,
+                w = maskW,
+                h = maskH,
+                focusNormY = focusNormY,
+            )
+        }
 
         onStage("Rendu bokeh optique FBO…")
         val glRendered = StillBokehGLRenderer.renderOpticalBokeh(
@@ -900,18 +1102,36 @@ class PortraitBokehProcessor(
 
         if (OpticaNativeEngine.isBokehLoaded) {
             val bokehWorkBmp = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
-            val ok = OpticaNativeEngine.renderOpticalPortrait(
-                srcBitmap = workBmp,
-                dstBitmap = bokehWorkBmp,
-                maskArray = alphaMap,
-                maskWidth = maskW,
-                maskHeight = maskH,
-                apertureFStop = clampedAperture,
-                focusNormX = focusNormX,
-                focusNormY = focusNormY,
-                liveOverlayMode = false,
-                focusGain = dofGain,
-            )
+            val ok = if (customDepthMap != null && customDepthMap.size >= maskW * maskH) {
+                OpticaNativeEngine.renderOpticalPortraitWithDepth(
+                    srcBitmap = workBmp,
+                    dstBitmap = bokehWorkBmp,
+                    maskArray = alphaMap,
+                    maskWidth = maskW,
+                    maskHeight = maskH,
+                    depthCocArray = customDepthMap,
+                    depthWidth = maskW,
+                    depthHeight = maskH,
+                    apertureFStop = clampedAperture,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    liveOverlayMode = false,
+                    focusGain = dofGain,
+                )
+            } else {
+                OpticaNativeEngine.renderOpticalPortrait(
+                    srcBitmap = workBmp,
+                    dstBitmap = bokehWorkBmp,
+                    maskArray = alphaMap,
+                    maskWidth = maskW,
+                    maskHeight = maskH,
+                    apertureFStop = clampedAperture,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    liveOverlayMode = false,
+                    focusGain = dofGain,
+                )
+            }
             if (ok) {
                 workBmp.recycle()
                 val bokehPix = IntArray(workW * workH)
@@ -996,6 +1216,7 @@ class PortraitBokehProcessor(
         focusNormX: Float = 0.5f,
         focusNormY: Float = 0.5f,
         focusDistanceGain: Float = 1.0f,
+        depthPolicy: DepthScenePolicy = DepthScenePolicy.BOKEH_OBJECT,
         onStage: (String) -> Unit = {},
     ): Bitmap {
         return runCatching {
@@ -1042,6 +1263,9 @@ class PortraitBokehProcessor(
                 buildGeodesicObjectMask(geoPix, geoW, geoH, focusNormX, focusNormY, dofGain)
             }
 
+            onStage("Profondeur 3D IA offline…")
+            val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 392)
+
             val analysisPixels = IntArray(aW * aH)
             analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
             if (analysisBitmap !== fullResBitmap) {
@@ -1058,7 +1282,29 @@ class PortraitBokehProcessor(
                 eps = 0.0009f,
             )
             val polished = refineAlphaContoursColorBilateral(analysisPixels, guidedGeo, aW, aH, radius = 2)
-            val alphaMap = FloatArray(polished.size) { i -> smoothStep(0.10f, 0.90f, polished[i]) }
+            var alphaMap = FloatArray(polished.size) { i -> smoothStep(0.10f, 0.90f, polished[i]) }
+            var physicalDepthCoc: FloatArray? = null
+
+            if (stillDepth != null) {
+                val fusion = DepthPlaneFusionEngine.fuseWithSegmentation(
+                    segAlpha = alphaMap,
+                    maskW = aW,
+                    maskH = aH,
+                    nearDepth = stillDepth.nearValues,
+                    depthW = stillDepth.width,
+                    depthH = stillDepth.height,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    policy = depthPolicy,
+                    apertureFStop = apertureFStop,
+                )
+                if (!fusion.shouldApplyBokeh) {
+                    // Scene has no meaningful depth separation -> keep tack sharp with zero fake blur!
+                    return@runCatching fullResBitmap
+                }
+                alphaMap = fusion.refinedAlpha
+                physicalDepthCoc = fusion.physicalDepthCoc
+            }
 
             onStage("Bokeh optique 9 lames IA…")
             val fullLong = maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1)
@@ -1069,18 +1315,36 @@ class PortraitBokehProcessor(
 
             if (OpticaNativeEngine.isBokehLoaded) {
                 val bokehWorkBmp = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
-                val ok = OpticaNativeEngine.renderOpticalPortrait(
-                    srcBitmap = workBmp,
-                    dstBitmap = bokehWorkBmp,
-                    maskArray = alphaMap,
-                    maskWidth = aW,
-                    maskHeight = aH,
-                    apertureFStop = apertureFStop,
-                    focusNormX = focusNormX,
-                    focusNormY = focusNormY,
-                    liveOverlayMode = false,
-                    focusGain = dofGain,
-                )
+                val ok = if (physicalDepthCoc != null) {
+                    OpticaNativeEngine.renderOpticalPortraitWithDepth(
+                        srcBitmap = workBmp,
+                        dstBitmap = bokehWorkBmp,
+                        maskArray = alphaMap,
+                        maskWidth = aW,
+                        maskHeight = aH,
+                        depthCocArray = physicalDepthCoc,
+                        depthWidth = aW,
+                        depthHeight = aH,
+                        apertureFStop = apertureFStop,
+                        focusNormX = focusNormX,
+                        focusNormY = focusNormY,
+                        liveOverlayMode = false,
+                        focusGain = dofGain,
+                    )
+                } else {
+                    OpticaNativeEngine.renderOpticalPortrait(
+                        srcBitmap = workBmp,
+                        dstBitmap = bokehWorkBmp,
+                        maskArray = alphaMap,
+                        maskWidth = aW,
+                        maskHeight = aH,
+                        apertureFStop = apertureFStop,
+                        focusNormX = focusNormX,
+                        focusNormY = focusNormY,
+                        liveOverlayMode = false,
+                        focusGain = dofGain,
+                    )
+                }
                 workBmp.recycle()
                 if (ok) {
                     val bokehPix = IntArray(workW * workH)
@@ -1110,7 +1374,7 @@ class PortraitBokehProcessor(
                 val nearPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, nearRadius, liveDiscOffsets, false)
                 val midPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, midRadius, studioDiscOffsets, apertureFStop <= 4.8f)
                 val farPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, farRadius, studioDiscOffsets, apertureFStop <= 4.8f)
-                val depthMap = buildContinuousDepthFalloff(alphaMap, aW, aH, focusNormY)
+                val depthMap = physicalDepthCoc ?: buildContinuousDepthFalloff(alphaMap, aW, aH, focusNormY)
                 return@runCatching compositeMultiDepthPortrait(
                     sharp = fullResBitmap,
                     nearPix = nearPix,
@@ -1155,6 +1419,7 @@ class PortraitBokehProcessor(
 
     fun close() {
         runCatching { segmentationEngine.close() }
+        runCatching { depthEstimator.close() }
         runCatching { liveFaceDetector.close() }
         runCatching { stillFaceDetector.close() }
         resetTemporalState()

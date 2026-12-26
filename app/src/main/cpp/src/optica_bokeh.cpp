@@ -1628,6 +1628,144 @@ Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortrait(
 }
 
 OPTICA_EXPORT JNIEXPORT jboolean JNICALL
+Java_com_example_camera_OpticaNativeEngine_nativeRenderOpticalPortraitWithDepth(
+    JNIEnv* env,
+    jobject,
+    jobject src_bitmap,
+    jobject dst_bitmap,
+    jfloatArray mask_array,
+    jint mask_w,
+    jint mask_h,
+    jfloatArray depth_coc_array,
+    jint depth_w,
+    jint depth_h,
+    jfloat aperture_fstop,
+    jfloat /*focus_norm_x*/,
+    jfloat focus_norm_y,
+    jboolean live_overlay_mode,
+    jfloat focus_gain
+) {
+    if (!src_bitmap || !dst_bitmap || !mask_array || mask_w <= 0 || mask_h <= 0) return JNI_FALSE;
+
+    AndroidBitmapInfo src_info{}, dst_info{};
+    if (AndroidBitmap_getInfo(env, src_bitmap, &src_info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (AndroidBitmap_getInfo(env, dst_bitmap, &dst_info) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    if (src_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || dst_info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        return JNI_FALSE;
+    }
+    if (src_info.width != dst_info.width || src_info.height != dst_info.height) return JNI_FALSE;
+
+    const int w = static_cast<int>(src_info.width);
+    const int h = static_cast<int>(src_info.height);
+    const int n = w * h;
+
+    void* src_pix = nullptr;
+    void* dst_pix = nullptr;
+    if (AndroidBitmap_lockPixels(env, src_bitmap, &src_pix) != ANDROID_BITMAP_RESULT_SUCCESS || !src_pix) {
+        return JNI_FALSE;
+    }
+    if (AndroidBitmap_lockPixels(env, dst_bitmap, &dst_pix) != ANDROID_BITMAP_RESULT_SUCCESS || !dst_pix) {
+        AndroidBitmap_unlockPixels(env, src_bitmap);
+        return JNI_FALSE;
+    }
+
+    jfloat* mask_ptr = env->GetFloatArrayElements(mask_array, nullptr);
+    if (!mask_ptr) {
+        AndroidBitmap_unlockPixels(env, dst_bitmap);
+        AndroidBitmap_unlockPixels(env, src_bitmap);
+        return JNI_FALSE;
+    }
+
+    const uint8_t* s_bytes = static_cast<const uint8_t*>(src_pix);
+    std::vector<float> guide(n), coarse(n), guided(n), refined(n);
+    optica::parallel_for(0, h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            const uint8_t* row = s_bytes + y * src_info.stride;
+            float* g_row = guide.data() + y * w;
+            for (int x = 0; x < w; ++x) {
+                const int p = x * 4;
+                g_row[x] = (77.0f * row[p] + 150.0f * row[p + 1] + 29.0f * row[p + 2]) / (256.0f * 255.0f);
+            }
+        }
+    });
+
+    bilinear_upscale_mask(mask_ptr, mask_w, mask_h, coarse.data(), w, h);
+    env->ReleaseFloatArrayElements(mask_array, mask_ptr, JNI_ABORT);
+
+    const int guide_r = std::clamp(std::min(w, h) / 48, 4, 14);
+    optica_guided_filter(guide.data(), coarse.data(), guided.data(), w, h, guide_r, 0.0009f);
+    if (live_overlay_mode == JNI_TRUE) {
+        refine_alpha_contours_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h, 3);
+    } else {
+        refine_portrait_matte_rgb(s_bytes, w, h, static_cast<int>(src_info.stride), guided.data(), refined.data(), w, h);
+    }
+
+    std::vector<float> depth_map;
+    const bool has_external_depth = (depth_coc_array != nullptr && depth_w > 0 && depth_h > 0 &&
+        env->GetArrayLength(depth_coc_array) >= depth_w * depth_h);
+    if (has_external_depth) {
+        jfloat* depth_ptr = env->GetFloatArrayElements(depth_coc_array, nullptr);
+        if (depth_ptr) {
+            std::vector<float> depth_coarse(n);
+            depth_map.resize(n);
+            bilinear_upscale_mask(depth_ptr, depth_w, depth_h, depth_coarse.data(), w, h);
+            env->ReleaseFloatArrayElements(depth_coc_array, depth_ptr, JNI_ABORT);
+            // Snap 3D physical CoC gently to image luminance edges while keeping co-planar sharp zones crisp
+            const int d_guide_r = std::clamp(std::min(w, h) / 72, 3, 9);
+            optica_guided_filter(guide.data(), depth_coarse.data(), depth_map.data(), w, h, d_guide_r, 0.0022f);
+            optica::parallel_for(0, n, [&](int i0, int i1) {
+                for (int i = i0; i < i1; ++i) {
+                    const float a = refined[i];
+                    const float coc = optica::clamp01(depth_map[i]);
+                    depth_map[i] = (a >= 0.94f) ? 0.0f : coc;
+                }
+            });
+        }
+    }
+    if (depth_map.empty()) {
+        build_continuous_depth_falloff(refined.data(), w, h, focus_norm_y, depth_map);
+    }
+
+    const bool is_live = (live_overlay_mode == JNI_TRUE);
+    const float dof_gain = is_live
+        ? std::clamp(focus_gain, 0.25f, 1.24f)
+        : std::clamp(focus_gain, 0.72f, 1.32f);
+    const float base_r = std::clamp(
+        aperture_to_radius(aperture_fstop, w) * (is_live ? (0.55f + 0.35f * dof_gain) : dof_gain),
+        2.5f,
+        56.0f
+    );
+    const float strength = std::clamp(
+        aperture_strength(aperture_fstop) * (is_live ? (0.78f * dof_gain) : (0.96f + 0.12f * (dof_gain - 1.0f))),
+        0.16f,
+        1.0f
+    );
+
+    static const auto kLiveTaps = make_9blade_optical_disc(24);
+    static const auto kStillTaps = make_9blade_optical_disc(96);
+
+    render_foreground_excluded_bokeh(
+        s_bytes,
+        w,
+        h,
+        static_cast<int>(src_info.stride),
+        refined.data(),
+        depth_map.data(),
+        base_r,
+        strength,
+        aperture_fstop <= 5.0f,
+        is_live ? kLiveTaps : kStillTaps,
+        static_cast<uint8_t*>(dst_pix),
+        static_cast<int>(dst_info.stride),
+        is_live
+    );
+
+    AndroidBitmap_unlockPixels(env, dst_bitmap);
+    AndroidBitmap_unlockPixels(env, src_bitmap);
+    return JNI_TRUE;
+}
+
+OPTICA_EXPORT JNIEXPORT jboolean JNICALL
 Java_com_example_camera_OpticaNativeEngine_nativeRefinePortraitMatte(
     JNIEnv* env,
     jobject,
