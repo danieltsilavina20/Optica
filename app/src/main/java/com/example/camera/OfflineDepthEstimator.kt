@@ -680,7 +680,7 @@ class OfflineDepthEstimator(
         if (isClosed || sourceBitmap.isRecycled) return
         val now = System.currentTimeMillis()
         val last = lastLiveAttemptMs.get()
-        if (!forceImmediate && (now - last < 420L)) return
+        if (!forceImmediate && (now - last < 1100L)) return
         if (!liveBusy.compareAndSet(false, true)) {
             if (!forceImmediate) return
             // If an explicit tap arrived while busy, allow the next immediate cycle after finish
@@ -690,7 +690,7 @@ class OfflineDepthEstimator(
         lastLiveAttemptMs.set(now)
 
         val copy = runCatching {
-            val target = resolveMultipleOf14Size(sourceBitmap.width, sourceBitmap.height, maxSide = 224)
+            val target = resolveMultipleOf14Size(sourceBitmap.width, sourceBitmap.height, maxSide = 196)
             Bitmap.createScaledBitmap(sourceBitmap, target.first, target.second, true)
         }.getOrNull() ?: run {
             liveBusy.set(false)
@@ -701,7 +701,7 @@ class OfflineDepthEstimator(
             liveExecutor.execute {
                 try {
                     if (isClosed || copy.isRecycled) return@execute
-                    val res = runNeuralInference(copy, targetMaxSide = 224)
+                    val res = runNeuralInference(copy, targetMaxSide = 196)
                     if (res != null) {
                         val gen = generationCounter.incrementAndGet()
                         val prev = latestLiveDepth
@@ -864,7 +864,7 @@ class OfflineDepthEstimator(
                     if (bytes.size < 1_000_000) return@runCatching null
                     val env = OrtEnvironment.getEnvironment()
                     val opts = OrtSession.SessionOptions().apply {
-                        setIntraOpNumThreads(3)
+                        setIntraOpNumThreads(2)
                         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                     }
                     val session = env.createSession(bytes, opts)

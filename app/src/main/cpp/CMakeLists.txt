@@ -111,3 +111,44 @@ target_link_libraries(optica_denoise PRIVATE
     ${LOG_LIB}
     ${JNIGRAPHICS_LIB}
 )
+
+# 11. Chrominance-guided hair/ear matte refinement & color decontamination
+add_library(optica_matte SHARED
+    src/optica_matte.cpp
+)
+target_link_libraries(optica_matte PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 12. Physically based 9-blade rounded aperture-disc CoC bokeh PSF renderer
+add_library(optica_psf SHARED
+    src/optica_psf.cpp
+)
+target_link_libraries(optica_psf PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 13. 3-band Laplacian DSLR + Google Pixel HD mastering engine
+add_library(optica_hd SHARED
+    src/optica_hd.cpp
+)
+target_link_libraries(optica_hd PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+
+# 14. Sub-millisecond NEON rigid mask shift tracker for zero-lag live bokeh
+add_library(optica_tracker SHARED
+    src/optica_tracker.cpp
+)
+target_link_libraries(optica_tracker PRIVATE
+    optica_core
+    ${LOG_LIB}
+    ${JNIGRAPHICS_LIB}
+)
+

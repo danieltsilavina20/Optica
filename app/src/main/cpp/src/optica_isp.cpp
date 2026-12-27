@@ -113,9 +113,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
             mapped = 0.55f + 0.45f * (t / (1.0f + t * adapt_hi * 0.42f)) * (1.0f + adapt_hi * 0.42f * 0.72f);
         }
         mapped = optica::clamp01(mapped);
-        // Delicate S-curve midtone snap faded in above shadows for crisp Leica depth
+        // Delicate S-curve midtone snap faded in above shadows for crisp Reflex + Pixel depth
         const float s = mapped * mapped * (3.0f - 2.0f * mapped);
-        const float sw = 0.12f * optica::clamp01((mapped - 0.10f) / 0.36f);
+        const float sw = 0.18f * optica::clamp01((mapped - 0.10f) / 0.36f);
         tone_lut[i] = optica::clamp01(mapped * (1.0f - sw) + s * sw);
     }
 
@@ -151,7 +151,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeProcessIspMastering(
         }
     });
 
-    const float sharp_gain = std::clamp(sharpenParam * (isFront ? 0.42f : 0.56f), 0.06f, 0.24f);
+    const float sharp_gain = std::clamp(sharpenParam * (isFront ? 0.50f : 0.66f), 0.10f, 0.30f);
     const float warmth_r = std::clamp(warmthParam, 0.97f, 1.05f);
     const float warmth_b = 1.0f / std::sqrt(warmth_r);
     const float base_sat = std::clamp(saturationParam, 0.94f, 1.10f);

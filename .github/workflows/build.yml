@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Build Optica APK (10 ARM64 NEON Libs) & MIO Kitchen Kit
+    name: Build Optica APK (14 ARM64 NEON Libs) & MIO Kitchen Kit
     runs-on: ubuntu-latest
 
     steps:
@@ -220,6 +220,10 @@ jobs:
             "liboptica_lut3d.so"
             "liboptica_hdr.so"
             "liboptica_denoise.so"
+            "liboptica_matte.so"
+            "liboptica_psf.so"
+            "liboptica_hd.so"
+            "liboptica_tracker.so"
           )
 
           STAGE_DIR="dist/Optica-MIO-Kitchen-Overlay"
@@ -319,6 +323,10 @@ jobs:
             "liboptica_lut3d.so"
             "liboptica_hdr.so"
             "liboptica_denoise.so"
+            "liboptica_matte.so"
+            "liboptica_psf.so"
+            "liboptica_hd.so"
+            "liboptica_tracker.so"
           )
 
           TMP_UNZIP="$(mktemp -d)"

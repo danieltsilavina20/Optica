@@ -1644,6 +1644,30 @@ class TucanaCameraController(
             current.recycle()
             current = srEnhanced
         }
+        // Apply 3-band DSLR micro-texture + Google Pixel local contrast mastering on every capture from 1x onward
+        // (masked strictly off blurred bokeh backgrounds so optical blur remains creamy & noise-free).
+        val hdMastered = try {
+            val isHighResNative = current.width.toLong() * current.height.toLong() > 28_000_000L
+            HdMasteringEngine.applyMastering(
+                source = current,
+                subjectAlphaMask = subjectAlphaMask,
+                maskWidth = maskWidth,
+                maskHeight = maskHeight,
+                protectBokehBackground = isBokeh,
+                isPortrait = isPortrait,
+                zoomRatio = zoomRatio,
+                strength = if (isPortrait) 0.90f else 1.0f,
+                allowKotlinFallback = !isHighResNative,
+            )
+        } catch (_: OutOfMemoryError) {
+            current
+        } catch (_: Throwable) {
+            current
+        }
+        if (hdMastered !== current) {
+            current.recycle()
+            current = hdMastered
+        }
         if (applyIspMastering) {
             val mastered = try {
                 GcamPortraitPostProcessor.process(

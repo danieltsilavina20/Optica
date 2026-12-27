@@ -1261,6 +1261,168 @@ class OpticaComputationalTest {
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())
+        assertFalse(com.example.camera.OpticaNativeEngine.isMatteLoaded)
+        assertFalse(com.example.camera.OpticaNativeEngine.isPsfLoaded)
+        assertFalse(com.example.camera.OpticaNativeEngine.isHdLoaded)
+        assertFalse(com.example.camera.OpticaNativeEngine.isTrackerLoaded)
         assertTrue(com.example.camera.OpticaNativeEngine.loadedLibs.isEmpty())
+    }
+
+    @Test
+    fun `HdMasteringEngine enhances subject contrast and micro-texture while protecting bokeh background`() {
+        val w = 32
+        val h = 24
+        val alphaByte = 0xFD
+        val original = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            // Identical textured pattern on both left (blurred bg) and right (focused subject)
+            val base = if ((x + y) % 2 == 0) 110 else 150
+            (alphaByte shl 24) or (base shl 16) or (base shl 8) or base
+        }
+        val pixels = original.copyOf()
+        val mask = FloatArray(w * h) { i -> if (i % w >= w / 2) 1.0f else 0.0f }
+
+        com.example.camera.HdMasteringEngine.applyMasteringPixels(
+            pixels = pixels,
+            width = w,
+            height = h,
+            subjectAlphaMask = mask,
+            maskWidth = w,
+            maskHeight = h,
+            protectBokehBackground = true,
+            isPortrait = false,
+            zoomRatio = 1.0f,
+            strength = 1.0f,
+        )
+
+        fun avgAbsDelta(xRange: IntRange): Double {
+            var sum = 0.0
+            var cnt = 0
+            for (y in 4 until h - 4) {
+                for (x in xRange) {
+                    val i = y * w + x
+                    assertEquals(alphaByte, (pixels[i] ushr 24) and 0xFF)
+                    val l0 = (original[i] ushr 16) and 0xFF
+                    val l1 = (pixels[i] ushr 16) and 0xFF
+                    sum += kotlin.math.abs(l1 - l0).toDouble()
+                    cnt++
+                }
+            }
+            return sum / cnt.coerceAtLeast(1)
+        }
+
+        val bgDelta = avgAbsDelta(2..11)
+        val fgDelta = avgAbsDelta(20..29)
+        assertTrue("Subject micro-texture delta ($fgDelta) must clearly exceed protected bokeh bg ($bgDelta)", fgDelta > bgDelta * 3.0)
+        assertTrue("Subject must receive tangible DSLR+Pixel contrast lift ($fgDelta)", fgDelta >= 8.0)
+    }
+
+    @Test
+    fun `LiveMaskTracker accurately recovers rigid frame shift and rejects blank frames`() {
+        val w = 48
+        val h = 36
+        fun pattern(ox: Int, oy: Int): ByteArray = ByteArray(w * h) { i ->
+            val x = (i % w) - ox
+            val y = (i / w) - oy
+            val inRect = x in 14..28 && y in 10..24
+            val stripe = ((x / 3) % 2 == 0)
+            val v = if (inRect) (if (stripe) 220 else 60) else 130
+            v.toByte()
+        }
+        val prev = pattern(0, 0)
+        val cur = pattern(3, -2)
+        val res = com.example.camera.LiveMaskTracker.estimateRigidShift(prev, cur, w, h, maxShiftPx = 6)
+        assertEquals(3f / w.toFloat(), res.dxNorm, 0.025f)
+        assertEquals(-2f / h.toFloat(), res.dyNorm, 0.025f)
+        assertTrue("Expected confident lock on textured frame, got ${res.confidence}", res.confidence >= 0.45f)
+
+        val blank = ByteArray(w * h) { 128.toByte() }
+        val blankRes = com.example.camera.LiveMaskTracker.estimateRigidShift(blank, blank, w, h, maxShiftPx = 6)
+        assertEquals(0f, blankRes.confidence, 0.001f)
+    }
+
+    @Test
+    fun `MatteDecontaminator removes bright sky spill on semi-transparent rim without altering opaque core`() {
+        val w = 16
+        val h = 16
+        val alpha = FloatArray(w * h) { i ->
+            val x = i % w
+            when {
+                x <= 6 -> 1.0f // Solid dark hair interior
+                x == 7 -> 0.40f // Semi-transparent wispy rim contaminated by bright sky
+                else -> 0.0f // Bright sky background
+            }
+        }
+        val pixels = IntArray(w * h) { i ->
+            val x = i % w
+            when {
+                x <= 6 -> (0xFF shl 24) or (28 shl 16) or (24 shl 8) or 22
+                x == 7 -> (0xFF shl 24) or (170 shl 16) or (190 shl 8) or 220 // sky spill
+                else -> (0xFF shl 24) or (225 shl 16) or (235 shl 8) or 248
+            }
+        }
+        com.example.camera.MatteDecontaminator.decontaminateRimPixels(pixels, alpha, w, h, strength = 0.72f)
+        val corePx = pixels[8 * w + 3]
+        assertEquals(28, (corePx ushr 16) and 0xFF)
+        assertEquals(24, (corePx ushr 8) and 0xFF)
+        assertEquals(22, corePx and 0xFF)
+
+        val rimPx = pixels[8 * w + 7]
+        val rimLuma = ((rimPx ushr 16) and 0xFF + (rimPx ushr 8) and 0xFF + (rimPx and 0xFF)) / 3
+        assertTrue("Expected bright sky spill reduced on hair rim ($rimLuma)", rimLuma < 145)
+    }
+
+    @Test
+    fun `MultiFaceMaskProtector locks both parent and child faces sharp with zero CoC`() {
+        val w = 64
+        val h = 48
+        val mask = FloatArray(w * h) { 0.15f }
+        val coc = FloatArray(w * h) { 0.90f }
+        val faces = listOf(
+            com.example.camera.NormalizedFaceRect(left = 0.18f, top = 0.18f, right = 0.44f, bottom = 0.56f), // Adult
+            com.example.camera.NormalizedFaceRect(left = 0.62f, top = 0.52f, right = 0.92f, bottom = 0.92f), // Child
+        )
+        com.example.camera.MultiFaceMaskProtector.reinforceNormalizedFaces(
+            mask = mask,
+            maskW = w,
+            maskH = h,
+            faces = faces,
+            minAlpha = 0.98f,
+            cocToZero = coc,
+        )
+        val adultIdx = (0.35f * h).toInt() * w + (0.31f * w).toInt()
+        val childIdx = (0.72f * h).toInt() * w + (0.77f * w).toInt()
+        val bgIdx = (0.10f * h).toInt() * w + (0.88f * w).toInt()
+
+        assertTrue("Adult face must stay inviolably sharp (${mask[adultIdx]})", mask[adultIdx] >= 0.98f)
+        assertEquals(0f, coc[adultIdx], 0.001f)
+        assertTrue("Child face must stay inviolably sharp (${mask[childIdx]})", mask[childIdx] >= 0.98f)
+        assertEquals(0f, coc[childIdx], 0.001f)
+        assertTrue("Background far from faces must stay blurred (${mask[bgIdx]}, ${coc[bgIdx]})", mask[bgIdx] <= 0.20f && coc[bgIdx] >= 0.85f)
+    }
+
+    @Test
+    fun `14 native libs match across CMakeLists and OpticaNativeEngine and build workflow`() {
+        val root = java.io.File(".").let { if (java.io.File(it, "app/src/main/cpp/CMakeLists.txt").exists()) it else java.io.File(it, "..") }
+        val cmake = java.io.File(root, "app/src/main/cpp/CMakeLists.txt").readText()
+        val cmakeLibs = Regex("""add_library\((optica_\w+)\s+SHARED""").findAll(cmake).map { it.groupValues[1] }.toList()
+        assertEquals(14, cmakeLibs.size)
+
+        val eng = java.io.File(root, "app/src/main/java/com/example/camera/OpticaNativeEngine.kt").readText()
+        val listMatch = Regex("""libraryNames\s*=\s*listOf\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).find(eng)!!
+        val ktLibs = Regex(""""(optica_\w+)"""").findAll(listMatch.groupValues[1]).map { it.groupValues[1] }.toList()
+        assertEquals(cmakeLibs, ktLibs)
+
+        val ymlFile = java.io.File(root, ".github/workflows/build.yml")
+        if (ymlFile.exists()) {
+            val yml = ymlFile.readText()
+            val blocks = Regex("""EXPECTED_LIBS=\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).findAll(yml).toList()
+            assertEquals(2, blocks.size)
+            for (blk in blocks) {
+                val yLibs = Regex(""""lib(optica_\w+)\.so"""").findAll(blk.groupValues[1]).map { it.groupValues[1] }.toList()
+                assertEquals(cmakeLibs, yLibs)
+            }
+        }
     }
 }

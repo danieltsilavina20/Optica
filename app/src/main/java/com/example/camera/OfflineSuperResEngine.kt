@@ -84,7 +84,7 @@ object SuperResPolicyEngine {
 
         // Portraits keep gentle natural skin restraint even when soft
         if (isPortrait || isBokeh) {
-            val run = isSuperResZoomBurst || z >= 2.2f || sharp < 0.34f
+            val run = isSuperResZoomBurst || z >= 1.8f || sharp < 0.42f
             if (!run) {
                 return SuperResDecision(
                     shouldRun = false,
@@ -94,9 +94,9 @@ object SuperResPolicyEngine {
                 )
             }
             val blend = when {
-                isSuperResZoomBurst || z >= 4.0f -> 0.44f
-                sharp < 0.24f -> 0.36f
-                else -> 0.26f
+                isSuperResZoomBurst || z >= 4.0f -> 0.52f
+                sharp < 0.24f -> 0.44f
+                else -> 0.32f
             }
             val upscale = if (isSuperResZoomBurst && sourceLongSide in 640..2399) {
                 min(2880, (sourceLongSide * 1.45f).roundToInt())
@@ -127,12 +127,12 @@ object SuperResPolicyEngine {
             )
         }
 
-        // Medium zoom (2.0x..3.9x) or noticeably soft/flat textures
-        if (z >= 2.0f || sharp < 0.30f || (isAiCam && sharp < 0.42f)) {
+        // Medium zoom (1.6x..3.9x) or noticeably soft/flat textures
+        if (z >= 1.6f || sharp < 0.38f || (isAiCam && sharp < 0.50f)) {
             val blend = when {
-                sharp < 0.20f -> 0.70f
-                z >= 2.5f -> 0.56f
-                else -> 0.44f
+                sharp < 0.22f -> 0.78f
+                z >= 2.5f -> 0.64f
+                else -> 0.50f
             }
             val upscale = if (sourceLongSide in 480..1999) {
                 min(2560, (sourceLongSide * 1.35f).roundToInt())
@@ -219,7 +219,7 @@ object SuperResPolicyEngine {
                 val sL = 0.299f * sr + 0.587f * sg + 0.114f * sb
                 val rawDelta = sL - bL
                 // Softly clamp extreme outlier ringing halos while keeping genuine crisp micro-texture
-                val clampedDelta = rawDelta.coerceIn(-28f, 28f) * effW
+                val clampedDelta = rawDelta.coerceIn(-42f, 42f) * effW
 
                 // Light chroma blend (18% of effW) cleans zoom-crop color mush without shifting hue
                 val chromaW = effW * 0.18f

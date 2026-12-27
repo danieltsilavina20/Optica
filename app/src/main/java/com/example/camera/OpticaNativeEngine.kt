@@ -3,7 +3,7 @@ package com.example.camera
 import android.graphics.Bitmap
 
 /**
- * JNI bridge to the 10 modular C++20 / ARM64 NEON computational photography libraries:
+ * JNI bridge to the 14 modular C++20 / ARM64 NEON computational photography libraries:
  * - liboptica_core.so    : NEON linear LUTs, parallel worker pool, guided filter
  * - liboptica_detail.so  : Edge-directed deconvolution & chromatic aberration suppression
  * - liboptica_bokeh.so   : Foreground-excluded optical CoC bokeh (zero halo / zero fog)
@@ -14,6 +14,10 @@ import android.graphics.Bitmap
  * - liboptica_lut3d.so   : 33x33x33 trilinear 3D LUT editorial photo effects
  * - liboptica_hdr.so     : Linear-light multi-frame ghost-rejected HDR+ fusion
  * - liboptica_denoise.so : Edge-preserving YCbCr chroma + shadow-gated luma denoise
+ * - liboptica_matte.so   : Chrominance-guided hair/ear matte polish & color decontamination
+ * - liboptica_psf.so     : 9-blade rounded aperture-disc CoC optical bokeh PSF engine
+ * - liboptica_hd.so      : 3-band Laplacian DSLR + Google Pixel HD mastering engine
+ * - liboptica_tracker.so : Sub-millisecond NEON rigid mask shift tracker for live bokeh
  *
  * Gracefully reports availability so JVM unit tests and non-NDK builds never crash.
  */
@@ -30,6 +34,10 @@ object OpticaNativeEngine {
         "optica_lut3d",
         "optica_hdr",
         "optica_denoise",
+        "optica_matte",
+        "optica_psf",
+        "optica_hd",
+        "optica_tracker",
     )
 
     val loadedLibs: List<String>
@@ -43,6 +51,10 @@ object OpticaNativeEngine {
     val isLut3dLoaded: Boolean
     val isHdrProLoaded: Boolean
     val isDenoiseLoaded: Boolean
+    val isMatteLoaded: Boolean
+    val isPsfLoaded: Boolean
+    val isHdLoaded: Boolean
+    val isTrackerLoaded: Boolean
 
     init {
         val loaded = mutableListOf<String>()
@@ -68,6 +80,10 @@ object OpticaNativeEngine {
         isLut3dLoaded = loaded.contains("optica_lut3d")
         isHdrProLoaded = loaded.contains("optica_hdr")
         isDenoiseLoaded = loaded.contains("optica_denoise")
+        isMatteLoaded = loaded.contains("optica_matte")
+        isPsfLoaded = loaded.contains("optica_psf")
+        isHdLoaded = loaded.contains("optica_hd")
+        isTrackerLoaded = loaded.contains("optica_tracker")
     }
 
     fun getCoreVersion(): Int = if (isCoreLoaded) {
@@ -639,10 +655,152 @@ object OpticaNativeEngine {
     private external fun nativeExecuteHdrProMergeWithMode(handle: Long, outBitmap: Bitmap, modeTier: Int): Boolean
     private external fun nativeReleaseHdrProSession(handle: Long)
 
+    fun getMatteVersion(): Int = if (isMatteLoaded) {
+        runCatching { nativeGetMatteVersion() }.getOrDefault(0)
+    } else 0
+
+    fun refineHairAndDecontaminate(
+        srcBitmap: Bitmap,
+        alphaBytes: ByteArray,
+        maskWidth: Int,
+        maskHeight: Int,
+        decontaminateStrength: Float = 0.62f,
+    ): Boolean {
+        if (!isMatteLoaded || srcBitmap.isRecycled || maskWidth < 8 || maskHeight < 8) return false
+        return runCatching {
+            nativeRefineHairAndDecontaminateBitmap(
+                srcBitmap,
+                alphaBytes,
+                maskWidth,
+                maskHeight,
+                decontaminateStrength,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun getPsfVersion(): Int = if (isPsfLoaded) {
+        runCatching { nativeGetPsfVersion() }.getOrDefault(0)
+    } else 0
+
+    fun renderAperturePsfBokeh(
+        bitmap: Bitmap,
+        alphaBytes: ByteArray,
+        cocBytes: ByteArray,
+        maskWidth: Int,
+        maskHeight: Int,
+        maxBlurRadiusPx: Float,
+        apertureFStop: Float,
+        highlightBoost: Float = 0.42f,
+    ): Boolean {
+        if (!isPsfLoaded || bitmap.isRecycled || maskWidth < 8 || maskHeight < 8) return false
+        return runCatching {
+            nativeRenderAperturePsfBokeh(
+                bitmap,
+                alphaBytes,
+                cocBytes,
+                maskWidth,
+                maskHeight,
+                maxBlurRadiusPx,
+                apertureFStop,
+                highlightBoost,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun getHdVersion(): Int = if (isHdLoaded) {
+        runCatching { nativeGetHdVersion() }.getOrDefault(0)
+    } else 0
+
+    fun applyHdMastering(
+        bitmap: Bitmap,
+        alphaBytes: ByteArray?,
+        maskWidth: Int,
+        maskHeight: Int,
+        protectBokehBackground: Boolean,
+        isPortrait: Boolean,
+        zoomRatio: Float,
+        strength: Float = 1.0f,
+    ): Boolean {
+        if (!isHdLoaded || bitmap.isRecycled) return false
+        return runCatching {
+            nativeApplyHdMasteringBitmap(
+                bitmap,
+                alphaBytes,
+                maskWidth,
+                maskHeight,
+                protectBokehBackground,
+                isPortrait,
+                zoomRatio,
+                strength,
+            )
+        }.getOrDefault(false)
+    }
+
+    fun getTrackerVersion(): Int = if (isTrackerLoaded) {
+        runCatching { nativeGetTrackerVersion() }.getOrDefault(0)
+    } else 0
+
+    fun estimateRigidMaskShift(
+        prevLuma: ByteArray,
+        curLuma: ByteArray,
+        width: Int,
+        height: Int,
+        maxShiftPx: Int,
+        outDxDyConf: FloatArray,
+    ): Boolean {
+        if (!isTrackerLoaded || outDxDyConf.size < 3) return false
+        return runCatching {
+            nativeEstimateRigidMaskShift(prevLuma, curLuma, width, height, maxShiftPx, outDxDyConf)
+        }.getOrDefault(false)
+    }
+
     private external fun nativeGetDenoiseVersion(): Int
     private external fun nativeApplyChromaLumaDenoise(
         bitmap: Bitmap,
         chromaStrength: Float,
         lumaStrength: Float,
+    ): Boolean
+
+    private external fun nativeGetMatteVersion(): Int
+    private external fun nativeRefineHairAndDecontaminateBitmap(
+        srcBitmap: Bitmap,
+        alphaBytes: ByteArray,
+        maskW: Int,
+        maskH: Int,
+        decontaminateStrength: Float,
+    ): Boolean
+
+    private external fun nativeGetPsfVersion(): Int
+    private external fun nativeRenderAperturePsfBokeh(
+        bitmap: Bitmap,
+        alphaBytes: ByteArray,
+        cocBytes: ByteArray,
+        maskW: Int,
+        maskH: Int,
+        maxBlurRadiusPx: Float,
+        apertureFStop: Float,
+        highlightBoost: Float,
+    ): Boolean
+
+    private external fun nativeGetHdVersion(): Int
+    private external fun nativeApplyHdMasteringBitmap(
+        bitmap: Bitmap,
+        alphaBytesOrNull: ByteArray?,
+        maskW: Int,
+        maskH: Int,
+        protectBokehBackground: Boolean,
+        isPortrait: Boolean,
+        zoomRatio: Float,
+        strength: Float,
+    ): Boolean
+
+    private external fun nativeGetTrackerVersion(): Int
+    private external fun nativeEstimateRigidMaskShift(
+        prevLuma: ByteArray,
+        curLuma: ByteArray,
+        width: Int,
+        height: Int,
+        maxShiftPx: Int,
+        outDxDyConf: FloatArray,
     ): Boolean
 }
