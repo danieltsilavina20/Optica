@@ -33,12 +33,44 @@ inline void sample_bilinear_rgba(
     float& out_g,
     float& out_b
 ) {
-    const int x0 = std::clamp(static_cast<int>(fx), 0, img_w - 1);
-    const int y0 = std::clamp(static_cast<int>(fy), 0, img_h - 1);
-    const uint8_t* p = base + y0 * stride + x0 * 4;
-    out_r = static_cast<float>(p[0]) / 255.0f;
-    out_g = static_cast<float>(p[1]) / 255.0f;
-    out_b = static_cast<float>(p[2]) / 255.0f;
+    const float cx = std::clamp(fx, 0.0f, static_cast<float>(img_w - 1));
+    const float cy = std::clamp(fy, 0.0f, static_cast<float>(img_h - 1));
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = std::min(x0 + 1, img_w - 1);
+    const int y1 = std::min(y0 + 1, img_h - 1);
+    const float tx = cx - static_cast<float>(x0);
+    const float ty = cy - static_cast<float>(y0);
+    const float w00 = (1.0f - tx) * (1.0f - ty);
+    const float w10 = tx * (1.0f - ty);
+    const float w01 = (1.0f - tx) * ty;
+    const float w11 = tx * ty;
+
+    const uint8_t* p00 = base + y0 * stride + x0 * 4;
+    const uint8_t* p10 = base + y0 * stride + x1 * 4;
+    const uint8_t* p01 = base + y1 * stride + x0 * 4;
+    const uint8_t* p11 = base + y1 * stride + x1 * 4;
+
+    out_r = (p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) / 255.0f;
+    out_g = (p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) / 255.0f;
+    out_b = (p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) / 255.0f;
+}
+
+inline float sample_bilinear_f(const std::vector<float>& buf, int w, int h, float fx, float fy) {
+    const float cx = std::clamp(fx, 0.0f, static_cast<float>(w - 1));
+    const float cy = std::clamp(fy, 0.0f, static_cast<float>(h - 1));
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = std::min(x0 + 1, w - 1);
+    const int y1 = std::min(y0 + 1, h - 1);
+    const float tx = cx - static_cast<float>(x0);
+    const float ty = cy - static_cast<float>(y0);
+    const float v00 = buf[y0 * w + x0];
+    const float v10 = buf[y0 * w + x1];
+    const float v01 = buf[y1 * w + x0];
+    const float v11 = buf[y1 * w + x1];
+    return (v00 * (1.0f - tx) + v10 * tx) * (1.0f - ty) +
+           (v01 * (1.0f - tx) + v11 * tx) * ty;
 }
 
 } // namespace
@@ -149,7 +181,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeRefineHairAndDecontaminateBitma
 #endif
 
     std::vector<float> alpha_gf(mcount);
-    optica_guided_filter(guide_l.data(), alpha_src.data(), alpha_gf.data(), mw, mh, 3, 1.8e-3f);
+    optica_guided_filter(guide_l.data(), alpha_src.data(), alpha_gf.data(), mw, mh, 2, 1.1e-3f);
 
     // Chrominance-aware bilateral refinement strictly on transition band + build interior fg/bg color fields
     std::vector<float> alpha_out(mcount);
@@ -190,9 +222,9 @@ Java_com_example_camera_OpticaNativeEngine_nativeRefineHairAndDecontaminateBitma
                 float fsum_r = 0.0f, fsum_g = 0.0f, fsum_b = 0.0f, fsum_w = 0.0f;
                 float bsum_r = 0.0f, bsum_g = 0.0f, bsum_b = 0.0f, bsum_w = 0.0f;
 
-                for (int dy = -2; dy <= 2; ++dy) {
+                for (int dy = -1; dy <= 1; ++dy) {
                     const int ny = std::clamp(y + dy, 0, mh - 1);
-                    for (int dx = -2; dx <= 2; ++dx) {
+                    for (int dx = -1; dx <= 1; ++dx) {
                         if (dx == 0 && dy == 0) continue;
                         const int nx = std::clamp(x + dx, 0, mw - 1);
                         const int nidx = ny * mw + nx;
@@ -252,36 +284,45 @@ Java_com_example_camera_OpticaNativeEngine_nativeRefineHairAndDecontaminateBitma
         optica::parallel_for(0, img_h, [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 uint8_t* row = base + y * stride;
-                const int my = std::clamp(static_cast<int>(y * inv_sy + 0.5f), 0, mh - 1);
-                const int mrow = my * mw;
+                const float fmy = static_cast<float>(y) * inv_sy;
                 for (int x = 0; x < img_w; ++x) {
-                    const int mx = std::clamp(static_cast<int>(x * inv_sx + 0.5f), 0, mw - 1);
-                    const int midx = mrow + mx;
-                    const float a = alpha_out[midx];
-                    // Strictly semi-transparent rim band (wispy hair, ears, shoulders)
-                    if (a <= 0.08f || a >= 0.86f || fg_w[midx] < 0.5f || bg_w[midx] < 0.5f) {
+                    const float fmx = static_cast<float>(x) * inv_sx;
+                    const float a = sample_bilinear_f(alpha_out, mw, mh, fmx, fmy);
+                    // Restrict decontamination strictly to mixed foreground edge [0.35..0.82]:
+                    // NEVER paint dark hair color outward onto bright sky pixels outside the subject!
+                    if (a < 0.35f || a > 0.82f) {
                         continue;
                     }
+                    const float fw = sample_bilinear_f(fg_w, mw, mh, fmx, fmy);
+                    const float bw = sample_bilinear_f(bg_w, mw, mh, fmx, fmy);
+                    if (fw < 0.45f || bw < 0.45f) {
+                        continue;
+                    }
+                    const float fr = sample_bilinear_f(fg_r, mw, mh, fmx, fmy);
+                    const float fg = sample_bilinear_f(fg_g, mw, mh, fmx, fmy);
+                    const float fb = sample_bilinear_f(fg_b, mw, mh, fmx, fmy);
+                    const float br = sample_bilinear_f(bg_r, mw, mh, fmx, fmy);
+                    const float bg = sample_bilinear_f(bg_g, mw, mh, fmx, fmy);
+                    const float bb = sample_bilinear_f(bg_b, mw, mh, fmx, fmy);
+
                     uint8_t* p = row + x * 4;
                     const float cr = static_cast<float>(p[0]) / 255.0f;
                     const float cg = static_cast<float>(p[1]) / 255.0f;
                     const float cb = static_cast<float>(p[2]) / 255.0f;
 
-                    // Measure spill toward nearby background color relative to foreground color
-                    const float bg_l = 0.2126f * bg_r[midx] + 0.7152f * bg_g[midx] + 0.0722f * bg_b[midx];
-                    const float fg_l = 0.2126f * fg_r[midx] + 0.7152f * fg_g[midx] + 0.0722f * fg_b[midx];
+                    const float bg_l = 0.2126f * br + 0.7152f * bg + 0.0722f * bb;
+                    const float fg_l = 0.2126f * fr + 0.7152f * fg + 0.0722f * fb;
                     const float cur_l = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
 
-                    // Strongest spill occurs when bright sky/wall contaminates dark hair wisps
-                    const float spill = (bg_l > fg_l + 0.10f)
+                    const float spill = (bg_l > fg_l + 0.12f)
                         ? optica::clamp01((cur_l - fg_l) / std::max(0.08f, bg_l - fg_l))
                         : 0.0f;
-                    const float rim = 1.0f - optica::smoothstep(0.55f, 0.86f, a);
-                    const float mix_t = std::clamp(d_str * rim * (0.35f + 0.65f * spill), 0.0f, 0.72f);
+                    const float rim = 1.0f - optica::smoothstep(0.55f, 0.82f, a);
+                    const float mix_t = std::clamp(d_str * rim * (0.30f + 0.70f * spill), 0.0f, 0.65f);
 
-                    const float nr = cr * (1.0f - mix_t) + fg_r[midx] * mix_t;
-                    const float ng = cg * (1.0f - mix_t) + fg_g[midx] * mix_t;
-                    const float nb = cb * (1.0f - mix_t) + fg_b[midx] * mix_t;
+                    const float nr = cr * (1.0f - mix_t) + fr * mix_t;
+                    const float ng = cg * (1.0f - mix_t) + fg * mix_t;
+                    const float nb = cb * (1.0f - mix_t) + fb * mix_t;
 
                     p[0] = optica::clamp_u8(static_cast<int>(std::lround(nr * 255.0f)));
                     p[1] = optica::clamp_u8(static_cast<int>(std::lround(ng * 255.0f)));

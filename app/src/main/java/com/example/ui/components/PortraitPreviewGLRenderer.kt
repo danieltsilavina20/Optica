@@ -70,6 +70,7 @@ class PortraitPreviewGLRenderer(
     private var bgCleanFbo: FboTarget? = null
     private var kawaseDown1Fbo: FboTarget? = null
     private var kawaseDown2Fbo: FboTarget? = null
+    private var kawaseDown3Fbo: FboTarget? = null
     private var kawaseUp1Fbo: FboTarget? = null
     private var kawaseUp2Fbo: FboTarget? = null
 
@@ -653,12 +654,15 @@ class PortraitPreviewGLRenderer(
         val kh1 = (bh / 2).coerceAtLeast(80)
         val kw2 = (kw1 / 2).coerceAtLeast(40)
         val kh2 = (kh1 / 2).coerceAtLeast(40)
+        val kw3 = (kw2 / 2).coerceAtLeast(24)
+        val kh3 = (kh2 / 2).coerceAtLeast(24)
 
         baseFbo = createFbo(bw, bh)
         maskSnapFbo = createFbo(bw, bh)
         bgCleanFbo = createFbo(bw, bh)
         kawaseDown1Fbo = createFbo(kw1, kh1)
         kawaseDown2Fbo = createFbo(kw2, kh2)
+        kawaseDown3Fbo = createFbo(kw3, kh3)
         kawaseUp1Fbo = createFbo(kw1, kh1)
         kawaseUp2Fbo = createFbo(bw, bh)
     }
@@ -700,6 +704,7 @@ class PortraitPreviewGLRenderer(
         deleteFbo(bgCleanFbo)
         deleteFbo(kawaseDown1Fbo)
         deleteFbo(kawaseDown2Fbo)
+        deleteFbo(kawaseDown3Fbo)
         deleteFbo(kawaseUp1Fbo)
         deleteFbo(kawaseUp2Fbo)
         baseFbo = null
@@ -707,6 +712,7 @@ class PortraitPreviewGLRenderer(
         bgCleanFbo = null
         kawaseDown1Fbo = null
         kawaseDown2Fbo = null
+        kawaseDown3Fbo = null
         kawaseUp1Fbo = null
         kawaseUp2Fbo = null
     }
@@ -717,21 +723,10 @@ class PortraitPreviewGLRenderer(
         val nx = frame.focusNormX.coerceIn(0.08f, 0.92f)
         val ny = frame.focusNormY.coerceIn(0.08f, 0.92f)
         lastAfFocusedState = frame.afFocused
-        // Strictly bounded, high-confidence latency shift in top-down analysis UV space
-        // so background parallax can never drag the sharp silhouette off the real subject.
-        val ageMs = if (frame.capturedAtMs > 0L) {
-            (System.currentTimeMillis() - frame.capturedAtMs).coerceIn(0L, 120L)
-        } else {
-            0L
-        }
-        val (clampedSx, clampedSy) = computeBoundedMaskShift(
-            shiftNormX = frame.shiftNormX,
-            shiftNormY = frame.shiftNormY,
-            confidence = frame.shiftConfidence,
-            ageMs = ageMs,
-        )
-        maskShiftNormX = clampedSx
-        maskShiftNormY = clampedSy
+        // Rely strictly on the fast 25-30 Hz live mask + GPU edge-guided snap on T_n;
+        // zero global rigid shift prevents background parallax from dragging the silhouette off-subject.
+        maskShiftNormX = 0f
+        maskShiftNormY = 0f
 
         targetPresence = frame.presenceAlpha.coerceIn(0f, 1f)
         targetFocusGain = if (frame.afFocused) 1.0f else 0.72f
@@ -853,12 +848,13 @@ class PortraitPreviewGLRenderer(
             val bgClean = bgCleanFbo
             val kDown1 = kawaseDown1Fbo
             val kDown2 = kawaseDown2Fbo
+            val kDown3 = kawaseDown3Fbo
             val kUp1 = kawaseUp1Fbo
             val kUp2 = kawaseUp2Fbo
 
             val canRenderFullBokeh = bokehProgramsReady &&
                 base != null && mSnap != null && bgClean != null &&
-                kDown1 != null && kDown2 != null && kUp1 != null && kUp2 != null
+                kDown1 != null && kDown2 != null && kDown3 != null && kUp1 != null && kUp2 != null
 
             if (canRenderFullBokeh) {
                 // Pass 0: Live T_n frame upright + CenterCrop into 1/2 res baseFbo
@@ -950,8 +946,24 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1f(downUOffsetLoc, down2Offset)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Dual-Kawase Upsample 1: 1/8 -> 1/4 res (strictly < 3.6 so Pass 3a always runs the tent filter)
-                val up1Offset = ((1.25f + curved * 2.0f) * focusDofScale).coerceAtMost(3.4f)
+                // Dual-Kawase Downsample 3: 1/8 -> 1/16 res (fills wide subject interiors with pure background)
+                val down3Offset = (1.50f + curved * 2.10f) * focusDofScale
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kDown3!!.fboId)
+                GLES20.glViewport(0, 0, kDown3.width, kDown3.height)
+                GLES20.glUseProgram(kawaseDownProgram)
+                bindQuad(downPosLoc, downTexLoc)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown2.texId)
+                GLES20.glUniform1i(downUTexLoc, 0)
+                GLES20.glUniform2f(
+                    downUHalfPixelLoc,
+                    0.5f / kDown2.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown2.height.coerceAtLeast(1).toFloat(),
+                )
+                GLES20.glUniform1f(downUOffsetLoc, down3Offset)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+                // Pass 3a: Normalized pull-push pure-background fill (1/4 res, alpha = 1.0, zero subject bleed)
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp1!!.fboId)
                 GLES20.glViewport(0, 0, kUp1.width, kUp1.height)
                 GLES20.glUseProgram(kawaseUpProgram)
@@ -960,18 +972,18 @@ class PortraitPreviewGLRenderer(
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown2.texId)
                 GLES20.glUniform1i(upUTexLoc, 0)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown1.texId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown3.texId)
                 GLES20.glUniform1i(upUBgFallbackTexLoc, 1)
                 GLES20.glUniform2f(
                     upUHalfPixelLoc,
-                    0.5f / kDown2.width.coerceAtLeast(1).toFloat(),
-                    0.5f / kDown2.height.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown1.width.coerceAtLeast(1).toFloat(),
+                    0.5f / kDown1.height.coerceAtLeast(1).toFloat(),
                 )
-                GLES20.glUniform1f(upUOffsetLoc, up1Offset)
-                GLES20.glUniform1f(upUBloomGainLoc, 0.55f + curved * 0.45f)
+                GLES20.glUniform1f(upUOffsetLoc, 1.0f)
+                GLES20.glUniform1f(upUBloomGainLoc, 0.0f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Pass 3b: Fast 28-tap Golden-Angle Optical Aperture Disc bokeh (strictly >= 3.8)
+                // Pass 3b: Fast 28-tap Golden-Angle Optical Aperture Disc bokeh strictly over pure background
                 val discRadiusPx = ((4.0f + curved * 11.8f) * focusDofScale).coerceIn(3.8f, 15.8f)
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp2!!.fboId)
                 GLES20.glViewport(0, 0, kUp2.width, kUp2.height)
@@ -992,7 +1004,7 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1f(upUBloomGainLoc, 1.35f + curved * 1.15f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-                // Final full-res composite onto SurfaceTexture / TextureView
+                // Final full-res composite onto SurfaceTexture / TextureView (Exact Linear-Light Porter-Duff Over)
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
                 GLES20.glViewport(0, 0, viewWidth, viewHeight)
                 GLES20.glUseProgram(compositeProgram)
@@ -1003,7 +1015,7 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform1i(compCameraTexLoc, 0)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kDown1.texId)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, kUp1.texId)
                 GLES20.glUniform1i(compNearBlurTexLoc, 1)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
@@ -1023,8 +1035,8 @@ class PortraitPreviewGLRenderer(
                 GLES20.glUniform2f(compFocusGlLoc, animFocusNormX, 1f - animFocusNormY)
                 GLES20.glUniform1f(compViewAspectLoc, viewAspect.coerceIn(0.35f, 2.5f))
                 GLES20.glUniform1f(compBgFloorLoc, activeLens.bgFloor)
-                GLES20.glUniform1f(compEdgeSoftLoLoc, (activeLens.edgeFeatherLo - 0.02f).coerceIn(0.03f, 0.12f))
-                GLES20.glUniform1f(compEdgeSoftHiLoc, (activeLens.edgeFeatherHi).coerceIn(0.84f, 0.94f))
+                GLES20.glUniform1f(compEdgeSoftLoLoc, (0.24f + (activeLens.edgeFeatherLo - 0.08f) * 0.2f).coerceIn(0.22f, 0.30f))
+                GLES20.glUniform1f(compEdgeSoftHiLoc, (0.72f + (activeLens.edgeFeatherHi - 0.88f) * 0.2f).coerceIn(0.68f, 0.76f))
                 GLES20.glUniform1f(compVignetteAmtLoc, apertureVignette)
                 val effectiveRackBlur = if (animRackBlur > 0.01f) animRackBlur.coerceIn(0f, 1f) else 0f
                 val rackTexel = 1.0f / minOf(viewWidth, viewHeight).coerceAtLeast(1).toFloat()
@@ -1316,13 +1328,13 @@ class PortraitPreviewGLRenderer(
                 float sumD = m0.g * 2.2;
                 float sumW = 2.2;
 
-                vec2 s1 = uTexelStep * 1.5;
-                vec2 s2 = uTexelStep * 3.0;
+                vec2 s1 = uTexelStep * 1.2;
+                vec2 s2 = uTexelStep * 2.4;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     float d1 = colorEdgeDist2(texture(uBaseTex, uv1).rgb, c0);
-                    float w1 = exp(-d1 * 48.0) * 1.0;
+                    float w1 = exp(-d1 * 64.0) * 1.0;
                     vec2 m1 = texture(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1330,19 +1342,19 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     float d2 = colorEdgeDist2(texture(uBaseTex, uv2).rgb, c0);
-                    float w2 = exp(-d2 * 48.0) * 0.52;
+                    float w2 = exp(-d2 * 64.0) * 0.45;
                     vec2 m2 = texture(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.0;
+                vec2 sd = uTexelStep * 1.7;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     float dd = colorEdgeDist2(texture(uBaseTex, uvd).rgb, c0);
-                    float wd = exp(-dd * 48.0) * 0.72;
+                    float wd = exp(-dd * 64.0) * 0.65;
                     vec2 md = texture(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1350,7 +1362,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.72);
+                vec2 outMask = mix(m0, avgMask, 0.78);
                 fragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1370,9 +1382,14 @@ class PortraitPreviewGLRenderer(
                     fragColor = vec4(rgb, 1.0);
                     return;
                 }
-                // Premultiplied soft background encoding with wide feather (no contour blotch)
-                float fg = texture(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.08, 0.78, fg);
+                // Strict conservative foreground exclusion (1-texel erosion): 0% subject color enters blur
+                float fg0 = texture(uMaskSnapTex, vUv).r;
+                float fgL = texture(uMaskSnapTex, clamp(vUv - vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+                float fgR = texture(uMaskSnapTex, clamp(vUv + vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+                float fgU = texture(uMaskSnapTex, clamp(vUv + vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+                float fgD = texture(uMaskSnapTex, clamp(vUv - vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+                float fgMax = max(fg0, max(max(fgL, fgR), max(fgU, fgD)));
+                float bgW = 1.0 - smoothstep(0.02, 0.22, fgMax);
                 fragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1408,23 +1425,18 @@ class PortraitPreviewGLRenderer(
             out vec4 fragColor;
 
             void main() {
-                // Dual-mode pass: fast 9-tap tent when uOffset < 3.6 (Pass 3a),
-                // crisp 28-tap Golden-Angle optical aperture disc on Pass 3b (uOffset >= 3.6).
+                // Pass 3a (uOffset < 3.6): Normalized pull-push fill from kDown2 (uTex) over kDown3 (uBgFallbackTex)
+                // Produces 100% pure filled background (alpha = 1.0) with ZERO subject color leakage.
                 if (uOffset < 3.6) {
-                    vec2 hp = uHalfPixel * uOffset;
-                    vec4 sum = texture(uTex, clamp(vUv + vec2(-hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-                    sum += texture(uTex, clamp(vUv + vec2(-hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture(uTex, clamp(vUv + vec2(0.0, hp.y * 2.0), vec2(0.001), vec2(0.999)));
-                    sum += texture(uTex, clamp(vUv + vec2(hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture(uTex, clamp(vUv + vec2(hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-                    sum += texture(uTex, clamp(vUv + vec2(hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture(uTex, clamp(vUv + vec2(0.0, -hp.y * 2.0), vec2(0.001), vec2(0.999)));
-                    sum += texture(uTex, clamp(vUv + vec2(-hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture(uTex, clamp(vUv, vec2(0.001), vec2(0.999))) * 2.0;
-                    fragColor = sum / 14.0;
+                    vec4 p2 = texture(uTex, vUv);
+                    vec4 p3 = texture(uBgFallbackTex, vUv);
+                    vec3 c3 = (p3.a > 0.004) ? clamp(p3.rgb / p3.a, 0.0, 1.0) : vec3(0.5);
+                    vec3 fill = (p2.a > 0.015) ? mix(c3, clamp(p2.rgb / p2.a, 0.0, 1.0), smoothstep(0.015, 0.35, p2.a)) : c3;
+                    fragColor = vec4(fill, 1.0);
                     return;
                 }
 
+                // Pass 3b (uOffset >= 3.6): 28-tap Golden-Angle optical disc strictly over pure background
                 vec2 rad = uHalfPixel * uOffset;
                 vec3 sumLin = vec3(0.0);
                 float sumW = 0.0;
@@ -1435,14 +1447,14 @@ class PortraitPreviewGLRenderer(
                     float theta = fi * GOLDEN_ANGLE;
                     vec2 suv = clamp(vUv + vec2(cos(theta), sin(theta)) * rNorm * rad, vec2(0.001), vec2(0.999));
                     vec4 bgP = texture(uBgFallbackTex, suv);
-                    vec4 fbP = texture(uTex, suv);
-                    vec3 fbRgb = (fbP.a > 0.02) ? clamp(fbP.rgb / fbP.a, 0.0, 1.0) : bgP.rgb;
-                    vec3 rawRgb = mix(fbRgb, clamp(bgP.rgb / max(bgP.a, 0.05), 0.0, 1.0), smoothstep(0.18, 0.72, bgP.a));
-                    vec3 lin = rawRgb * rawRgb;
+                    vec3 filledBg = texture(uTex, suv).rgb;
+                    // Use unoccluded raw background strictly when bgP.a >= 0.90 (0% foreground bleed!)
+                    vec3 pureRgb = (bgP.a >= 0.90) ? clamp(bgP.rgb / bgP.a, 0.0, 1.0) : filledBg;
+                    vec3 lin = pureRgb * pureRgb;
                     float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                    float hi = max(lum - 0.44, 0.0);
-                    float spec = (hi > 0.0) ? (1.0 + hi * uBloomGain * (0.45 + 0.55 * smoothstep(0.25, 0.85, bgP.a))) : 1.0;
-                    float rimW = 0.82 + 0.38 * smoothstep(0.58, 0.96, rNorm);
+                    float hi = max(lum - 0.52, 0.0);
+                    float spec = (hi > 0.0 && bgP.a >= 0.90) ? (1.0 + hi * uBloomGain) : 1.0;
+                    float rimW = 0.92 + 0.16 * smoothstep(0.60, 0.94, rNorm);
                     sumLin += lin * (rimW * spec);
                     sumW += rimW;
                 }
@@ -1510,34 +1522,25 @@ class PortraitPreviewGLRenderer(
                     baseOut = sharp;
                 } else {
                     vec2 maskSnap = texture(uMaskSnapTex, vScreenUv).rg;
-                    float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
+                    // 1. Progressive optical blur strictly inside the pure background plane (no foreground bleed)
                     float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
-                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
-                    float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
+                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.90 + planeDist * 0.14, 0.0, 1.0);
+                    float bgCoc = clamp(smoothstep(0.04, 0.92, depthRamp) * uLiveStrength, 0.0, 1.0);
 
-                    // Smooth un-premultiplication avoids dark/sharp contour rings
-                    vec4 farP = texture(uFarBlurTex, vScreenUv);
-                    vec4 nearP = texture(uNearBlurTex, vScreenUv);
-                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.04), 0.0, 1.0);
-                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.02, 0.18, farP.a));
-                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.04), 0.0, 1.0);
-                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.02, 0.18, nearP.a));
-
-                    // Blend in linear light with restrained optical highlight lift
+                    vec3 nearRgb = texture(uNearBlurTex, vScreenUv).rgb;
+                    vec3 farRgb = texture(uFarBlurTex, vScreenUv).rgb;
                     vec3 linSharp = sharp * sharp;
                     vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farRgb * farRgb;
-                    float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                    if (farLum > 0.60) {
-                        linFar *= (1.0 + (farLum - 0.60) * (0.12 * uLiveStrength));
-                    }
 
-                    float nearT = smoothstep(0.01, 0.26, coc);
-                    float farT = smoothstep(0.16, 0.78, coc);
-                    vec3 stage1 = mix(linSharp, linNear, nearT);
-                    vec3 outLin = mix(stage1, linFar, farT);
+                    vec3 bgBase = (bgCoc < 0.26) ? mix(linSharp, linNear, smoothstep(0.03, 0.26, bgCoc)) : linNear;
+                    vec3 pureBgLin = mix(bgBase, linFar, smoothstep(0.16, 0.80, bgCoc));
+                    vec3 fadedBgLin = mix(linSharp, pureBgLin, uPresenceAlpha);
 
-                    // Uniform subtle Summilux optical vignette (no abrupt seam at CoC threshold)
+                    // 2. Exact Linear-Light Porter-Duff Over: zero double-edge halo band
+                    float fgMatte = smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
+                    vec3 outLin = mix(fadedBgLin, linSharp, fgMatte);
+
                     vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
                     float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
                     outLin *= vig;
@@ -1545,10 +1548,9 @@ class PortraitPreviewGLRenderer(
                     baseOut = sqrt(clamp(outLin, 0.0, 1.0));
                 }
 
-                // Silky Dual-Kawase optical breath ONLY during brief explicit tap focus change (ZERO sparse spiral streaks!)
+                // Brief silky optical focus breath strictly on explicit tap focus change
                 if (uRackBlurMix > 0.01) {
-                    vec4 softP = texture(uNearBlurTex, vScreenUv);
-                    vec3 softRgb = (softP.a > 0.08) ? clamp(softP.rgb / softP.a, 0.0, 1.0) : sharp;
+                    vec3 softRgb = texture(uNearBlurTex, vScreenUv).rgb;
                     baseOut = mix(baseOut, softRgb, smoothstep(0.0, 0.85, uRackBlurMix) * 0.45);
                 }
                 fragColor = vec4(baseOut, 1.0);
@@ -1633,13 +1635,13 @@ class PortraitPreviewGLRenderer(
                 float sumD = m0.g * 2.2;
                 float sumW = 2.2;
 
-                vec2 s1 = uTexelStep * 1.5;
-                vec2 s2 = uTexelStep * 3.0;
+                vec2 s1 = uTexelStep * 1.2;
+                vec2 s2 = uTexelStep * 2.4;
                 for (int i = 0; i < 4; i++) {
                     vec2 dir = (i == 0) ? vec2(1.0, 0.0) : (i == 1) ? vec2(-1.0, 0.0) : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
                     vec2 uv1 = clamp(vUv + dir * s1, vec2(0.001), vec2(0.999));
                     float d1 = colorEdgeDist2(texture2D(uBaseTex, uv1).rgb, c0);
-                    float w1 = exp(-d1 * 48.0) * 1.0;
+                    float w1 = exp(-d1 * 64.0) * 1.0;
                     vec2 m1 = texture2D(uMaskTex, toMaskUv(uv1)).rg;
                     sumA += m1.r * w1;
                     sumD += m1.g * w1;
@@ -1647,19 +1649,19 @@ class PortraitPreviewGLRenderer(
 
                     vec2 uv2 = clamp(vUv + dir * s2, vec2(0.001), vec2(0.999));
                     float d2 = colorEdgeDist2(texture2D(uBaseTex, uv2).rgb, c0);
-                    float w2 = exp(-d2 * 48.0) * 0.52;
+                    float w2 = exp(-d2 * 64.0) * 0.45;
                     vec2 m2 = texture2D(uMaskTex, toMaskUv(uv2)).rg;
                     sumA += m2.r * w2;
                     sumD += m2.g * w2;
                     sumW += w2;
                 }
 
-                vec2 sd = uTexelStep * 2.0;
+                vec2 sd = uTexelStep * 1.7;
                 for (int j = 0; j < 4; j++) {
                     vec2 ddir = (j == 0) ? vec2(1.0, 1.0) : (j == 1) ? vec2(-1.0, 1.0) : (j == 2) ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
                     vec2 uvd = clamp(vUv + ddir * sd, vec2(0.001), vec2(0.999));
                     float dd = colorEdgeDist2(texture2D(uBaseTex, uvd).rgb, c0);
-                    float wd = exp(-dd * 48.0) * 0.72;
+                    float wd = exp(-dd * 64.0) * 0.65;
                     vec2 md = texture2D(uMaskTex, toMaskUv(uvd)).rg;
                     sumA += md.r * wd;
                     sumD += md.g * wd;
@@ -1667,7 +1669,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 vec2 avgMask = vec2(clamp(sumA / sumW, 0.0, 1.0), clamp(sumD / sumW, 0.0, 1.0));
-                vec2 outMask = mix(m0, avgMask, 0.72);
+                vec2 outMask = mix(m0, avgMask, 0.78);
                 gl_FragColor = vec4(clamp(outMask.r, 0.0, 1.0), clamp(outMask.g, 0.0, 1.0), 0.0, 1.0);
             }
         """
@@ -1686,8 +1688,13 @@ class PortraitPreviewGLRenderer(
                     gl_FragColor = vec4(rgb, 1.0);
                     return;
                 }
-                float fg = texture2D(uMaskSnapTex, vUv).r;
-                float bgW = 1.0 - smoothstep(0.08, 0.78, fg);
+                float fg0 = texture2D(uMaskSnapTex, vUv).r;
+                float fgL = texture2D(uMaskSnapTex, clamp(vUv - vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+                float fgR = texture2D(uMaskSnapTex, clamp(vUv + vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+                float fgU = texture2D(uMaskSnapTex, clamp(vUv + vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+                float fgD = texture2D(uMaskSnapTex, clamp(vUv - vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+                float fgMax = max(fg0, max(max(fgL, fgR), max(fgU, fgD)));
+                float bgW = 1.0 - smoothstep(0.02, 0.22, fgMax);
                 gl_FragColor = vec4(rgb * bgW, bgW);
             }
         """
@@ -1721,17 +1728,11 @@ class PortraitPreviewGLRenderer(
 
             void main() {
                 if (uOffset < 3.6) {
-                    vec2 hp = uHalfPixel * uOffset;
-                    vec4 sum = texture2D(uTex, clamp(vUv + vec2(-hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-                    sum += texture2D(uTex, clamp(vUv + vec2(-hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture2D(uTex, clamp(vUv + vec2(0.0, hp.y * 2.0), vec2(0.001), vec2(0.999)));
-                    sum += texture2D(uTex, clamp(vUv + vec2(hp.x, hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture2D(uTex, clamp(vUv + vec2(hp.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-                    sum += texture2D(uTex, clamp(vUv + vec2(hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture2D(uTex, clamp(vUv + vec2(0.0, -hp.y * 2.0), vec2(0.001), vec2(0.999)));
-                    sum += texture2D(uTex, clamp(vUv + vec2(-hp.x, -hp.y), vec2(0.001), vec2(0.999))) * 2.0;
-                    sum += texture2D(uTex, clamp(vUv, vec2(0.001), vec2(0.999))) * 2.0;
-                    gl_FragColor = sum / 14.0;
+                    vec4 p2 = texture2D(uTex, vUv);
+                    vec4 p3 = texture2D(uBgFallbackTex, vUv);
+                    vec3 c3 = (p3.a > 0.004) ? clamp(p3.rgb / p3.a, 0.0, 1.0) : vec3(0.5);
+                    vec3 fill = (p2.a > 0.015) ? mix(c3, clamp(p2.rgb / p2.a, 0.0, 1.0), smoothstep(0.015, 0.35, p2.a)) : c3;
+                    gl_FragColor = vec4(fill, 1.0);
                     return;
                 }
 
@@ -1745,14 +1746,13 @@ class PortraitPreviewGLRenderer(
                     float theta = fi * GOLDEN_ANGLE;
                     vec2 suv = clamp(vUv + vec2(cos(theta), sin(theta)) * rNorm * rad, vec2(0.001), vec2(0.999));
                     vec4 bgP = texture2D(uBgFallbackTex, suv);
-                    vec4 fbP = texture2D(uTex, suv);
-                    vec3 fbRgb = (fbP.a > 0.02) ? clamp(fbP.rgb / fbP.a, 0.0, 1.0) : bgP.rgb;
-                    vec3 rawRgb = mix(fbRgb, clamp(bgP.rgb / max(bgP.a, 0.05), 0.0, 1.0), smoothstep(0.18, 0.72, bgP.a));
-                    vec3 lin = rawRgb * rawRgb;
+                    vec3 filledBg = texture2D(uTex, suv).rgb;
+                    vec3 pureRgb = (bgP.a >= 0.90) ? clamp(bgP.rgb / bgP.a, 0.0, 1.0) : filledBg;
+                    vec3 lin = pureRgb * pureRgb;
                     float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-                    float hi = max(lum - 0.44, 0.0);
-                    float spec = (hi > 0.0) ? (1.0 + hi * uBloomGain * (0.45 + 0.55 * smoothstep(0.25, 0.85, bgP.a))) : 1.0;
-                    float rimW = 0.82 + 0.38 * smoothstep(0.58, 0.96, rNorm);
+                    float hi = max(lum - 0.52, 0.0);
+                    float spec = (hi > 0.0 && bgP.a >= 0.90) ? (1.0 + hi * uBloomGain) : 1.0;
+                    float rimW = 0.92 + 0.16 * smoothstep(0.60, 0.94, rNorm);
                     sumLin += lin * (rimW * spec);
                     sumW += rimW;
                 }
@@ -1818,30 +1818,22 @@ class PortraitPreviewGLRenderer(
                     baseOut = sharp;
                 } else {
                     vec2 maskSnap = texture2D(uMaskSnapTex, vScreenUv).rg;
-                    float bgMix = 1.0 - smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
                     float planeDist = smoothstep(0.0, 0.62, length((vScreenUv - uFocusGl) * vec2(uViewAspect * 0.65, 0.82)));
-                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.88 + planeDist * 0.16, 0.0, 1.0);
-                    float coc = clamp(bgMix * smoothstep(0.02, 0.94, depthRamp) * uPresenceAlpha * uLiveStrength, 0.0, 1.0);
+                    float depthRamp = clamp(max(maskSnap.g, uBgFloor) * 0.90 + planeDist * 0.14, 0.0, 1.0);
+                    float bgCoc = clamp(smoothstep(0.04, 0.92, depthRamp) * uLiveStrength, 0.0, 1.0);
 
-                    vec4 farP = texture2D(uFarBlurTex, vScreenUv);
-                    vec4 nearP = texture2D(uNearBlurTex, vScreenUv);
-                    vec3 farRaw = clamp(farP.rgb / max(farP.a, 0.04), 0.0, 1.0);
-                    vec3 farRgb = mix(sharp, farRaw, smoothstep(0.02, 0.18, farP.a));
-                    vec3 nearRaw = clamp(nearP.rgb / max(nearP.a, 0.04), 0.0, 1.0);
-                    vec3 nearRgb = mix(farRgb, nearRaw, smoothstep(0.02, 0.18, nearP.a));
-
+                    vec3 nearRgb = texture2D(uNearBlurTex, vScreenUv).rgb;
+                    vec3 farRgb = texture2D(uFarBlurTex, vScreenUv).rgb;
                     vec3 linSharp = sharp * sharp;
                     vec3 linNear = nearRgb * nearRgb;
                     vec3 linFar = farRgb * farRgb;
-                    float farLum = dot(linFar, vec3(0.2126, 0.7152, 0.0722));
-                    if (farLum > 0.60) {
-                        linFar *= (1.0 + (farLum - 0.60) * (0.12 * uLiveStrength));
-                    }
 
-                    float nearT = smoothstep(0.01, 0.26, coc);
-                    float farT = smoothstep(0.16, 0.78, coc);
-                    vec3 stage1 = mix(linSharp, linNear, nearT);
-                    vec3 outLin = mix(stage1, linFar, farT);
+                    vec3 bgBase = (bgCoc < 0.26) ? mix(linSharp, linNear, smoothstep(0.03, 0.26, bgCoc)) : linNear;
+                    vec3 pureBgLin = mix(bgBase, linFar, smoothstep(0.16, 0.80, bgCoc));
+                    vec3 fadedBgLin = mix(linSharp, pureBgLin, uPresenceAlpha);
+
+                    float fgMatte = smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);
+                    vec3 outLin = mix(fadedBgLin, linSharp, fgMatte);
 
                     vec2 vCenter = (vScreenUv - vec2(0.5)) * 2.0;
                     float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.16);
@@ -1851,8 +1843,7 @@ class PortraitPreviewGLRenderer(
                 }
 
                 if (uRackBlurMix > 0.01) {
-                    vec4 softP = texture2D(uNearBlurTex, vScreenUv);
-                    vec3 softRgb = (softP.a > 0.08) ? clamp(softP.rgb / softP.a, 0.0, 1.0) : sharp;
+                    vec3 softRgb = texture2D(uNearBlurTex, vScreenUv).rgb;
                     baseOut = mix(baseOut, softRgb, smoothstep(0.0, 0.85, uRackBlurMix) * 0.45);
                 }
                 gl_FragColor = vec4(baseOut, 1.0);

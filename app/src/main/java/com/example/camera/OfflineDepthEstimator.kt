@@ -480,19 +480,54 @@ object DepthPlaneFusionEngine {
                 outA *= (1f - farLeakT)
             }
 
-            // Re-harmonize CoC with refined alpha (protected foreground/hair edges keep CoC = 0,
-            // while background pixels inside the boundary halo rim keep smooth natural blur falloff!)
-            val fgSuppress = 1f - smoothStep(0.32f, 0.90f, outA)
-            val rimFloor = if (inBoundaryHaloRim && a < 0.25f) 0.28f else 0f
-            val effectiveCocBase = maxOf(rawCoc, rimFloor)
-            val finalCoc = (effectiveCocBase * maxOf(fgSuppress, if (delta < -releaseFloor && core < 0.45f) 0.55f else 0f)).coerceIn(0f, 1f)
+            // Re-harmonize CoC cleanly with refined alpha (no hardcoded rimFloor hack)
+            val fgSuppress = 1f - smoothStep(0.32f, 0.88f, outA)
+            val finalCoc = (rawCoc * maxOf(fgSuppress, if (delta < -releaseFloor && core < 0.45f) 0.55f else 0f)).coerceIn(0f, 1f)
 
             refinedAlpha[i] = outA.coerceIn(0f, 1f)
             physicalCoc[i] = if (inPlaneTight >= 0.92f && !inBoundaryHaloRim && a >= 0.45f) 0f else finalCoc
         }
 
-        // Light edge-aware smoothing on physical CoC prevents abrupt banding transitions
-        val smoothCoc = boxMean(physicalCoc, maskW, maskH, radius = (min(maskW, maskH) / 64).coerceIn(1, 3))
+        // Propagate true surrounding background CoC into low-res neural depth bleed rims
+        // (background pixels hugging the subject silhouette) so the blur matches the real wall/sky
+        // seamlessly — zero sharp cutout rim AND zero artificial fixed-strength halo.
+        if (fgDilated != null) {
+            val bleedPatched = physicalCoc.copyOf()
+            val searchR = (guardRadius + 2).coerceIn(3, 8)
+            for (y in 0 until maskH) {
+                val row = y * maskW
+                for (x in 0 until maskW) {
+                    val i = row + x
+                    if (segAlpha[i] >= 0.25f || !fgDilated[i]) continue
+                    var maxBgCoc = physicalCoc[i]
+                    var bgSum = 0f
+                    var bgCount = 0
+                    val y0 = (y - searchR).coerceAtLeast(0)
+                    val y1 = (y + searchR).coerceAtMost(maskH - 1)
+                    val x0 = (x - searchR).coerceAtLeast(0)
+                    val x1 = (x + searchR).coerceAtMost(maskW - 1)
+                    for (ny in y0..y1) {
+                        val nrow = ny * maskW
+                        for (nx in x0..x1) {
+                            val ni = nrow + nx
+                            if (segAlpha[ni] < 0.15f && !fgDilated[ni]) {
+                                bgSum += physicalCoc[ni]
+                                bgCount++
+                                if (physicalCoc[ni] > maxBgCoc) maxBgCoc = physicalCoc[ni]
+                            }
+                        }
+                    }
+                    if (bgCount > 0) {
+                        val bgMean = bgSum / bgCount
+                        bleedPatched[i] = maxOf(physicalCoc[i], bgMean)
+                    }
+                }
+            }
+            System.arraycopy(bleedPatched, 0, physicalCoc, 0, n)
+        }
+
+        // Minimal smoothing keeps background CoC continuous without bleeding across contours
+        val smoothCoc = boxMean(physicalCoc, maskW, maskH, radius = 1)
         for (i in 0 until n) {
             if (refinedAlpha[i] >= 0.96f) {
                 smoothCoc[i] = 0f

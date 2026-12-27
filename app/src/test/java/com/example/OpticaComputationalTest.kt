@@ -1524,4 +1524,54 @@ class OpticaComputationalTest {
         val msCount = Regex("""SimpleDateFormat\("yyyyMMdd_HHmmss_SSS"""").findAll(src).count()
         assertTrue("Expected millisecond timestamps in JPEG/DNG/Video helpers (found $msCount)", msCount >= 3)
     }
+
+    @Test
+    fun `still and live Bokeh shaders enforce strict foreground exclusion and Porter-Duff Over`() {
+        val root = java.io.File(".").let {
+            if (java.io.File(it, "app/src/main/java/com/example/camera/StillBokehGLRenderer.kt").exists()) it else java.io.File(it, "..")
+        }
+        val stillSrc = java.io.File(root, "app/src/main/java/com/example/camera/StillBokehGLRenderer.kt").readText()
+        val liveSrc = java.io.File(root, "app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt").readText()
+
+        // 1. Strict eroded exclusion (0% foreground color enters blur pyramid)
+        assertTrue(stillSrc.contains("smoothstep(0.02, 0.22, fgMax)"))
+        assertTrue(liveSrc.contains("smoothstep(0.02, 0.22, fgMax)"))
+        assertFalse("Old leaky foreground band must be removed from still BG_ISO", stillSrc.contains("smoothstep(0.14, 0.68, fg0)"))
+        assertFalse("Old leaky foreground band must be removed from live BG_ISOLATE", liveSrc.contains("smoothstep(0.08, 0.78, fg)"))
+
+        // 2. 4-level pull-push pyramid (1/16) with no sharp leak inside halo zones
+        assertTrue(stillSrc.contains("bgDown3Fbo"))
+        assertTrue(stillSrc.contains("smoothstep(0.90, 0.99, p0.a)"))
+        assertFalse("Old leaky BG_FILL mix must be removed", stillSrc.contains("smoothstep(0.18, 0.78, p0.a)"))
+        assertTrue(liveSrc.contains("kawaseDown3Fbo"))
+
+        // 3. Exact Linear-Light Porter-Duff Over (no wide 0.06..0.96 double-edge ghost band)
+        assertTrue(stillSrc.contains("float fgMatte = smoothstep(0.24, 0.74, mask.r);"))
+        assertFalse(stillSrc.contains("1.0 - smoothstep(0.06, 0.96, mask.r)"))
+        assertTrue(liveSrc.contains("float fgMatte = smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);"))
+    }
+
+    @Test
+    fun `optica_matte uses bilinear sampling and strict alpha decontamination gate`() {
+        val root = java.io.File(".").let {
+            if (java.io.File(it, "app/src/main/cpp/src/optica_matte.cpp").exists()) it else java.io.File(it, "..")
+        }
+        val matte = java.io.File(root, "app/src/main/cpp/src/optica_matte.cpp").readText()
+        assertTrue("Expected bilinear helper for full-res decontamination", matte.contains("sample_bilinear_f("))
+        assertTrue("Expected strict [0.35..0.82] decontamination gate", matte.contains("a < 0.35f || a > 0.82f"))
+        assertFalse("Old nearest-neighbor mask index must be gone", matte.contains("int(y * inv_sy + 0.5f)"))
+        assertFalse("Old sky-darkening 0.08 gate must be gone", matte.contains("a <= 0.08f || a >= 0.86f"))
+    }
+
+    @Test
+    fun `live Bokeh eliminates ViT CPU contention and global parallax shift`() {
+        val root = java.io.File(".").let {
+            if (java.io.File(it, "app/src/main/java/com/example/camera/PortraitBokehProcessor.kt").exists()) it else java.io.File(it, "..")
+        }
+        val proc = java.io.File(root, "app/src/main/java/com/example/camera/PortraitBokehProcessor.kt").readText()
+        val depth = java.io.File(root, "app/src/main/java/com/example/camera/OfflineDepthEstimator.kt").readText()
+        assertFalse("Live Bokeh must not stall Kryo cores with ViT depth", proc.contains("depthEstimator.requestLiveDepthRefresh("))
+        assertFalse("Live Bokeh must not apply drifting global rigid shift", proc.contains("LiveMaskTracker.computeFrameShift("))
+        assertFalse("Artificial rimFloor halo ring must be removed", depth.contains("val rimFloor ="))
+    }
 }

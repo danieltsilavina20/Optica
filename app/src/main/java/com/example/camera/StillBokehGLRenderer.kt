@@ -96,6 +96,7 @@ object StillBokehGLRenderer {
         var bgIsoFbo: FboTarget? = null
         var bgDown1Fbo: FboTarget? = null
         var bgDown2Fbo: FboTarget? = null
+        var bgDown3Fbo: FboTarget? = null
         var bgFillFbo: FboTarget? = null
         var nearBlurFbo: FboTarget? = null
         var discFbo: FboTarget? = null
@@ -239,10 +240,13 @@ object StillBokehGLRenderer {
             val h2 = (bh / 2).coerceAtLeast(64)
             val w4 = (w2 / 2).coerceAtLeast(32)
             val h4 = (h2 / 2).coerceAtLeast(32)
+            val w8 = (w4 / 2).coerceAtLeast(16)
+            val h8 = (h4 / 2).coerceAtLeast(16)
 
             bgIsoFbo = createFbo(bw, bh)
             bgDown1Fbo = createFbo(w2, h2)
             bgDown2Fbo = createFbo(w4, h4)
+            bgDown3Fbo = createFbo(w8, h8)
             bgFillFbo = createFbo(bw, bh)
             nearBlurFbo = createFbo(bw, bh)
             discFbo = createFbo(bw, bh)
@@ -262,16 +266,17 @@ object StillBokehGLRenderer {
             val bloomGain = if (apertureFStop <= 4.5f) 2.10f * (0.35f + 0.65f * curvedAp) else 0.30f
             val strength = (0.18f + 0.72f * (normAp * normAp * 0.35f + normAp * 0.65f)).coerceIn(0.14f, 0.90f)
 
-            // Pass 1: Premultiplied soft background isolation (rgb * bgW, bgW) — zero sparse ring artifacts
+            // Pass 1: Strict conservative foreground exclusion (1-texel erosion): 0% subject color enters pyramid
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgIsoFbo.fboId)
             GLES20.glViewport(0, 0, bw, bh)
             GLES20.glUseProgram(isoProg)
             bindQuad(isoProg, quadBuffer)
             bindTex(isoProg, "uSharpTex", 0, sharpTexId)
             bindTex(isoProg, "uMaskTex", 1, maskTexId)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(isoProg, "uTexelStep"), 1.0f / bw, 1.0f / bh)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 2a/2b: Smooth premultiplied Gaussian pyramid downsample (1/2 -> 1/4 -> 1/8)
+            // Pass 2a/2b/2c: Smooth premultiplied Gaussian pyramid downsample (1/2 -> 1/4 -> 1/8 -> 1/16)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgDown1Fbo.fboId)
             GLES20.glViewport(0, 0, w2, h2)
             GLES20.glUseProgram(downProg)
@@ -288,7 +293,16 @@ object StillBokehGLRenderer {
             GLES20.glUniform2f(GLES20.glGetUniformLocation(downProg, "uStep"), 2.0f / w2, 2.0f / h2)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
-            // Pass 2c: Smooth hierarchical pull-push un-premultiplication (zero rings, zero dark pockets)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgDown3Fbo.fboId)
+            GLES20.glViewport(0, 0, w8, h8)
+            GLES20.glUseProgram(downProg)
+            bindQuad(downProg, quadBuffer)
+            bindTex(downProg, "uTex", 0, bgDown2Fbo.texId)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(downProg, "uStep"), 2.0f / w4, 2.0f / h4)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+            // Pass 2d: Pure 4-level hierarchical pull-push (p3 -> p2 -> p1 -> p0);
+            // uSharpTex enters strictly where p0.a >= 0.90 (100% pure unoccluded background!)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgFillFbo.fboId)
             GLES20.glViewport(0, 0, bw, bh)
             GLES20.glUseProgram(fillProg)
@@ -296,7 +310,8 @@ object StillBokehGLRenderer {
             bindTex(fillProg, "uIso0", 0, bgIsoFbo.texId)
             bindTex(fillProg, "uIso1", 1, bgDown1Fbo.texId)
             bindTex(fillProg, "uIso2", 2, bgDown2Fbo.texId)
-            bindTex(fillProg, "uSharpTex", 3, sharpTexId)
+            bindTex(fillProg, "uIso3", 3, bgDown3Fbo.texId)
+            bindTex(fillProg, "uSharpTex", 4, sharpTexId)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
             // Pass 3a: Smooth mid-radius optical near-blur pass
@@ -366,6 +381,7 @@ object StillBokehGLRenderer {
                     deleteFbo(bgIsoFbo)
                     deleteFbo(bgDown1Fbo)
                     deleteFbo(bgDown2Fbo)
+                    deleteFbo(bgDown3Fbo)
                     deleteFbo(bgFillFbo)
                     deleteFbo(nearBlurFbo)
                     deleteFbo(discFbo)
@@ -508,14 +524,21 @@ object StillBokehGLRenderer {
         precision highp float;
         uniform sampler2D uSharpTex;
         uniform sampler2D uMaskTex;
+        uniform vec2 uTexelStep;
         in vec2 vUv;
         out vec4 fragColor;
 
         void main() {
             vec3 c0 = texture(uSharpTex, vUv).rgb;
+            // Strict conservative foreground exclusion (4-neighbor max erosion):
+            // 0% skin/hair/clothing color leaks into the background bokeh pyramid.
             float fg0 = texture(uMaskTex, vUv).r;
-            // Conservative feathered weight protects fluffy hair wisps from leaking into background fill
-            float bgW = 1.0 - smoothstep(0.14, 0.68, fg0);
+            float fgL = texture(uMaskTex, clamp(vUv - vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+            float fgR = texture(uMaskTex, clamp(vUv + vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+            float fgU = texture(uMaskTex, clamp(vUv + vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+            float fgD = texture(uMaskTex, clamp(vUv - vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+            float fgMax = max(fg0, max(max(fgL, fgR), max(fgU, fgD)));
+            float bgW = 1.0 - smoothstep(0.02, 0.22, fgMax);
             fragColor = vec4(c0 * bgW, bgW);
         }
     """
@@ -524,12 +547,18 @@ object StillBokehGLRenderer {
         precision highp float;
         uniform sampler2D uSharpTex;
         uniform sampler2D uMaskTex;
+        uniform vec2 uTexelStep;
         varying vec2 vUv;
 
         void main() {
             vec3 c0 = texture2D(uSharpTex, vUv).rgb;
             float fg0 = texture2D(uMaskTex, vUv).r;
-            float bgW = 1.0 - smoothstep(0.14, 0.68, fg0);
+            float fgL = texture2D(uMaskTex, clamp(vUv - vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+            float fgR = texture2D(uMaskTex, clamp(vUv + vec2(uTexelStep.x, 0.0), vec2(0.001), vec2(0.999))).r;
+            float fgU = texture2D(uMaskTex, clamp(vUv + vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+            float fgD = texture2D(uMaskTex, clamp(vUv - vec2(0.0, uTexelStep.y), vec2(0.001), vec2(0.999))).r;
+            float fgMax = max(fg0, max(max(fgL, fgR), max(fgU, fgD)));
+            float bgW = 1.0 - smoothstep(0.02, 0.22, fgMax);
             gl_FragColor = vec4(c0 * bgW, bgW);
         }
     """
@@ -581,6 +610,7 @@ object StillBokehGLRenderer {
         uniform sampler2D uIso0;
         uniform sampler2D uIso1;
         uniform sampler2D uIso2;
+        uniform sampler2D uIso3;
         uniform sampler2D uSharpTex;
         in vec2 vUv;
         out vec4 fragColor;
@@ -589,13 +619,15 @@ object StillBokehGLRenderer {
             vec4 p0 = texture(uIso0, vUv);
             vec4 p1 = texture(uIso1, vUv);
             vec4 p2 = texture(uIso2, vUv);
+            vec4 p3 = texture(uIso3, vUv);
             vec3 sharp = texture(uSharpTex, vUv).rgb;
 
-            // Fill ONLY occluded foreground holes with the pyramid; keep pure background 100% sharp
-            // entering the disc shader so specular bokeh orbs never turn into frosted glass.
-            vec3 fill2 = (p2.a > 0.01) ? clamp(p2.rgb / p2.a, 0.0, 1.0) : sharp;
-            vec3 fill1 = (p1.a > 0.02) ? mix(fill2, clamp(p1.rgb / p1.a, 0.0, 1.0), smoothstep(0.02, 0.48, p1.a)) : fill2;
-            vec3 outRgb = mix(fill1, sharp, smoothstep(0.18, 0.78, p0.a));
+            // Pure 4-level hierarchical pull-push (p3 -> p2 -> p1 -> p0):
+            // NEVER mix sharp pixels back inside occluded/halo regions (p0.a < 0.90).
+            vec3 fill3 = (p3.a > 0.004) ? clamp(p3.rgb / p3.a, 0.0, 1.0) : vec3(0.5);
+            vec3 fill2 = (p2.a > 0.012) ? mix(fill3, clamp(p2.rgb / p2.a, 0.0, 1.0), smoothstep(0.012, 0.42, p2.a)) : fill3;
+            vec3 fill1 = (p1.a > 0.020) ? mix(fill2, clamp(p1.rgb / p1.a, 0.0, 1.0), smoothstep(0.020, 0.48, p1.a)) : fill2;
+            vec3 outRgb = mix(fill1, sharp, smoothstep(0.90, 0.99, p0.a));
             fragColor = vec4(outRgb, 1.0);
         }
     """
@@ -605,6 +637,7 @@ object StillBokehGLRenderer {
         uniform sampler2D uIso0;
         uniform sampler2D uIso1;
         uniform sampler2D uIso2;
+        uniform sampler2D uIso3;
         uniform sampler2D uSharpTex;
         varying vec2 vUv;
 
@@ -612,11 +645,13 @@ object StillBokehGLRenderer {
             vec4 p0 = texture2D(uIso0, vUv);
             vec4 p1 = texture2D(uIso1, vUv);
             vec4 p2 = texture2D(uIso2, vUv);
+            vec4 p3 = texture2D(uIso3, vUv);
             vec3 sharp = texture2D(uSharpTex, vUv).rgb;
 
-            vec3 fill2 = (p2.a > 0.01) ? clamp(p2.rgb / p2.a, 0.0, 1.0) : sharp;
-            vec3 fill1 = (p1.a > 0.02) ? mix(fill2, clamp(p1.rgb / p1.a, 0.0, 1.0), smoothstep(0.02, 0.48, p1.a)) : fill2;
-            vec3 outRgb = mix(fill1, sharp, smoothstep(0.18, 0.78, p0.a));
+            vec3 fill3 = (p3.a > 0.004) ? clamp(p3.rgb / p3.a, 0.0, 1.0) : vec3(0.5);
+            vec3 fill2 = (p2.a > 0.012) ? mix(fill3, clamp(p2.rgb / p2.a, 0.0, 1.0), smoothstep(0.012, 0.42, p2.a)) : fill3;
+            vec3 fill1 = (p1.a > 0.020) ? mix(fill2, clamp(p1.rgb / p1.a, 0.0, 1.0), smoothstep(0.020, 0.48, p1.a)) : fill2;
+            vec3 outRgb = mix(fill1, sharp, smoothstep(0.90, 0.99, p0.a));
             gl_FragColor = vec4(outRgb, 1.0);
         }
     """
@@ -739,27 +774,21 @@ object StillBokehGLRenderer {
             vec3 sharp = texture(uSharpTex, vUv).rgb;
             vec2 mask = texture(uMaskTex, vUv).rg;
 
-            // Smooth optical feather transition honoring grounded floor-plane depth falloff
-            float bgMix = 1.0 - smoothstep(0.06, 0.96, mask.r);
+            // 1. Progressive optical blur strictly inside the pure background plane (zero foreground bleed)
             float focusDist = smoothstep(0.0, 0.72, length((vUv - uFocusUv) * vec2(uAspect * 0.64, 0.80)));
             float depthRamp = clamp(mix(uBgFloor * 0.45, 1.0, mask.g) + focusDist * 0.08, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.03, 0.96, depthRamp) * uStrength, 0.0, 1.0);
+            float bgCoc = clamp(smoothstep(0.04, 0.92, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
-            vec3 outLin;
-            if (coc <= 0.004) {
-                outLin = linSharp;
-            } else {
-                vec3 linNear = toLinear(texture(uNearBlurTex, vUv).rgb);
-                vec3 linFar = toLinear(texture(uFarBlurTex, vUv).rgb);
+            vec3 linNear = toLinear(texture(uNearBlurTex, vUv).rgb);
+            vec3 linFar = toLinear(texture(uFarBlurTex, vUv).rgb);
+            vec3 bgBase = (bgCoc < 0.26) ? mix(linSharp, linNear, smoothstep(0.03, 0.26, bgCoc)) : linNear;
+            vec3 pureBgLin = mix(bgBase, linFar, smoothstep(0.18, 0.82, bgCoc));
 
-                float nearT = smoothstep(0.008, 0.28, coc);
-                float farT = smoothstep(0.18, 0.78, coc);
-                vec3 stage1 = mix(linSharp, linNear, nearT);
-                outLin = mix(stage1, linFar, farT);
-            }
+            // 2. Exact Linear-Light Porter-Duff Over: clean crisp body, wispy hair, zero double-edge halo
+            float fgMatte = smoothstep(0.24, 0.74, mask.r);
+            vec3 outLin = mix(pureBgLin, linSharp, fgMatte);
 
-            // Uniform gentle optical vignette
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
             float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.14);
             outLin *= vig;
@@ -787,24 +816,18 @@ object StillBokehGLRenderer {
             vec3 sharp = texture2D(uSharpTex, vUv).rgb;
             vec2 mask = texture2D(uMaskTex, vUv).rg;
 
-            float bgMix = 1.0 - smoothstep(0.06, 0.96, mask.r);
             float focusDist = smoothstep(0.0, 0.72, length((vUv - uFocusUv) * vec2(uAspect * 0.64, 0.80)));
             float depthRamp = clamp(mix(uBgFloor * 0.45, 1.0, mask.g) + focusDist * 0.08, 0.0, 1.0);
-            float coc = clamp(bgMix * smoothstep(0.03, 0.96, depthRamp) * uStrength, 0.0, 1.0);
+            float bgCoc = clamp(smoothstep(0.04, 0.92, depthRamp) * uStrength, 0.0, 1.0);
 
             vec3 linSharp = toLinear(sharp);
-            vec3 outLin;
-            if (coc <= 0.004) {
-                outLin = linSharp;
-            } else {
-                vec3 linNear = toLinear(texture2D(uNearBlurTex, vUv).rgb);
-                vec3 linFar = toLinear(texture2D(uFarBlurTex, vUv).rgb);
+            vec3 linNear = toLinear(texture2D(uNearBlurTex, vUv).rgb);
+            vec3 linFar = toLinear(texture2D(uFarBlurTex, vUv).rgb);
+            vec3 bgBase = (bgCoc < 0.26) ? mix(linSharp, linNear, smoothstep(0.03, 0.26, bgCoc)) : linNear;
+            vec3 pureBgLin = mix(bgBase, linFar, smoothstep(0.18, 0.82, bgCoc));
 
-                float nearT = smoothstep(0.008, 0.28, coc);
-                float farT = smoothstep(0.18, 0.78, coc);
-                vec3 stage1 = mix(linSharp, linNear, nearT);
-                outLin = mix(stage1, linFar, farT);
-            }
+            float fgMatte = smoothstep(0.24, 0.74, mask.r);
+            vec3 outLin = mix(pureBgLin, linSharp, fgMatte);
 
             vec2 vCenter = (vUv - vec2(0.5)) * 2.0;
             float vig = 1.0 - clamp(dot(vCenter, vCenter) * uVignetteAmt, 0.0, 0.14);

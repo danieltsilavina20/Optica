@@ -234,14 +234,10 @@ class PortraitBokehProcessor(
         capturedAtMs: Long = System.currentTimeMillis(),
     ): LivePortraitMaskFrame? {
         return runCatching {
-            // Fast rigid frame translation tracking keeps live bokeh mask glued to handheld movement
-            val rigidShift = LiveMaskTracker.computeFrameShift(sourceBitmap, maxShiftPx = 6)
-
-            // Trigger non-blocking offline 3D depth calibration (immediate on explicit tap, throttled otherwise)
-            val forceDepthNow = pendingTapDepthRefresh
-            if (forceDepthNow) pendingTapDepthRefresh = false
-            depthEstimator.requestLiveDepthRefresh(sourceBitmap, forceImmediate = forceDepthNow)
-            val liveDepth = depthEstimator.getFreshLiveDepth()
+            // Live Bokeh runs strictly at full 25-30 Hz on ML Kit Selfie + tight GPU edge snap:
+            // avoid background ViT depth CPU contention and global parallax drift on handheld motion.
+            val liveDepth: DepthMapData? = null
+            pendingTapDepthRefresh = false
 
             // Responsive face cadence: every 2 frames while actively tracking a face, every 4 when idle (cool thermals)
             val faceStride = if (cachedLiveFaces.isNotEmpty() || cachedFaceBoxNorm != null) 2 else 4
@@ -400,9 +396,9 @@ class PortraitBokehProcessor(
                             isDepthCalibrating = depthEstimator.isCalibratingLive,
                             physicalDepthActive = depthFusion != null && depthFusion.shouldApplyBokeh,
                             capturedAtMs = capturedAtMs,
-                            shiftNormX = rigidShift.dxNorm,
-                            shiftNormY = rigidShift.dyNorm,
-                            shiftConfidence = rigidShift.confidence,
+                            shiftNormX = 0f,
+                            shiftNormY = 0f,
+                            shiftConfidence = 0f,
                         )
                     }
                 }
@@ -472,9 +468,9 @@ class PortraitBokehProcessor(
                 isDepthCalibrating = depthEstimator.isCalibratingLive,
                 physicalDepthActive = fallbackFusion != null && fallbackFusion.shouldApplyBokeh,
                 capturedAtMs = capturedAtMs,
-                shiftNormX = rigidShift.dxNorm,
-                shiftNormY = rigidShift.dyNorm,
-                shiftConfidence = rigidShift.confidence,
+                shiftNormX = 0f,
+                shiftNormY = 0f,
+                shiftConfidence = 0f,
             )
         }.getOrNull()
     }
@@ -978,49 +974,40 @@ class PortraitBokehProcessor(
                     )
                 }
 
-                val guideLuma = computeLumaArray(analysisPixels)
                 val coarseAnalysis = bilinearUpscaleMask(rawBuffer, rawW, rawH, aW, aH)
-                val fineAlpha = guidedFilter(
-                    guide = guideLuma,
-                    src = coarseAnalysis,
-                    w = aW,
-                    h = aH,
-                    radius = (min(aW, aH) / 48).coerceIn(5, 11),
-                    eps = 0.0022f,
-                )
-                val mattedAlpha = FloatArray(fineAlpha.size)
-                val nativeMatted = OpticaNativeEngine.refinePortraitMatte(
-                    analysisBitmap = analysisBitmap,
-                    inMaskArray = fineAlpha,
-                    outMaskArray = mattedAlpha,
-                    width = aW,
-                    height = aH,
-                )
-                val colorPolished = if (nativeMatted) {
-                    mattedAlpha
+                // Single crisp edge-refinement pass (NO stacked guided/bilateral smear!):
+                // when liboptica_matte.so is active, it performs the sole guided polish + bilinear
+                // hair decontamination directly below; otherwise run one tight Kotlin guided filter.
+                val basePolished = if (OpticaNativeEngine.isMatteLoaded) {
+                    FloatArray(coarseAnalysis.size) { i -> coarseAnalysis[i].coerceIn(0f, 1f) }
                 } else {
-                    refineAlphaContoursColorBilateral(analysisPixels, fineAlpha, aW, aH, radius = 2)
+                    val guideLuma = computeLumaArray(analysisPixels)
+                    val singleGf = guidedFilter(
+                        guide = guideLuma,
+                        src = coarseAnalysis,
+                        w = aW,
+                        h = aH,
+                        radius = (min(aW, aH) / 72).coerceIn(3, 5),
+                        eps = 0.0012f,
+                    )
+                    FloatArray(singleGf.size) { i -> singleGf[i].coerceIn(0f, 1f) }
                 }
 
-                // Hair-strand alpha refinement preserving soft feathered transitions (no hard sticker cutout!)
+                // Hair-strand preservation without double-blurring body edges
                 val rawHair = segData.hairAlpha
                 val hairPolished = if (engineUsed != "LiveMaskReuse" && rawHair != null && rawHair.size >= segData.width * segData.height) {
                     val coarseHair = bilinearUpscaleMask(rawHair, segData.width, segData.height, aW, aH)
-                    FloatArray(colorPolished.size) { i ->
+                    FloatArray(basePolished.size) { i ->
                         val hProb = coarseHair[i]
-                        if (hProb > 0.08f) {
-                            val blend = smoothStep(0.08f, 0.52f, hProb)
-                            val strandAlpha = fineAlpha[i].coerceIn(0f, 1f)
-                            val bodyPolished = colorPolished[i].coerceIn(0f, 1f)
-                            bodyPolished * (1f - blend * 0.65f) + strandAlpha * (blend * 0.65f)
+                        if (hProb > 0.12f) {
+                            val blend = smoothStep(0.12f, 0.56f, hProb)
+                            basePolished[i] * (1f - blend * 0.45f) + coarseAnalysis[i].coerceIn(0f, 1f) * (blend * 0.45f)
                         } else {
-                            colorPolished[i].coerceIn(0f, 1f)
+                            basePolished[i]
                         }
                     }
                 } else {
-                    FloatArray(colorPolished.size) { i ->
-                        colorPolished[i].coerceIn(0f, 1f)
-                    }
+                    basePolished
                 }
                 var outAlpha = hairPolished
                 if (faces.isNotEmpty()) {
