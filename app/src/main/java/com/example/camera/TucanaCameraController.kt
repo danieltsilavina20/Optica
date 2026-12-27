@@ -112,6 +112,7 @@ class TucanaCameraController(
     private val yuvPreviewExecutor = Executors.newSingleThreadExecutor()
     private val portraitScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val portraitBokehProcessor = PortraitBokehProcessor(context)
+    private val superResEngine = OfflineSuperResEngine(context)
     private val aiCamAnalyzer = AiCamAnalyzer()
 
     private val cameraMutex = Mutex()
@@ -1003,6 +1004,7 @@ class TucanaCameraController(
                                                     val allowAutoEyeFocus =
                                                         SystemClock.elapsedRealtime() - userManualFocusTimestampMs > 2500L
                                                     if (execMode == OpticaCameraMode.BOKEH) {
+                                                        val maskCaptureTsMs = System.currentTimeMillis()
                                                         val maskFrame = portraitBokehProcessor.processLiveMaskFrame(
                                                             sourceBitmap = analysisBmp,
                                                             afFocused = activeAfFocused,
@@ -1010,6 +1012,7 @@ class TucanaCameraController(
                                                             focusNormY = fy,
                                                             focusDistanceNorm = activeFocusDistanceNorm,
                                                             allowTapObject = isPortraitObjectFocusArmed,
+                                                            capturedAtMs = maskCaptureTsMs,
                                                         )
                                                         if (maskFrame != null && maskFrame.presenceAlpha > 0.15f) {
                                                             lastLiveBokehActiveMs = SystemClock.elapsedRealtime()
@@ -1608,8 +1611,39 @@ class TucanaCameraController(
         lensId: String = if (isFront) "1" else "0",
         applyIspMastering: Boolean = false,
         watermarkMeta: WatermarkMetadata? = null,
+        zoomRatio: Float = activeZoomRatio,
+        isBokeh: Boolean = false,
+        isPortrait: Boolean = false,
+        isAiCam: Boolean = false,
+        isSuperResZoomBurst: Boolean = false,
+        subjectAlphaMask: FloatArray? = null,
+        maskWidth: Int = 0,
+        maskHeight: Int = 0,
+        onSrStage: (String) -> Unit = {},
     ): Bitmap {
         var current = source
+        val srEnhanced = try {
+            superResEngine.enhanceCapture(
+                source = current,
+                zoomRatio = zoomRatio,
+                isPortrait = isPortrait,
+                isBokeh = isBokeh,
+                isAiCam = isAiCam,
+                isSuperResZoomBurst = isSuperResZoomBurst,
+                subjectAlphaMask = subjectAlphaMask,
+                maskWidth = maskWidth,
+                maskHeight = maskHeight,
+                onStage = onSrStage,
+            )
+        } catch (_: OutOfMemoryError) {
+            current
+        } catch (_: Throwable) {
+            current
+        }
+        if (srEnhanced !== current) {
+            current.recycle()
+            current = srEnhanced
+        }
         if (applyIspMastering) {
             val mastered = try {
                 GcamPortraitPostProcessor.process(
@@ -2184,7 +2218,7 @@ class TucanaCameraController(
             var thumbBitmap: Bitmap? = null
 
             if (needsBitmapPostProcess) {
-                val processedPair = withTimeoutOrNull(16_000L) {
+                val processedPair = withTimeoutOrNull(26_000L) {
                     val decoded = try {
                         MediaStorageHelper.decodeOrientedBitmap(grab.rawJpegBytes, grab.decodeRotation)
                     } catch (_: OutOfMemoryError) {
@@ -2246,6 +2280,9 @@ class TucanaCameraController(
                         }
                     }
 
+                    var bokehAlphaMap: FloatArray? = null
+                    var bokehMaskW = 0
+                    var bokehMaskH = 0
                     var processed = try {
                         when {
                             isBokehMode -> {
@@ -2274,6 +2311,11 @@ class TucanaCameraController(
                                     onStage = onPortraitStage,
                                 )
                                 if (res.renderedBitmap !== baseProcessed) baseProcessed.recycle()
+                                if (res.engineLabel != "StandbySharp" && res.engineLabel != "Fallback") {
+                                    bokehAlphaMap = res.alphaMap
+                                    bokehMaskW = res.maskWidth
+                                    bokehMaskH = res.maskHeight
+                                }
                                 if (res.engineLabel == "StandbySharp" || res.engineLabel == "Fallback") {
                                     onLog(logEntry(grab.nodeId, LogLevel.WARN, "Bokeh engine=${res.engineLabel} (sujet non confirmé)"))
                                 } else {
@@ -2319,6 +2361,14 @@ class TucanaCameraController(
                         isFront = grab.isFront,
                         lensId = grab.nodeId,
                         applyIspMastering = !isBokehMode && !isOpticalPortrait && !alreadyNative108Mp && !applyHdrSingle,
+                        zoomRatio = grab.requestedZoomRatio,
+                        isBokeh = isBokehMode,
+                        isPortrait = isOpticalPortrait,
+                        isAiCam = cameraMode == OpticaCameraMode.AI_CAM,
+                        subjectAlphaMask = bokehAlphaMap,
+                        maskWidth = bokehMaskW,
+                        maskHeight = bokehMaskH,
+                        onSrStage = onPortraitStage,
                     )
                     val sizeLbl = "${processed.width}×${processed.height}"
                     val jpegQuality = if (isBokehMode || isOpticalPortrait || applyHdrSingle) 95 else 94
@@ -2658,9 +2708,12 @@ class TucanaCameraController(
             }
 
             val (fx, fy) = activeFocusDisplayNorm
+            var aiAlphaMap: FloatArray? = null
+            var aiMaskW = 0
+            var aiMaskH = 0
             var processed = when (strategy) {
                 AiCamStrategy.PORTRAIT_PRO -> {
-                    portraitBokehProcessor.processStillPortrait(
+                    val pRes = portraitBokehProcessor.processStillPortraitWithData(
                         fullResBitmap = hdrBmp,
                         apertureFStop = 2.2f,
                         focusNormX = fx,
@@ -2669,7 +2722,13 @@ class TucanaCameraController(
                         lensId = node.id,
                         depthPolicyOverride = DepthScenePolicy.AI_CAM_PORTRAIT,
                         onStage = { s -> onAiStage("IA · $s") },
-                    ).also { if (it !== hdrBmp) hdrBmp.recycle() }
+                    )
+                    if (pRes.engineLabel != "StandbySharp" && pRes.engineLabel != "Fallback") {
+                        aiAlphaMap = pRes.alphaMap
+                        aiMaskW = pRes.maskWidth
+                        aiMaskH = pRes.maskHeight
+                    }
+                    pRes.renderedBitmap.also { if (it !== hdrBmp) hdrBmp.recycle() }
                 }
                 AiCamStrategy.FOOD_BOKEH -> {
                     portraitBokehProcessor.processSubjectStillBokeh(
@@ -2719,6 +2778,16 @@ class TucanaCameraController(
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
                 applyIspMastering = false,
+                zoomRatio = requestedZoom,
+                isBokeh = strategy == AiCamStrategy.PORTRAIT_PRO ||
+                    strategy == AiCamStrategy.FOOD_BOKEH ||
+                    strategy == AiCamStrategy.MACRO_PRO,
+                isPortrait = strategy == AiCamStrategy.PORTRAIT_PRO,
+                isAiCam = true,
+                subjectAlphaMask = aiAlphaMap,
+                maskWidth = aiMaskW,
+                maskHeight = aiMaskH,
+                onSrStage = onAiStage,
             )
             val finalBytes = MediaStorageHelper.compressBitmapToJpeg(processed, quality = 97)
             val thumb = createScaledThumbnail(processed)
@@ -2861,6 +2930,9 @@ class TucanaCameraController(
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
                 applyIspMastering = maxOf(reconstructed.width, reconstructed.height) <= 6000,
+                zoomRatio = activeZoomRatio,
+                isAiCam = true,
+                onSrStage = onAiStage,
             )
             val finalSizeLabel = "${finishedAi.width}×${finishedAi.height}"
             val finalBytes = MediaStorageHelper.compressBitmapToJpeg(finishedAi, quality = 97)
@@ -3104,6 +3176,9 @@ class TucanaCameraController(
                 }
             }
 
+            var hdrBokehAlpha: FloatArray? = null
+            var hdrBokehW = 0
+            var hdrBokehH = 0
             when {
                 isBokehMode -> {
                     val (fx, fy) = activeFocusDisplayNorm
@@ -3118,6 +3193,11 @@ class TucanaCameraController(
                             (SystemClock.elapsedRealtime() - lastLiveBokehActiveMs <= 3500L),
                         onStage = onPortraitStage,
                     )
+                    if (pRes.engineLabel != "StandbySharp" && pRes.engineLabel != "Fallback") {
+                        hdrBokehAlpha = pRes.alphaMap
+                        hdrBokehW = pRes.maskWidth
+                        hdrBokehH = pRes.maskHeight
+                    }
                     if (pRes.renderedBitmap !== hdrBitmap) {
                         hdrBitmap.recycle()
                         hdrBitmap = pRes.renderedBitmap
@@ -3162,6 +3242,14 @@ class TucanaCameraController(
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
                 applyIspMastering = false,
+                zoomRatio = requestedZoom,
+                isBokeh = isBokehMode,
+                isPortrait = isOpticalPortrait,
+                isAiCam = aiSceneOrdinal != null,
+                subjectAlphaMask = hdrBokehAlpha,
+                maskWidth = hdrBokehW,
+                maskHeight = hdrBokehH,
+                onSrStage = onHdrStage,
             )
 
             val jpegQuality = if (isBokehMode || isOpticalPortrait || hdrMode == OpticaHdrMode.ENHANCED_HDR) 95 else 94
@@ -3396,6 +3484,9 @@ class TucanaCameraController(
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
                 applyIspMastering = !applyPortraitBokeh,
+                zoomRatio = requestedNightZoom,
+                isBokeh = applyPortraitBokeh,
+                isPortrait = applyPortraitBokeh,
             )
 
             val bytes = MediaStorageHelper.compressBitmapToJpeg(finalBmp, quality = 97)
@@ -4280,6 +4371,7 @@ class TucanaCameraController(
         ownsPreviewSurface = false
         activeRepeatingCallback = null
         portraitBokehProcessor.close()
+        superResEngine.close()
         aiCamAnalyzer.close()
         portraitScope.cancel()
         yuvPreviewExecutor.shutdownNow()
@@ -5214,6 +5306,9 @@ class TucanaCameraController(
                 }
             }
 
+            var srzBokehAlpha: FloatArray? = null
+            var srzBokehW = 0
+            var srzBokehH = 0
             if (isBokehMode) {
                 val (fx, fy) = activeFocusDisplayNorm
                 val pRes = portraitBokehProcessor.processStillPortraitWithData(
@@ -5227,6 +5322,11 @@ class TucanaCameraController(
                         (SystemClock.elapsedRealtime() - lastLiveBokehActiveMs <= 3500L),
                     onStage = onPortraitStage,
                 )
+                if (pRes.engineLabel != "StandbySharp" && pRes.engineLabel != "Fallback") {
+                    srzBokehAlpha = pRes.alphaMap
+                    srzBokehW = pRes.maskWidth
+                    srzBokehH = pRes.maskHeight
+                }
                 if (pRes.renderedBitmap !== work) {
                     work.recycle()
                     work = pRes.renderedBitmap
@@ -5259,6 +5359,15 @@ class TucanaCameraController(
                 isFront = node.facing == CameraFacingKind.FRONT,
                 lensId = node.id,
                 applyIspMastering = !applyHdr && !isBokehMode && !isOpticalPortrait,
+                zoomRatio = grab.requestedZoom,
+                isBokeh = isBokehMode,
+                isPortrait = isOpticalPortrait,
+                isAiCam = cameraMode == OpticaCameraMode.AI_CAM,
+                isSuperResZoomBurst = true,
+                subjectAlphaMask = srzBokehAlpha,
+                maskWidth = srzBokehW,
+                maskHeight = srzBokehH,
+                onSrStage = onHdrStage,
             )
             val sizeLabel = "${finished.width}×${finished.height}"
             val jpegBytes = MediaStorageHelper.compressBitmapToJpeg(finished, quality = 95)

@@ -1094,6 +1094,170 @@ class OpticaComputationalTest {
     }
 
     @Test
+    fun `depth halo guard prevents unblurred wall rim around cutout in both live and still modes`() {
+        val w = 48
+        val h = 32
+        val seg = FloatArray(w * h)
+        val nearDepth = FloatArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                when {
+                    // Main object (navy fabric)
+                    x in 14..26 && y in 8..24 -> {
+                        seg[i] = 1.0f
+                        nearDepth[i] = 0.80f
+                    }
+                    // Low-res depth bleed hugging 2px right outside left edge of object (beige wall!)
+                    x in 12..13 && y in 8..24 -> {
+                        seg[i] = 0.0f
+                        nearDepth[i] = 0.79f
+                    }
+                    // Separate far wall across frame
+                    else -> {
+                        seg[i] = 0.0f
+                        nearDepth[i] = 0.14f
+                    }
+                }
+            }
+        }
+
+        val stillFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = nearDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 20f / (w - 1),
+            focusNormY = 16f / (h - 1),
+            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
+            allowCoPlanarExpansion = true,
+        )
+        // Wall pixel immediately hugging left cutout edge (x=13) MUST NOT become a sharp unblurred halo!
+        assertTrue("Still halo rim must stay background (${stillFusion.refinedAlpha[16 * w + 13]})", stillFusion.refinedAlpha[16 * w + 13] < 0.15f)
+        assertTrue("Still halo rim must get non-zero blur (${stillFusion.physicalDepthCoc[16 * w + 13]})", stillFusion.physicalDepthCoc[16 * w + 13] > 0.15f)
+
+        val liveFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
+            segAlpha = seg,
+            maskW = w,
+            maskH = h,
+            nearDepth = nearDepth,
+            depthW = w,
+            depthH = h,
+            focusNormX = 20f / (w - 1),
+            focusNormY = 16f / (h - 1),
+            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
+            allowCoPlanarExpansion = false,
+        )
+        assertEquals("Live mode must never expand contour outside subject mask", 0.0f, liveFusion.refinedAlpha[16 * w + 13], 0.01f)
+        assertTrue("Live subject interior stays razor sharp", liveFusion.refinedAlpha[16 * w + 20] >= 0.99f)
+    }
+
+    @Test
+    fun `SuperResPolicyEngine skips sharp 1x frames and triggers strong reconstruction on max zoom`() {
+        val sharp1x = com.example.camera.SuperResPolicyEngine.decide(
+            zoomRatio = 1.0f,
+            sharpnessScore = 0.65f,
+            sourceLongSide = 2048,
+            isPortrait = false,
+            isBokeh = false,
+            isAiCam = false,
+            isSuperResZoomBurst = false,
+        )
+        assertFalse("Already sharp 1x capture should skip SR", sharp1x.shouldRun)
+
+        val maxZoom = com.example.camera.SuperResPolicyEngine.decide(
+            zoomRatio = 10.0f,
+            sharpnessScore = 0.22f,
+            sourceLongSide = 1600,
+            isPortrait = false,
+            isBokeh = false,
+            isAiCam = false,
+            isSuperResZoomBurst = true,
+        )
+        assertTrue("Max-zoom burst must run SR", maxZoom.shouldRun)
+        assertTrue("Max-zoom blend must be strong (${maxZoom.detailBlendWeight})", maxZoom.detailBlendWeight >= 0.70f)
+        assertNotNull("Max-zoom crop should upscale target resolution", maxZoom.targetUpscaleLongSide)
+        assertTrue(maxZoom.targetUpscaleLongSide!! > 1600)
+
+        val portraitSoft = com.example.camera.SuperResPolicyEngine.decide(
+            zoomRatio = 2.0f,
+            sharpnessScore = 0.20f,
+            sourceLongSide = 2048,
+            isPortrait = true,
+            isBokeh = true,
+            isAiCam = false,
+            isSuperResZoomBurst = false,
+        )
+        assertTrue("Soft portrait should run skin-safe SR", portraitSoft.shouldRun)
+        assertTrue(
+            "Portrait blend (${portraitSoft.detailBlendWeight}) must stay more restrained than max zoom (${maxZoom.detailBlendWeight})",
+            portraitSoft.detailBlendWeight < maxZoom.detailBlendWeight,
+        )
+    }
+
+    @Test
+    fun `SuperResPolicyEngine sharpness scorer ranks crisp edges higher than blurred flat image`() {
+        val w = 64
+        val h = 64
+        val flat = IntArray(w * h) { 0xFF808080.toInt() }
+        val crisp = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            if (((x / 4) + (y / 4)) % 2 == 0) 0xFFE6E6E6.toInt() else 0xFF1A1A1A.toInt()
+        }
+        val flatScore = com.example.camera.SuperResPolicyEngine.measureSharpnessScore(flat, w, h)
+        val crispScore = com.example.camera.SuperResPolicyEngine.measureSharpnessScore(crisp, w, h)
+        assertTrue("Flat score should be near 0 ($flatScore)", flatScore < 0.05f)
+        assertTrue("Crisp checkerboard score ($crispScore) must greatly exceed flat ($flatScore)", crispScore > flatScore + 0.40f)
+    }
+
+    @Test
+    fun `SuperResPolicyEngine residual fusion enhances subject texture while protecting blurred bokeh background`() {
+        val w = 24
+        val h = 16
+        val alphaByte = 0xFE
+        val base = IntArray(w * h) { (alphaByte shl 24) or (120 shl 16) or (120 shl 8) or 120 }
+        // Neural SR proposes crisp +40 luma detail everywhere
+        val sr = IntArray(w * h) { (alphaByte shl 24) or (160 shl 16) or (160 shl 8) or 160 }
+        // Left half = blurred background (0.0), right half = focused subject (1.0)
+        val mask = FloatArray(w * h) { i -> if (i % w >= w / 2) 1.0f else 0.0f }
+
+        com.example.camera.SuperResPolicyEngine.fuseNeuralTextureResidual(
+            basePixels = base,
+            srPixels = sr,
+            width = w,
+            height = h,
+            blendWeight = 0.80f,
+            subjectAlphaMask = mask,
+            maskWidth = w,
+            maskHeight = h,
+            protectBokehBackground = true,
+        )
+
+        val bgPx = base[8 * w + 4]
+        val fgPx = base[8 * w + 18]
+        assertEquals(alphaByte, (bgPx ushr 24) and 0xFF)
+        assertEquals(alphaByte, (fgPx ushr 24) and 0xFF)
+        val bgLuma = (bgPx ushr 16) and 0xFF
+        val fgLuma = (fgPx ushr 16) and 0xFF
+        assertTrue("Blurred background must stay close to base ($bgLuma)", bgLuma <= 125)
+        assertTrue("Focused subject must receive strong neural texture lift ($fgLuma > $bgLuma)", fgLuma >= bgLuma + 14)
+    }
+
+    @Test
+    fun `SuperResPolicyEngine tile feather weights stay solid on outer edges and ramp in overlap`() {
+        assertEquals(1.0f, com.example.camera.SuperResPolicyEngine.tileFeatherWeight(0, 64, 16, isStartEdge = true, isEndEdge = false), 0.001f)
+        assertEquals(1.0f, com.example.camera.SuperResPolicyEngine.tileFeatherWeight(63, 64, 16, isStartEdge = false, isEndEdge = true), 0.001f)
+        val innerStart = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(0, 64, 16, isStartEdge = false, isEndEdge = false)
+        val innerMid = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(8, 64, 16, isStartEdge = false, isEndEdge = false)
+        val innerCenter = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(32, 64, 16, isStartEdge = false, isEndEdge = false)
+        assertTrue("Overlap edge ($innerStart) < mid ($innerMid) < center ($innerCenter)", innerStart < innerMid && innerMid < innerCenter)
+        assertEquals(1.0f, innerCenter, 0.001f)
+    }
+
+    @Test
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())

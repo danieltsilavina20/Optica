@@ -334,6 +334,7 @@ object DepthPlaneFusionEngine {
         apertureFStop: Float = 2.0f,
         hasMultipleFaces: Boolean = false,
         protectCoreMask: FloatArray? = null,
+        allowCoPlanarExpansion: Boolean = true,
     ): DepthFusionResult {
         val n = maskW * maskH
         if (n <= 0 || segAlpha.size < n || depthW <= 0 || depthH <= 0 || nearDepth.size < depthW * depthH) {
@@ -412,6 +413,16 @@ object DepthPlaneFusionEngine {
             )
         }
 
+        // Build a thin boundary halo-guard ring around the 2D/geodesic silhouette edge so low-res
+        // neural depth bleed can NEVER paint a crisp unblurred wall halo right around the subject.
+        // Separate co-planar objects/subjects OUTSIDE this rim are still rescued sharp!
+        val guardRadius = (min(maskW, maskH) / 28).coerceIn(2, 6)
+        val fgDilated = if (allowCoPlanarExpansion) {
+            dilateBinaryMask(segAlpha, maskW, maskH, threshold = 0.48f, radius = guardRadius)
+        } else {
+            null
+        }
+
         val refinedAlpha = FloatArray(n)
         val physicalCoc = FloatArray(n)
         var rescuedCount = 0
@@ -441,17 +452,24 @@ object DepthPlaneFusionEngine {
                 else -> 0f
             }
 
-            // Co-planar preservation: if pixel shares the real 3D focal plane with the subject
-            // (e.g. second person, cup, plate, laptop resting side-by-side), KEEP IT SHARP!
+            // Co-planar preservation:
+            // - Disabled in live preview (`allowCoPlanarExpansion = false`) so low-res live depth NEVER
+            //   drifts or balloons the sharp contour outside the high-res subject mask.
+            // - On still captures, gated outside the boundary halo-guard ring so adjacent separate
+            //   objects/people on the same plane stay sharp WITHOUT inflating a wall rim around edges.
             val inPlaneTight = if (delta < 0f) {
                 1f - smoothStep(backBand * 0.55f, backBand * 1.12f, -delta)
             } else {
                 1f - smoothStep(frontBand * 0.55f, frontBand * 1.12f, delta)
             }
-            val rescueBoost = inPlaneTight * policy.coPlanarRescueWeight
-            var outA = maxOf(a, rescueBoost)
-            if (a < 0.45f && outA >= 0.65f) {
-                rescuedCount++
+            val inBoundaryHaloRim = a < 0.34f && (fgDilated?.get(i) == true)
+            var outA = if (allowCoPlanarExpansion && !inBoundaryHaloRim && inPlaneTight >= 0.65f) {
+                val rescueBoost = inPlaneTight * policy.coPlanarRescueWeight
+                val boosted = maxOf(a, rescueBoost)
+                if (a < 0.45f && boosted >= 0.65f) rescuedCount++
+                boosted
+            } else {
+                a
             }
 
             // Distant background leak release: if 2D segmentation accidentally spilled onto a truly
@@ -462,18 +480,21 @@ object DepthPlaneFusionEngine {
                 outA *= (1f - farLeakT)
             }
 
-            // Re-harmonize CoC with refined alpha (protected foreground/hair edges keep CoC = 0)
+            // Re-harmonize CoC with refined alpha (protected foreground/hair edges keep CoC = 0,
+            // while background pixels inside the boundary halo rim keep smooth natural blur falloff!)
             val fgSuppress = 1f - smoothStep(0.32f, 0.90f, outA)
-            val finalCoc = (rawCoc * maxOf(fgSuppress, if (delta < -releaseFloor && core < 0.45f) 0.55f else 0f)).coerceIn(0f, 1f)
+            val rimFloor = if (inBoundaryHaloRim && a < 0.25f) 0.28f else 0f
+            val effectiveCocBase = maxOf(rawCoc, rimFloor)
+            val finalCoc = (effectiveCocBase * maxOf(fgSuppress, if (delta < -releaseFloor && core < 0.45f) 0.55f else 0f)).coerceIn(0f, 1f)
 
             refinedAlpha[i] = outA.coerceIn(0f, 1f)
-            physicalCoc[i] = if (inPlaneTight >= 0.92f) 0f else finalCoc
+            physicalCoc[i] = if (inPlaneTight >= 0.92f && !inBoundaryHaloRim && a >= 0.45f) 0f else finalCoc
         }
 
         // Light edge-aware smoothing on physical CoC prevents abrupt banding transitions
         val smoothCoc = boxMean(physicalCoc, maskW, maskH, radius = (min(maskW, maskH) / 64).coerceIn(1, 3))
         for (i in 0 until n) {
-            if (refinedAlpha[i] >= 0.94f) {
+            if (refinedAlpha[i] >= 0.96f) {
                 smoothCoc[i] = 0f
             } else {
                 smoothCoc[i] = smoothCoc[i].coerceIn(0f, 1f)
@@ -489,6 +510,44 @@ object DepthPlaneFusionEngine {
             sharpBand = backBand,
             coPlanarPreservedRatio = rescuedCount.toFloat() / n.coerceAtLeast(1),
         )
+    }
+
+    private fun dilateBinaryMask(
+        src: FloatArray,
+        w: Int,
+        h: Int,
+        threshold: Float,
+        radius: Int,
+    ): BooleanArray {
+        val n = w * h
+        val tmp = BooleanArray(n)
+        val dst = BooleanArray(n)
+        for (y in 0 until h) {
+            val row = y * w
+            var lastHit = -radius - 1
+            for (x in 0 until w) {
+                if (src[row + x] >= threshold) lastHit = x
+                if (x - lastHit <= radius) tmp[row + x] = true
+            }
+            lastHit = w + radius + 1
+            for (x in w - 1 downTo 0) {
+                if (src[row + x] >= threshold) lastHit = x
+                if (lastHit - x <= radius) tmp[row + x] = true
+            }
+        }
+        for (x in 0 until w) {
+            var lastHit = -radius - 1
+            for (y in 0 until h) {
+                if (tmp[y * w + x]) lastHit = y
+                if (y - lastHit <= radius) dst[y * w + x] = true
+            }
+            lastHit = h + radius + 1
+            for (y in h - 1 downTo 0) {
+                if (tmp[y * w + x]) lastHit = y
+                if (lastHit - y <= radius) dst[y * w + x] = true
+            }
+        }
+        return dst
     }
 
     /**

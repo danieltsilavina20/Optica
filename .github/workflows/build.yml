@@ -153,6 +153,36 @@ jobs:
           fi
           echo "Depth Anything V2 Small INT8 ready: $(du -h "$MODEL_PATH" | cut -f1) ($FINAL_BYTES bytes)"
 
+      - name: Cache Offline AI Super-Resolution Model (Real-ESRGAN general-x4v3)
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/realesr-general-x4v3.onnx
+          key: optica-realesr-general-x4v3-v1
+
+      - name: Fetch Offline AI Super-Resolution Model if Absent
+        run: |
+          set -euo pipefail
+          SR_PATH="app/src/main/assets/realesr-general-x4v3.onnx"
+          SR_URL="https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx"
+          mkdir -p app/src/main/assets
+          MIN_BYTES=3000000
+          ACTUAL_BYTES=0
+          if [ -f "$SR_PATH" ]; then
+            ACTUAL_BYTES=$(wc -c < "$SR_PATH" | tr -d ' ')
+          fi
+          if [ "$ACTUAL_BYTES" -lt "$MIN_BYTES" ]; then
+            echo "Downloading 100% offline Real-ESRGAN general-x4v3 ONNX (~4.9 MB)..."
+            curl -fSL --retry 5 --retry-all-errors --retry-delay 3 \
+              "$SR_URL" -o "${SR_PATH}.tmp"
+            mv "${SR_PATH}.tmp" "$SR_PATH"
+          fi
+          FINAL_BYTES=$(wc -c < "$SR_PATH" | tr -d ' ')
+          if [ "$FINAL_BYTES" -lt "$MIN_BYTES" ]; then
+            echo "ERROR: Super-Resolution model download too small ($FINAL_BYTES bytes)" >&2
+            exit 1
+          fi
+          echo "Real-ESRGAN general-x4v3 ready: $(du -h "$SR_PATH" | cut -f1) ($FINAL_BYTES bytes)"
+
       - name: Build System ROM APK (org.lineageos.aperture) & Assemble MIO Kitchen Overlay
         run: |
           set -euo pipefail
@@ -211,10 +241,11 @@ jobs:
           # Extract and verify all 10 ARM64 native libraries + tucana profiles from System ROM APK
           TMP_UNZIP="$(mktemp -d)"
           trap 'rm -rf "$TMP_UNZIP"' EXIT
-          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" -d "$TMP_UNZIP"
+          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" "assets/realesr-general-x4v3.onnx" -d "$TMP_UNZIP"
 
           test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
           test -s "$TMP_UNZIP/assets/depth_anything_v2_vits_int8.onnx"
+          test -s "$TMP_UNZIP/assets/realesr-general-x4v3.onnx"
 
           MISSING=0
           {
@@ -292,9 +323,10 @@ jobs:
 
           TMP_UNZIP="$(mktemp -d)"
           trap 'rm -rf "$TMP_UNZIP"' EXIT
-          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" -d "$TMP_UNZIP"
+          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" "assets/realesr-general-x4v3.onnx" -d "$TMP_UNZIP"
           test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
           test -s "$TMP_UNZIP/assets/depth_anything_v2_vits_int8.onnx"
+          test -s "$TMP_UNZIP/assets/realesr-general-x4v3.onnx"
 
           MISSING=0
           for lib in "${EXPECTED_LIBS[@]}"; do

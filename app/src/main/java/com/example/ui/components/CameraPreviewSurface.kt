@@ -496,6 +496,7 @@ fun CameraPreviewSurface(
                             onFirstFrameRendered = {
                                 latestOnFirstFrameRendered(surfaceKey)
                             },
+                            context = context,
                         )
                     }
                     DisposableEffect(glRenderer) {

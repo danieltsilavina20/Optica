@@ -56,6 +56,7 @@ data class LivePortraitMaskFrame(
     val depthGeneration: Int = 0,
     val isDepthCalibrating: Boolean = false,
     val physicalDepthActive: Boolean = false,
+    val capturedAtMs: Long = 0L,
 )
 
 enum class PortraitOpticalLens(
@@ -225,6 +226,7 @@ class PortraitBokehProcessor(
         focusNormY: Float = 0.45f,
         focusDistanceNorm: Float = 0.5f,
         allowTapObject: Boolean = false,
+        capturedAtMs: Long = System.currentTimeMillis(),
     ): LivePortraitMaskFrame? {
         return runCatching {
             // Trigger non-blocking offline 3D depth calibration (immediate on explicit tap, throttled otherwise)
@@ -387,6 +389,7 @@ class PortraitBokehProcessor(
                             depthGeneration = depthGen,
                             isDepthCalibrating = depthEstimator.isCalibratingLive,
                             physicalDepthActive = depthFusion != null && depthFusion.shouldApplyBokeh,
+                            capturedAtMs = capturedAtMs,
                         )
                     }
                 }
@@ -451,6 +454,7 @@ class PortraitBokehProcessor(
                 depthGeneration = fallbackDepthGen,
                 isDepthCalibrating = depthEstimator.isCalibratingLive,
                 physicalDepthActive = fallbackFusion != null && fallbackFusion.shouldApplyBokeh,
+                capturedAtMs = capturedAtMs,
             )
         }.getOrNull()
     }
@@ -491,6 +495,9 @@ class PortraitBokehProcessor(
             policy = policy,
             hasMultipleFaces = hasMultipleFaces,
             protectCoreMask = if (resolvedMode == PortraitSubjectMode.HUMAN_ACTIVE) segAlpha else null,
+            // Never let low-res 224px live depth balloon the sharp contour outside the subject mask;
+            // live depth drives progressive background bokeh softness cleanly without halo rims.
+            allowCoPlanarExpansion = false,
         )
         if (!fusion.shouldApplyBokeh) {
             if (resolvedMode == PortraitSubjectMode.TAP_OBJECT_ACTIVE) {
