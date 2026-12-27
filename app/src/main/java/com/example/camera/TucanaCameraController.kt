@@ -133,10 +133,15 @@ class TucanaCameraController(
     private var activeCharacteristics: CameraCharacteristics? = null
     private var activeSupportedRequestKeys: Set<String> = emptySet()
     private var activeClosedDeferred: CompletableDeferred<Unit>? = null
+    @Volatile
     private var pendingCaptureDeferred: CompletableDeferred<ByteArray>? = null
+    @Volatile
     private var pendingCaptureBitmapDeferred: CompletableDeferred<Bitmap>? = null
+    @Volatile
     private var pendingCaptureBitmapRotation: Int = 0
+    @Volatile
     private var pendingRawDeferred: CompletableDeferred<Pair<Image, TotalCaptureResult?>>? = null
+    @Volatile
     private var pendingCaptureTotalResult: CompletableDeferred<TotalCaptureResult>? = null
     private var activeRepeatingCallback: CameraCaptureSession.CaptureCallback? = null
     private var activeTeleProfile: Tele5xProfile? = null
@@ -884,6 +889,29 @@ class TucanaCameraController(
                                 img.close()
                             }
                         }, cameraHandler)
+                    } else {
+                        setOnImageAvailableListener({ r ->
+                            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                            try {
+                                if (generation.get() != currentGen) return@setOnImageAvailableListener
+                                val deferred = pendingCaptureDeferred
+                                if (deferred != null && !deferred.isCompleted) {
+                                    val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                                        encodeYuvImageToJpeg(img, computeJpegOrientation(chars, activeDisplayRotation))
+                                    } else {
+                                        val buffer = img.planes[0].buffer
+                                        ByteArray(buffer.remaining()).also { buffer.get(it) }
+                                    }
+                                    deferred.complete(bytes)
+                                }
+                            } catch (t: Throwable) {
+                                pendingCaptureDeferred?.let { d ->
+                                    if (!d.isCompleted) d.completeExceptionally(t)
+                                }
+                            } finally {
+                                img.close()
+                            }
+                        }, cameraHandler)
                     }
                 }
             } else {
@@ -899,9 +927,9 @@ class TucanaCameraController(
                 options.cameraMode == OpticaCameraMode.AI_CAM ||
                 (options.faceDetectionEnabled && maxHwFaces <= 0 && options.cameraMode != OpticaCameraMode.VIDEO)
             if (needsLiveAnalysis && tele5xProfile == null && !yuvOnlyPreview) {
-                val analysisTargetWidth = if (options.cameraMode == OpticaCameraMode.BOKEH) 320 else 480
+                val analysisTargetWidth = if (options.cameraMode == OpticaCameraMode.BOKEH) 256 else 480
                 val analysisDefaultSize = if (options.cameraMode == OpticaCameraMode.BOKEH) {
-                    CameraSize(320, 240)
+                    CameraSize(256, 192)
                 } else {
                     CameraSize(480, 360)
                 }
@@ -931,7 +959,7 @@ class TucanaCameraController(
                                     return@setOnImageAvailableListener
                                 }
                                 val now = SystemClock.elapsedRealtime()
-                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 200L else 72L
+                                val minIntervalMs = if (modeNow == OpticaCameraMode.AI_CAM) 200L else 58L
                                 if (now - lastPortraitTickMs.get() < minIntervalMs ||
                                     !isProcessingPortraitLive.compareAndSet(false, true)
                                 ) {
@@ -947,7 +975,7 @@ class TucanaCameraController(
 
                                     val uprightW = if (rot == 90 || rot == 270) h else w
                                     val uprightH = if (rot == 90 || rot == 270) w else h
-                                    val targetAnalysisDim = if (modeNow == OpticaCameraMode.BOKEH) 320f else 360f
+                                    val targetAnalysisDim = if (modeNow == OpticaCameraMode.BOKEH) 256f else 360f
                                     val downScale = minOf(1f, targetAnalysisDim / maxOf(uprightW, uprightH).toFloat())
                                     val dstW = (uprightW * downScale).roundToInt().coerceAtLeast(96)
                                     val dstH = (uprightH * downScale).roundToInt().coerceAtLeast(96)
@@ -1982,22 +2010,7 @@ class TucanaCameraController(
                     }
 
                     if (activeTeleProfile?.yuvOnlyPreview != true) {
-                        reader.setOnImageAvailableListener({ r ->
-                            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                            try {
-                                val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                                    encodeYuvImageToJpeg(img, jpegOrientation)
-                                } else {
-                                    val buffer = img.planes[0].buffer
-                                    ByteArray(buffer.remaining()).also { buffer.get(it) }
-                                }
-                                attemptDeferred.complete(bytes)
-                            } catch (t: Throwable) {
-                                attemptDeferred.completeExceptionally(t)
-                            } finally {
-                                img.close()
-                            }
-                        }, cameraHandler)
+                        attachLiveDeferredCaptureListener(reader, chars, generation.get())
                     }
 
                     val captureBuilder = buildSafeRequest(
@@ -2445,16 +2458,18 @@ class TucanaCameraController(
                 ),
             )
         } catch (t: Throwable) {
-            // Last-chance guaranteed raw JPEG save so no captured photo is ever silently lost
-            val fallbackUri = runCatching {
-                MediaStorageHelper.saveJpegCapture(
-                    context = context,
-                    jpegBytes = grab.rawJpegBytes,
-                    cameraId = grab.nodeId,
-                    badge = grab.nodeBadge,
-                    suffix = suffix,
-                ).getOrNull()
-            }.getOrNull()
+            // Last-chance guaranteed raw JPEG save inside NonCancellable so no captured photo is ever silently lost
+            val fallbackUri = withContext(NonCancellable) {
+                runCatching {
+                    MediaStorageHelper.saveJpegCapture(
+                        context = context,
+                        jpegBytes = grab.rawJpegBytes,
+                        cameraId = grab.nodeId,
+                        badge = grab.nodeBadge,
+                        suffix = suffix,
+                    ).getOrNull()
+                }.getOrNull()
+            }
             if (fallbackUri != null) {
                 onLog(logEntry(grab.nodeId, LogLevel.WARN, "Sauvegarde de secours effectuée: ${t.message}"))
                 Result.success(
@@ -2640,22 +2655,7 @@ class TucanaCameraController(
             pendingCaptureDeferred = frameDeferred
 
             if (activeTeleProfile?.yuvOnlyPreview != true) {
-                reader.setOnImageAvailableListener({ r ->
-                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                            encodeYuvImageToJpeg(img, jpegOrientation)
-                        } else {
-                            val buffer = img.planes[0].buffer
-                            ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        }
-                        frameDeferred.complete(bytes)
-                    } catch (t: Throwable) {
-                        frameDeferred.completeExceptionally(t)
-                    } finally {
-                        img.close()
-                    }
-                }, cameraHandler)
+                attachLiveDeferredCaptureListener(reader, chars, generation.get())
             }
 
             val builder = buildSafeRequest(
@@ -2873,17 +2873,7 @@ class TucanaCameraController(
                 onAiStage("IA · ${det.badgeLabel} (${i + 1}/$frameCount)")
                 val frameDeferred = CompletableDeferred<ByteArray>()
                 pendingCaptureDeferred = frameDeferred
-                reader.setOnImageAvailableListener({ r ->
-                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val buffer = img.planes[0].buffer
-                        frameDeferred.complete(ByteArray(buffer.remaining()).also { buffer.get(it) })
-                    } catch (t: Throwable) {
-                        frameDeferred.completeExceptionally(t)
-                    } finally {
-                        img.close()
-                    }
-                }, cameraHandler)
+                attachLiveDeferredCaptureListener(reader, chars, generation.get())
 
                 val builder = buildSafeRequest(
                     device = device,
@@ -3057,22 +3047,7 @@ class TucanaCameraController(
                 val hdrResultRef = java.util.concurrent.atomic.AtomicReference<TotalCaptureResult?>(null)
                 pendingCaptureDeferred = frameDeferred
 
-                reader.setOnImageAvailableListener({ r ->
-                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                            encodeYuvImageToJpeg(img, jpegOrientation)
-                        } else {
-                            val buffer = img.planes[0].buffer
-                            ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        }
-                        frameDeferred.complete(bytes)
-                    } catch (t: Throwable) {
-                        frameDeferred.completeExceptionally(t)
-                    } finally {
-                        img.close()
-                    }
-                }, cameraHandler)
+                attachLiveDeferredCaptureListener(reader, chars, generation.get())
 
                 val builder = buildSafeRequest(
                     device = device,
@@ -3146,7 +3121,26 @@ class TucanaCameraController(
                 error("Aucune trame HDR+ capturée")
             }
             val appliedHdrZoom = if (minAppliedHalZoom == Float.MAX_VALUE) 1.0f else minAppliedHalZoom
+            val fallbackBaseBytes = capturedBytes.first().first
+            val fallbackSuffix = suffixOverride ?: when {
+                isBokehMode -> "Bokeh_HDR+"
+                isOpticalPortrait -> "Portrait_HDR+"
+                hdrMode == OpticaHdrMode.ENHANCED_HDR -> "HDR_Enhanced"
+                hdrMode == OpticaHdrMode.HDR_PLUS -> "HDR+"
+                else -> "HDR"
+            }
 
+            // Sensor bracket is complete — immediately unpause live Bokeh & release AF lock
+            if (isBokehMode || isOpticalPortrait) {
+                if (portraitLockUsed) {
+                    releaseAfLockLocked(device, session, node, chars)
+                    portraitLockUsed = false
+                }
+                isPortraitCapturePaused = false
+            }
+
+            return withContext(NonCancellable) {
+                try {
             onHdrStage("Fusion $hdrLabel…")
             val decodedFrames = mutableListOf<Pair<Bitmap, Float>>()
             val maxHdrSide = 4096
@@ -3294,7 +3288,7 @@ class TucanaCameraController(
                 jpegBytes = finalBytes,
                 cameraId = node.id,
                 badge = node.shortBadge,
-                suffix = suffix,
+                suffix = fallbackSuffix,
             ).getOrThrow()
 
             onLog(
@@ -3314,6 +3308,33 @@ class TucanaCameraController(
                     isPortraitEditable = false,
                 ),
             )
+                } catch (postErr: Throwable) {
+                    val savedUri = runCatching {
+                        MediaStorageHelper.saveJpegCapture(
+                            context = context,
+                            jpegBytes = fallbackBaseBytes,
+                            cameraId = node.id,
+                            badge = node.shortBadge,
+                            suffix = fallbackSuffix,
+                        ).getOrNull()
+                    }.getOrNull()
+                    if (savedUri != null) {
+                        onLog(logEntry(node.id, LogLevel.WARN, "HDR+ secours enregistré: ${postErr.message}"))
+                        Result.success(
+                            CapturedPhoto(
+                                uri = savedUri,
+                                cameraId = node.id,
+                                resolutionLabel = activeCaptureSize?.label ?: "${reader.width}×${reader.height}",
+                                byteSize = fallbackBaseBytes.size,
+                                thumbnail = decodeThumbnailBitmap(fallbackBaseBytes, decodeRot),
+                                isPortraitEditable = false,
+                            ),
+                        )
+                    } else {
+                        throw postErr
+                    }
+                }
+            }
         } catch (t: Throwable) {
             pendingCaptureDeferred = null
             onLog(logEntry(node.id, LogLevel.ERROR, "Échec capture HDR+: ${t.message}"))
@@ -3365,22 +3386,7 @@ class TucanaCameraController(
                 pendingCaptureDeferred = frameDeferred
 
                 if (activeTeleProfile?.yuvOnlyPreview != true) {
-                    reader.setOnImageAvailableListener({ r ->
-                        val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                        try {
-                            val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                                encodeYuvImageToJpeg(img, jpegOrientation)
-                            } else {
-                                val buffer = img.planes[0].buffer
-                                ByteArray(buffer.remaining()).also { buffer.get(it) }
-                            }
-                            frameDeferred.complete(bytes)
-                        } catch (t: Throwable) {
-                            frameDeferred.completeExceptionally(t)
-                        } finally {
-                            img.close()
-                        }
-                    }, cameraHandler)
+                    attachLiveDeferredCaptureListener(reader, chars, generation.get())
                 }
 
                 val builder = buildSafeRequest(
@@ -3437,7 +3443,11 @@ class TucanaCameraController(
                 }
             }
             val appliedNightZoom = if (minNightHalZoom == Float.MAX_VALUE) 1.0f else minNightHalZoom
+            val nightFallbackBytes = capturedBytesList.firstOrNull()
+                ?: error("Aucune trame Nuit capturée")
 
+            withContext(NonCancellable) {
+                try {
             onNightProgress(0.75f)
             val bitmaps = mutableListOf<Bitmap>()
             val maxSide = 3264
@@ -3537,6 +3547,32 @@ class TucanaCameraController(
                     thumbnail = thumb,
                 ),
             )
+                } catch (postErr: Throwable) {
+                    val savedUri = runCatching {
+                        MediaStorageHelper.saveJpegCapture(
+                            context = context,
+                            jpegBytes = nightFallbackBytes,
+                            cameraId = node.id,
+                            badge = node.shortBadge,
+                            suffix = suffixOverride,
+                        ).getOrNull()
+                    }.getOrNull()
+                    if (savedUri != null) {
+                        onLog(logEntry(node.id, LogLevel.WARN, "Mode Nuit secours enregistré: ${postErr.message}"))
+                        Result.success(
+                            CapturedPhoto(
+                                uri = savedUri,
+                                cameraId = node.id,
+                                resolutionLabel = activeCaptureSize?.label ?: "${reader.width}×${reader.height}",
+                                byteSize = nightFallbackBytes.size,
+                                thumbnail = decodeThumbnailBitmap(nightFallbackBytes, decodeRot),
+                            ),
+                        )
+                    } else {
+                        throw postErr
+                    }
+                }
+            }
         } catch (t: Throwable) {
             pendingCaptureDeferred = null
             onLog(logEntry(node.id, LogLevel.ERROR, "Échec mode Nuit: ${t.message}"))
@@ -3576,22 +3612,7 @@ class TucanaCameraController(
                 val frameDeferred = CompletableDeferred<ByteArray>()
                 val mfsr108ResultRef = java.util.concurrent.atomic.AtomicReference<TotalCaptureResult?>(null)
                 pendingCaptureDeferred = frameDeferred
-                reader.setOnImageAvailableListener({ r ->
-                    val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val bytes = if (img.format == ImageFormat.YUV_420_888) {
-                            encodeYuvImageToJpeg(img, jpegOrientation)
-                        } else {
-                            val buffer = img.planes[0].buffer
-                            ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        }
-                        frameDeferred.complete(bytes)
-                    } catch (t: Throwable) {
-                        frameDeferred.completeExceptionally(t)
-                    } finally {
-                        img.close()
-                    }
-                }, cameraHandler)
+                attachLiveDeferredCaptureListener(reader, chars, generation.get())
 
                 val builder = buildSafeRequest(
                     device = device,
@@ -5099,6 +5120,9 @@ class TucanaCameraController(
                         // Fall through to caller's check
                     } finally {
                         acceptBurst.set(false)
+                        if (activeTeleProfile?.yuvOnlyPreview != true) {
+                            attachLiveDeferredCaptureListener(reader, chars, generation.get())
+                        }
                     }
                     return synchronized(burstLock) {
                         burst.isNotEmpty() || burstBitmaps.isNotEmpty()
@@ -5459,6 +5483,35 @@ class TucanaCameraController(
             remainingZoom = remaining,
             targetLongSide = maxOf(source.width, source.height).coerceIn(1440, 2592),
         )
+    }
+
+    private fun attachLiveDeferredCaptureListener(
+        reader: ImageReader,
+        chars: CameraCharacteristics,
+        expectedGen: Long,
+    ) {
+        reader.setOnImageAvailableListener({ r ->
+            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            try {
+                if (generation.get() != expectedGen) return@setOnImageAvailableListener
+                val deferred = pendingCaptureDeferred
+                if (deferred != null && !deferred.isCompleted) {
+                    val bytes = if (img.format == ImageFormat.YUV_420_888) {
+                        encodeYuvImageToJpeg(img, computeJpegOrientation(chars, activeDisplayRotation))
+                    } else {
+                        val buffer = img.planes[0].buffer
+                        ByteArray(buffer.remaining()).also { buffer.get(it) }
+                    }
+                    deferred.complete(bytes)
+                }
+            } catch (t: Throwable) {
+                pendingCaptureDeferred?.let { d ->
+                    if (!d.isCompleted) d.completeExceptionally(t)
+                }
+            } finally {
+                img.close()
+            }
+        }, cameraHandler)
     }
 
     private fun computeJpegOrientation(chars: CameraCharacteristics, displayRotation: Int): Int {

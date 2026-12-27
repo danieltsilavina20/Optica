@@ -183,6 +183,8 @@ class PortraitBokehProcessor(
         val height: Int,
         val timestampMs: Long,
         val isHuman: Boolean,
+        val focusNormX: Float,
+        val focusNormY: Float,
     )
 
     @Volatile
@@ -378,7 +380,7 @@ class PortraitBokehProcessor(
                             null
                         }
                         if (finalPresence > 0.15f && rgbaOut.size >= outW * outH * 4) {
-                            snapshotLiveMask(rgbaOut, outW, outH, finalMode == PortraitSubjectMode.HUMAN_ACTIVE)
+                            snapshotLiveMask(rgbaOut, outW, outH, finalMode == PortraitSubjectMode.HUMAN_ACTIVE, effectiveFocusX, effectiveFocusY)
                         }
                         return@runCatching LivePortraitMaskFrame(
                             rgbaBytes = rgbaOut,
@@ -456,6 +458,8 @@ class PortraitBokehProcessor(
                     fallbackFrame.width,
                     fallbackFrame.height,
                     finalFallbackMode == PortraitSubjectMode.HUMAN_ACTIVE,
+                    effectiveFocusX,
+                    effectiveFocusY,
                 )
             }
             fallbackFrame.copy(
@@ -566,7 +570,14 @@ class PortraitBokehProcessor(
         return fusion
     }
 
-    private fun snapshotLiveMask(rgba: ByteArray, w: Int, h: Int, isHuman: Boolean) {
+    private fun snapshotLiveMask(
+        rgba: ByteArray,
+        w: Int,
+        h: Int,
+        isHuman: Boolean,
+        focusNormX: Float = 0.5f,
+        focusNormY: Float = 0.45f,
+    ) {
         val n = w * h
         if (w < 16 || h < 16 || rgba.size < n * 4) return
         val alpha = FloatArray(n)
@@ -583,13 +594,34 @@ class PortraitBokehProcessor(
                 height = h,
                 timestampMs = System.currentTimeMillis(),
                 isHuman = isHuman,
+                focusNormX = focusNormX,
+                focusNormY = focusNormY,
             )
         }
     }
 
-    private fun getFreshLiveMaskSnapshot(maxAgeMs: Long = 3500L): LiveMaskSnapshot? {
+    private fun getFreshLiveMaskSnapshot(
+        maxAgeMs: Long = 450L,
+        expectedFocusX: Float? = null,
+        expectedFocusY: Float? = null,
+        maxFocusDrift: Float = 0.10f,
+    ): LiveMaskSnapshot? {
         val snap = lastGoodLiveSnapshot ?: return null
-        return if (System.currentTimeMillis() - snap.timestampMs <= maxAgeMs) snap else null
+        val nowMs = System.currentTimeMillis()
+        if (!isLiveSnapshotReusable(
+                snapshotTimestampMs = snap.timestampMs,
+                nowMs = nowMs,
+                maxAgeMs = maxAgeMs,
+                snapshotFocusX = snap.focusNormX,
+                snapshotFocusY = snap.focusNormY,
+                expectedFocusX = expectedFocusX,
+                expectedFocusY = expectedFocusY,
+                maxFocusDrift = maxFocusDrift,
+            )
+        ) {
+            return null
+        }
+        return snap
     }
 
     private fun buildKotlinFallbackLiveMask(
@@ -732,7 +764,7 @@ class PortraitBokehProcessor(
                 val da = kotlin.math.abs(refined[i] - pMask[i])
                 val motion = ((dl - 2.0f) / 7.5f).coerceIn(0f, 1f)
                 val jump = ((da - 0.08f) / 0.22f).coerceIn(0f, 1f)
-                val w = (0.48f + 0.50f * maxOf(motion, jump)).coerceIn(0.48f, 0.98f)
+                val w = (0.76f + 0.22f * maxOf(motion, jump)).coerceIn(0.76f, 0.98f)
                 refined[i] = (pMask[i] * (1f - w) + refined[i] * w).coerceIn(0f, 1f)
             }
         }
@@ -801,8 +833,8 @@ class PortraitBokehProcessor(
         val fallbackMaskH = 64
         return try {
             onStage("Segmentation précision…")
-            // 768px analysis is ~3x faster than 1280px on Snapdragon 730G with silky hair/edge accuracy
-            val maxAnalysisDim = 768
+            // 512px analysis is ~2.2x faster than 768px on Snapdragon 730G with crisp guided-filtered hair/edges
+            val maxAnalysisDim = 512
             val scale = minOf(
                 1f,
                 maxAnalysisDim.toFloat() / maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1),
@@ -832,7 +864,12 @@ class PortraitBokehProcessor(
                 val effectiveFocusX = if (userOverrodeFocus || eyeAnchor == null) focusNormX else eyeAnchor.first
                 val effectiveFocusY = if (userOverrodeFocus || eyeAnchor == null) focusNormY else eyeAnchor.second
 
-                val freshLive = getFreshLiveMaskSnapshot()
+                val freshLive = getFreshLiveMaskSnapshot(
+                    maxAgeMs = 450L,
+                    expectedFocusX = effectiveFocusX,
+                    expectedFocusY = effectiveFocusY,
+                    maxFocusDrift = 0.10f,
+                )
                 val effectiveAllowTap = allowTapObject || (freshLive != null)
 
                 val segData = segmentationEngine.segmentStillPortrait(
@@ -993,7 +1030,7 @@ class PortraitBokehProcessor(
                 // True offline 3D monocular depth AI fusion: preserves co-planar adjacent subjects/objects
                 // and computes real focal-plane Circle-of-Confusion for progressive optical bokeh.
                 onStage("Profondeur 3D IA offline…")
-                val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 392)
+                val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 280)
                 var depthCocForRender: FloatArray? = null
                 var depthSpread = 0f
                 var physicalDepthActive = false
@@ -2389,6 +2426,30 @@ class PortraitBokehProcessor(
         private fun smoothStepCompanion(edge0: Float, edge1: Float, x: Float): Float {
             val t = ((x - edge0) / (edge1 - edge0).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
             return t * t * (3f - 2f * t)
+        }
+
+        /**
+         * Guards `LiveMaskReuse` on still captures so a stale (>450ms) or focus-shifted (>0.10)
+         * live silhouette can never be burned onto a new photo.
+         */
+        fun isLiveSnapshotReusable(
+            snapshotTimestampMs: Long,
+            nowMs: Long,
+            maxAgeMs: Long = 450L,
+            snapshotFocusX: Float,
+            snapshotFocusY: Float,
+            expectedFocusX: Float?,
+            expectedFocusY: Float?,
+            maxFocusDrift: Float = 0.10f,
+        ): Boolean {
+            val age = nowMs - snapshotTimestampMs
+            if (age < 0L || age > maxAgeMs) return false
+            if (expectedFocusX != null && expectedFocusY != null) {
+                val dx = kotlin.math.abs(snapshotFocusX - expectedFocusX)
+                val dy = kotlin.math.abs(snapshotFocusY - expectedFocusY)
+                if (dx > maxFocusDrift || dy > maxFocusDrift) return false
+            }
+            return true
         }
 
         /**

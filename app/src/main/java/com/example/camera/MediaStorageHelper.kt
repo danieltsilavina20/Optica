@@ -34,7 +34,7 @@ object MediaStorageHelper {
         suffix: String? = null,
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
             val extra = if (suffix.isNullOrBlank()) "" else "_$suffix"
             val fileName = "IMG_${timestamp}_OPTICA_ID${cameraId}_${safeBadge}${extra}.jpg"
@@ -89,7 +89,7 @@ object MediaStorageHelper {
         badge: String,
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val safeBadge = badge.replace(Regex("[^A-Za-z0-9_-]"), "")
             val fileName = "RAW_${timestamp}_OPTICA_ID${cameraId}_${safeBadge}.dng"
 
@@ -150,7 +150,7 @@ object MediaStorageHelper {
 
     fun createTempVideoFile(context: Context, cameraId: String): File {
         val dir = File(context.cacheDir, "videos").apply { mkdirs() }
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         return File(dir, "VID_${timestamp}_OPTICA_ID${cameraId}.mp4")
     }
 

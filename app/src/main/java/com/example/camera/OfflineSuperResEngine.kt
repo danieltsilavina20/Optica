@@ -82,15 +82,20 @@ object SuperResPolicyEngine {
         val z = zoomRatio.coerceAtLeast(1.0f)
         val sharp = sharpnessScore.coerceIn(0f, 1f)
 
-        // Portraits keep gentle natural skin restraint even when soft
+        // Portraits keep gentle natural skin restraint even when soft; Bokeh background blur
+        // intentionally lowers global sharpness, so 1x Bokeh uses fast native optica_hd instead.
         if (isPortrait || isBokeh) {
-            val run = isSuperResZoomBurst || z >= 1.8f || sharp < 0.42f
+            val run = if (isBokeh) {
+                isSuperResZoomBurst || z >= 1.8f
+            } else {
+                isSuperResZoomBurst || z >= 1.8f || sharp < 0.34f
+            }
             if (!run) {
                 return SuperResDecision(
                     shouldRun = false,
                     detailBlendWeight = 0f,
                     targetUpscaleLongSide = null,
-                    modeLabel = "SkipSharpPortrait",
+                    modeLabel = if (isBokeh) "SkipFastBokehHd" else "SkipSharpPortrait",
                 )
             }
             val blend = when {

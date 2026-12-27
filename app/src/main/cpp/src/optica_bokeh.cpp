@@ -1306,11 +1306,11 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
             } else {
                 sess.human_confirm_streak = std::max(0, sess.human_confirm_streak - 1);
                 sess.human_missing_frames++;
-                use_human_mode = (sess.prev_was_human && sess.human_missing_frames < 3);
+                use_human_mode = (sess.prev_was_human && sess.human_missing_frames < 2);
             }
             if (use_human_mode && !valid_human) {
-                // Keep previous frame alive briefly during brief human dip rather than flashing object mode
-                sess.presence_fade = std::min(1.0f, std::max(0.82f, sess.presence_fade));
+                // Allow at most 1 brief frame hold so a moving subject never leaves a frozen cutout behind
+                sess.presence_fade = std::min(1.0f, std::max(0.76f, sess.presence_fade));
                 env->ReleaseFloatArrayElements(raw_mask_array, raw_ptr, JNI_ABORT);
                 return sess.presence_fade;
             }
@@ -1437,7 +1437,7 @@ Java_com_example_camera_OpticaNativeEngine_nativeComputePortraitLiveMask(
                         const float da = std::abs(refined[i] - sess.prev_alpha[i]);
                         const float motion = std::clamp((dl - 1.8f) / 7.0f, 0.0f, 1.0f);
                         const float mask_jump = std::clamp((da - 0.07f) / 0.20f, 0.0f, 1.0f);
-                        const float update_w = std::clamp(0.48f + 0.50f * std::max(motion, mask_jump), 0.48f, 0.98f);
+                        const float update_w = std::clamp(0.76f + 0.22f * std::max(motion, mask_jump), 0.76f, 0.98f);
                         const float stabilized = sess.prev_alpha[i] * (1.0f - update_w) + refined[i] * update_w;
                         refined[i] = optica::clamp01(stabilized);
                     }

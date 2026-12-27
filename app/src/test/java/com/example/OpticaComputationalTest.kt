@@ -1425,4 +1425,103 @@ class OpticaComputationalTest {
             }
         }
     }
+
+    @Test
+    fun `mask UV transform applies center-crop before top-down shift with exact Y sign`() {
+        // Suppose subject moved DOWN (+0.02) and RIGHT (+0.015) in top-down bitmap space.
+        // At center-bottom-ish preview UV (0.5, 0.3) with vertical crop (scaleY=0.8, offY=0.1):
+        // cropped = (0.5, 0.34), topDown = (0.5, 0.66), shifted topDown = (0.485, 0.64).
+        val (mx, my) = com.example.ui.components.PortraitPreviewGLRenderer.mapPreviewUvToMaskUv(
+            uvX = 0.50f,
+            uvY = 0.30f,
+            cropScaleX = 1.0f,
+            cropScaleY = 0.8f,
+            cropOffX = 0.0f,
+            cropOffY = 0.1f,
+            shiftTopDownX = 0.015f,
+            shiftTopDownY = 0.020f,
+        )
+        assertEquals(0.485f, mx, 0.0005f)
+        assertEquals(0.640f, my, 0.0005f)
+    }
+
+    @Test
+    fun `bounded mask shift deadzones jitter rejects low confidence and clamps large parallax`() {
+        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.05f, 0.05f, confidence = 0.45f, ageMs = 60L))
+        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.05f, 0.05f, confidence = 0.90f, ageMs = 10L))
+        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.001f, -0.001f, confidence = 0.90f, ageMs = 60L))
+
+        val (clampedX, clampedY) = com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.18f, -0.22f, confidence = 0.95f, ageMs = 80L)
+        assertEquals(0.028f, clampedX, 0.0001f)
+        assertEquals(-0.028f, clampedY, 0.0001f)
+    }
+
+    @Test
+    fun `LiveMaskReuse guard rejects stale or focus-shifted masks`() {
+        assertTrue(
+            PortraitBokehProcessor.isLiveSnapshotReusable(
+                snapshotTimestampMs = 10_000L,
+                nowMs = 10_300L,
+                snapshotFocusX = 0.50f,
+                snapshotFocusY = 0.45f,
+                expectedFocusX = 0.52f,
+                expectedFocusY = 0.47f,
+            ),
+        )
+        // Old 3.5s ghost mask must NEVER be reused
+        assertFalse(
+            PortraitBokehProcessor.isLiveSnapshotReusable(
+                snapshotTimestampMs = 10_000L,
+                nowMs = 13_500L,
+                snapshotFocusX = 0.50f,
+                snapshotFocusY = 0.45f,
+                expectedFocusX = 0.50f,
+                expectedFocusY = 0.45f,
+            ),
+        )
+        // Fresh mask from a different focus target must NEVER be reused
+        assertFalse(
+            PortraitBokehProcessor.isLiveSnapshotReusable(
+                snapshotTimestampMs = 10_000L,
+                nowMs = 10_150L,
+                snapshotFocusX = 0.25f,
+                snapshotFocusY = 0.45f,
+                expectedFocusX = 0.65f,
+                expectedFocusY = 0.45f,
+            ),
+        )
+    }
+
+    @Test
+    fun `SuperResPolicy skips slow tiled SR on 1x Bokeh even when background blur lowers sharpness`() {
+        val bokeh1x = com.example.camera.SuperResPolicyEngine.decide(
+            zoomRatio = 1.0f,
+            sharpnessScore = 0.18f, // blurred bokeh background pulls global score down
+            sourceLongSide = 4032,
+            isPortrait = false,
+            isBokeh = true,
+            isAiCam = false,
+            isSuperResZoomBurst = false,
+        )
+        assertFalse("1x Bokeh must use fast native optica_hd instead of slow tiled Real-ESRGAN", bokeh1x.shouldRun)
+
+        val bokeh2x = com.example.camera.SuperResPolicyEngine.decide(
+            zoomRatio = 2.0f,
+            sharpnessScore = 0.18f,
+            sourceLongSide = 4032,
+            isPortrait = false,
+            isBokeh = true,
+            isAiCam = false,
+            isSuperResZoomBurst = false,
+        )
+        assertTrue("Zoomed Bokeh >= 1.8x should still run Real-ESRGAN", bokeh2x.shouldRun)
+    }
+
+    @Test
+    fun `MediaStorageHelper uses millisecond-unique timestamps to prevent rapid-shot collisions`() {
+        val root = java.io.File(".").let { if (java.io.File(it, "app/src/main/java/com/example/camera/MediaStorageHelper.kt").exists()) it else java.io.File(it, "..") }
+        val src = java.io.File(root, "app/src/main/java/com/example/camera/MediaStorageHelper.kt").readText()
+        val msCount = Regex("""SimpleDateFormat\("yyyyMMdd_HHmmss_SSS"""").findAll(src).count()
+        assertTrue("Expected millisecond timestamps in JPEG/DNG/Video helpers (found $msCount)", msCount >= 3)
+    }
 }

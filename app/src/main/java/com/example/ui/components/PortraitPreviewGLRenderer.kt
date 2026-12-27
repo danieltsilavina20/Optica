@@ -640,8 +640,8 @@ class PortraitPreviewGLRenderer(
 
     private fun ensureKawaseFbos(vw: Int, vh: Int) {
         if (!bokehProgramsReady) return
-        // Cap live FBO long side at 600px for crisp contours with cooler Snapdragon 730G thermals
-        val baseScale = minOf(0.5f, 600f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
+        // Cap live FBO long side at 512px for crisp contours and silky 26-30 fps on Snapdragon 730G
+        val baseScale = minOf(0.5f, 512f / maxOf(vw, vh).coerceAtLeast(1).toFloat())
         val bw = (vw * baseScale).toInt().coerceAtLeast(160)
         val bh = (vh * baseScale).toInt().coerceAtLeast(160)
         val currentBase = baseFbo
@@ -717,20 +717,21 @@ class PortraitPreviewGLRenderer(
         val nx = frame.focusNormX.coerceIn(0.08f, 0.92f)
         val ny = frame.focusNormY.coerceIn(0.08f, 0.92f)
         lastAfFocusedState = frame.afFocused
-        // Compensate remaining frame latency using rigid translation shift from optica_tracker
-        if (frame.shiftConfidence >= 0.45f) {
-            val ageMs = if (frame.capturedAtMs > 0L) {
-                (System.currentTimeMillis() - frame.capturedAtMs).coerceIn(0L, 120L)
-            } else {
-                0L
-            }
-            val lead = (ageMs.toFloat() / 66f).coerceIn(0f, 0.85f)
-            maskShiftNormX = (frame.shiftNormX * lead).coerceIn(-0.08f, 0.08f)
-            maskShiftNormY = (frame.shiftNormY * lead).coerceIn(-0.08f, 0.08f)
+        // Strictly bounded, high-confidence latency shift in top-down analysis UV space
+        // so background parallax can never drag the sharp silhouette off the real subject.
+        val ageMs = if (frame.capturedAtMs > 0L) {
+            (System.currentTimeMillis() - frame.capturedAtMs).coerceIn(0L, 120L)
         } else {
-            maskShiftNormX = 0f
-            maskShiftNormY = 0f
+            0L
         }
+        val (clampedSx, clampedSy) = computeBoundedMaskShift(
+            shiftNormX = frame.shiftNormX,
+            shiftNormY = frame.shiftNormY,
+            confidence = frame.shiftConfidence,
+            ageMs = ageMs,
+        )
+        maskShiftNormX = clampedSx
+        maskShiftNormY = clampedSy
 
         targetPresence = frame.presenceAlpha.coerceIn(0f, 1f)
         targetFocusGain = if (frame.afFocused) 1.0f else 0.72f
@@ -971,7 +972,7 @@ class PortraitPreviewGLRenderer(
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
                 // Pass 3b: Fast 28-tap Golden-Angle Optical Aperture Disc bokeh (strictly >= 3.8)
-                val discRadiusPx = ((4.0f + curved * 18.0f) * focusDofScale).coerceAtLeast(3.8f)
+                val discRadiusPx = ((4.0f + curved * 11.8f) * focusDofScale).coerceIn(3.8f, 15.8f)
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, kUp2!!.fboId)
                 GLES20.glViewport(0, 0, kUp2.width, kUp2.height)
                 GLES20.glUseProgram(kawaseUpProgram)
@@ -1187,6 +1188,54 @@ class PortraitPreviewGLRenderer(
     companion object {
         private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
 
+        /**
+         * Pure JVM-testable mask latency shift gating in top-down analysis bitmap UV space.
+         * Deadzones micro-jitter and strictly caps max compensation to +/-0.028 so global
+         * background parallax can never push a sharp silhouette off the real subject.
+         */
+        internal fun computeBoundedMaskShift(
+            shiftNormX: Float,
+            shiftNormY: Float,
+            confidence: Float,
+            ageMs: Long,
+        ): Pair<Float, Float> {
+            if (!shiftNormX.isFinite() || !shiftNormY.isFinite() || !confidence.isFinite()) {
+                return 0f to 0f
+            }
+            if (confidence < 0.62f || ageMs < 28L) {
+                return 0f to 0f
+            }
+            val lead = (ageMs.coerceIn(0L, 100L).toFloat() / 66f).coerceIn(0f, 0.72f)
+            val rawX = shiftNormX * lead
+            val rawY = shiftNormY * lead
+            val dx = if (abs(rawX) < 0.002f) 0f else rawX.coerceIn(-0.028f, 0.028f)
+            val dy = if (abs(rawY) < 0.002f) 0f else rawY.coerceIn(-0.028f, 0.028f)
+            return dx to dy
+        }
+
+        /**
+         * Pure JVM-testable mirror of GLSL `toMaskUv(vec2 uv)`:
+         * applies center-crop FIRST, converts OpenGL bottom-up Y to top-down bitmap Y,
+         * and ONLY THEN subtracts the top-down rigid shift vector.
+         */
+        internal fun mapPreviewUvToMaskUv(
+            uvX: Float,
+            uvY: Float,
+            cropScaleX: Float,
+            cropScaleY: Float,
+            cropOffX: Float,
+            cropOffY: Float,
+            shiftTopDownX: Float,
+            shiftTopDownY: Float,
+        ): Pair<Float, Float> {
+            val croppedX = uvX * cropScaleX + cropOffX
+            val croppedY = uvY * cropScaleY + cropOffY
+            val topDownY = 1.0f - croppedY
+            val mx = (croppedX - shiftTopDownX).coerceIn(0.001f, 0.999f)
+            val my = (topDownY - shiftTopDownY).coerceIn(0.001f, 0.999f)
+            return mx to my
+        }
+
         // ---------------- GLSL ES 3.00 SHADERS ----------------
         private const val BASE_VS_ES3 = """#version 300 es
             in vec2 aPos;
@@ -1244,9 +1293,9 @@ class PortraitPreviewGLRenderer(
             out vec4 fragColor;
 
             vec2 toMaskUv(vec2 uv) {
-                vec2 shifted = clamp(uv - uMaskShiftUv, vec2(0.001), vec2(0.999));
-                vec2 cropped = shifted * uCropScaleOffset.xy + uCropScaleOffset.zw;
-                return vec2(cropped.x, 1.0 - cropped.y);
+                vec2 cropped = uv * uCropScaleOffset.xy + uCropScaleOffset.zw;
+                vec2 topDown = vec2(cropped.x, 1.0 - cropped.y);
+                return clamp(topDown - uMaskShiftUv, vec2(0.001), vec2(0.999));
             }
 
             float colorEdgeDist2(vec3 a, vec3 b) {
@@ -1561,9 +1610,9 @@ class PortraitPreviewGLRenderer(
             varying vec2 vUv;
 
             vec2 toMaskUv(vec2 uv) {
-                vec2 shifted = clamp(uv - uMaskShiftUv, vec2(0.001), vec2(0.999));
-                vec2 cropped = shifted * uCropScaleOffset.xy + uCropScaleOffset.zw;
-                return vec2(cropped.x, 1.0 - cropped.y);
+                vec2 cropped = uv * uCropScaleOffset.xy + uCropScaleOffset.zw;
+                vec2 topDown = vec2(cropped.x, 1.0 - cropped.y);
+                return clamp(topDown - uMaskShiftUv, vec2(0.001), vec2(0.999));
             }
 
             float colorEdgeDist2(vec3 a, vec3 b) {

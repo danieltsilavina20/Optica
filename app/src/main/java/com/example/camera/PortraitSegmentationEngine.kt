@@ -397,7 +397,7 @@ class PortraitSegmentationEngine(
             val modelBytes = ctx.assets.open("u2netp.onnx").use { it.readBytes() }
             val env = OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(4)
+                setIntraOpNumThreads(2)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
             val session = env.createSession(modelBytes, opts)
