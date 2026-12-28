@@ -255,7 +255,7 @@ data class OpticaUiState(
             cameraMode: OpticaCameraMode = OpticaCameraMode.PHOTO,
         ): String {
             if (cameraId == "5") return "id5_${tele5xProfile.name}"
-            return if (cameraMode == OpticaCameraMode.BOKEH) "bokeh_gl" else "std_texture"
+            return "std_texture"
         }
 
         fun baseZoomForLens(cameraId: String): Float = when (cameraId) {
@@ -794,14 +794,15 @@ class OpticaViewModel(
         snapshotProvider: (() -> Bitmap?)? = null,
     ) {
         lensSwitchDebounceJob?.cancel()
+        val effectiveMode = if (mode == OpticaCameraMode.BOKEH) OpticaCameraMode.PORTRAIT else mode
         val state = _uiState.value
-        if (state.cameraMode == mode) return
+        if (state.cameraMode == effectiveMode) return
         if (state.sessionState is SessionVisualState.Recording) return
 
         val currentId = state.selectedCameraId ?: "0"
-        val nextId = when (mode) {
+        val nextId = when (effectiveMode) {
             OpticaCameraMode.PRO_108MP -> if (state.rearLenses.any { it.id == "0" }) "0" else currentId
-            OpticaCameraMode.BOKEH, OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
+            OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
                 rearLenses = state.rearLenses,
                 isFrontCameraSelected = state.isFrontCameraSelected,
                 currentId = currentId,
@@ -812,15 +813,14 @@ class OpticaViewModel(
             OpticaUiState.baseZoomForLens(nextId)
         } else {
             state.globalZoom.coerceIn(
-                if (mode == OpticaCameraMode.PRO_108MP ||
-                    mode == OpticaCameraMode.BOKEH ||
-                    mode == OpticaCameraMode.PORTRAIT
+                if (effectiveMode == OpticaCameraMode.PRO_108MP ||
+                    effectiveMode == OpticaCameraMode.PORTRAIT
                 ) 1.0f else state.minGlobalZoom,
                 state.maxGlobalZoom,
             )
         }
         val nextSensorZoom = (nextZoom / OpticaUiState.baseZoomForLens(nextId)).coerceAtLeast(1.0f)
-        val nextFlash = if (mode == OpticaCameraMode.VIDEO &&
+        val nextFlash = if (effectiveMode == OpticaCameraMode.VIDEO &&
             (state.flashMode == OpticaFlashMode.AUTO || state.flashMode == OpticaFlashMode.ON)
         ) {
             OpticaFlashMode.OFF
@@ -836,7 +836,7 @@ class OpticaViewModel(
         val canReuseWithoutReopen = nextId == currentId &&
             state.sessionState is SessionVisualState.Streaming &&
             isSimpleReusable(state.cameraMode) &&
-            isSimpleReusable(mode)
+            isSimpleReusable(effectiveMode)
 
         if (snapshotProvider != null) {
             lastSnapshotProvider = snapshotProvider
@@ -853,7 +853,7 @@ class OpticaViewModel(
         }
         _uiState.update {
             it.copy(
-                cameraMode = mode,
+                cameraMode = effectiveMode,
                 flashMode = nextFlash,
                 globalZoom = nextZoom,
                 isZoomRulerExpanded = false,
@@ -1115,14 +1115,9 @@ class OpticaViewModel(
                     onPreviewBitmap = { bmp ->
                         _uiState.update { it.copy(yuvFallbackBitmap = bmp) }
                     },
-                    onPortraitLiveMask = { maskFrame ->
-                        if (_uiState.value.cameraMode == OpticaCameraMode.BOKEH) {
-                            _livePortraitMask.value = maskFrame
-                            val nextSubjectMode = maskFrame?.subjectMode ?: PortraitSubjectMode.STANDBY_SHARP
-                            if (_uiState.value.portraitSubjectMode != nextSubjectMode) {
-                                _uiState.update { it.copy(portraitSubjectMode = nextSubjectMode) }
-                            }
-                        }
+                    onPortraitLiveMask = { _ ->
+                        // Artificial live bokeh removed: keep pure optical preview with zero mask overhead
+                        _livePortraitMask.value = null
                     },
                     onAiCamDetection = { detection ->
                         if (_uiState.value.cameraMode == OpticaCameraMode.AI_CAM) {

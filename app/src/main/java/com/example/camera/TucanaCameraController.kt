@@ -947,14 +947,12 @@ class TucanaCameraController(
                             var launched = false
                             try {
                                 val modeNow = activeSessionOptions.cameraMode
-                                val isAnalysisActive = modeNow == OpticaCameraMode.BOKEH ||
-                                    modeNow == OpticaCameraMode.AI_CAM ||
+                                val isAnalysisActive = modeNow == OpticaCameraMode.AI_CAM ||
                                     (activeFaceDetectionEnabled && maxHwFaces <= 0 && modeNow != OpticaCameraMode.VIDEO)
                                 if (generation.get() != currentGen ||
                                     !isAnalysisActive ||
                                     pendingCaptureDeferred != null ||
-                                    pendingCaptureBitmapDeferred != null ||
-                                    (modeNow == OpticaCameraMode.BOKEH && isPortraitCapturePaused)
+                                    pendingCaptureBitmapDeferred != null
                                 ) {
                                     return@setOnImageAvailableListener
                                 }
@@ -2220,8 +2218,8 @@ class TucanaCameraController(
 
         val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
         val alreadyNative108Mp = cameraMode == OpticaCameraMode.PRO_108MP && grab.capturedLongSide >= 10000
-        val isBokehMode = cameraMode == OpticaCameraMode.BOKEH
-        val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT
+        val isBokehMode = false
+        val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT || cameraMode == OpticaCameraMode.BOKEH
         val applyHdrSingle = (hdrMode == OpticaHdrMode.HDR ||
             hdrMode == OpticaHdrMode.HDR_PLUS ||
             hdrMode == OpticaHdrMode.ENHANCED_HDR) &&
@@ -2568,7 +2566,7 @@ class TucanaCameraController(
                 },
                 onLog = onLog,
                 suffixOverride = "AI_Portrait_Nuit",
-                applyPortraitBokeh = true,
+                applyPortraitBokeh = false,
                 portraitApertureFStop = 2.4f,
             )
         }
@@ -2614,7 +2612,7 @@ class TucanaCameraController(
                 node = node,
                 chars = chars,
                 displayRotation = displayRotation,
-                cameraMode = if (isPortrait) OpticaCameraMode.BOKEH else OpticaCameraMode.PHOTO,
+                cameraMode = if (isPortrait) OpticaCameraMode.PORTRAIT else OpticaCameraMode.PHOTO,
                 aspectRatio = aspectRatio,
                 screenAspectPortrait = screenAspectPortrait,
                 portraitApertureFStop = if (isPortrait) 2.2f else 2.8f,
@@ -2740,56 +2738,15 @@ class TucanaCameraController(
             var aiAlphaMap: FloatArray? = null
             var aiMaskW = 0
             var aiMaskH = 0
-            var processed = when (strategy) {
-                AiCamStrategy.PORTRAIT_PRO -> {
-                    val pRes = portraitBokehProcessor.processStillPortraitWithData(
-                        fullResBitmap = hdrBmp,
-                        apertureFStop = 2.2f,
-                        focusNormX = fx,
-                        focusNormY = fy,
-                        focusDistanceGain = activeFocusDofGain,
-                        lensId = node.id,
-                        depthPolicyOverride = DepthScenePolicy.AI_CAM_PORTRAIT,
-                        onStage = { s -> onAiStage("IA · $s") },
-                    )
-                    if (pRes.engineLabel != "StandbySharp" && pRes.engineLabel != "Fallback") {
-                        aiAlphaMap = pRes.alphaMap
-                        aiMaskW = pRes.maskWidth
-                        aiMaskH = pRes.maskHeight
-                    }
-                    pRes.renderedBitmap.also { if (it !== hdrBmp) hdrBmp.recycle() }
-                }
-                AiCamStrategy.FOOD_BOKEH -> {
-                    portraitBokehProcessor.processSubjectStillBokeh(
-                        fullResBitmap = hdrBmp,
-                        apertureFStop = 2.6f,
-                        focusNormX = fx,
-                        focusNormY = fy,
-                        focusDistanceGain = activeFocusDofGain,
-                        depthPolicy = DepthScenePolicy.AI_CAM_FOOD,
-                        onStage = { s -> onAiStage("IA · $s") },
-                    ).also { if (it !== hdrBmp) hdrBmp.recycle() }
-                }
-                AiCamStrategy.MACRO_PRO -> {
-                    portraitBokehProcessor.processSubjectStillBokeh(
-                        fullResBitmap = hdrBmp,
-                        apertureFStop = 2.8f,
-                        focusNormX = fx,
-                        focusNormY = fy,
-                        focusDistanceGain = activeFocusDofGain,
-                        depthPolicy = DepthScenePolicy.AI_CAM_MACRO,
-                        onStage = { s -> onAiStage("IA · $s") },
-                    ).also { if (it !== hdrBmp) hdrBmp.recycle() }
-                }
-                else -> {
-                    val nativeGraded = OpticaNativeEngine.applyAiSceneGrading(hdrBmp, det.scene.ordinal)
-                    AiCamPostProcessor.applySmartScenePolish(
-                        bitmap = hdrBmp,
-                        sceneOrdinal = det.scene.ordinal,
-                        nativeAlreadyApplied = nativeGraded,
-                    )
-                }
+            val processed0 = run {
+                val nativeGraded = OpticaNativeEngine.applyAiSceneGrading(hdrBmp, det.scene.ordinal)
+                AiCamPostProcessor.applySmartScenePolish(
+                    bitmap = hdrBmp,
+                    sceneOrdinal = det.scene.ordinal,
+                    nativeAlreadyApplied = nativeGraded,
+                )
             }
+            var processed = processed0
 
             val targetAspectFloat = resolveTargetAspectPortraitAware(aspectRatio, screenAspectPortrait)
             val finalBmp = MediaStorageHelper.postProcessBitmapForRatioAndResolution(
@@ -2808,9 +2765,7 @@ class TucanaCameraController(
                 lensId = node.id,
                 applyIspMastering = false,
                 zoomRatio = requestedZoom,
-                isBokeh = strategy == AiCamStrategy.PORTRAIT_PRO ||
-                    strategy == AiCamStrategy.FOOD_BOKEH ||
-                    strategy == AiCamStrategy.MACRO_PRO,
+                isBokeh = false,
                 isPortrait = strategy == AiCamStrategy.PORTRAIT_PRO,
                 isAiCam = true,
                 subjectAlphaMask = aiAlphaMap,
@@ -3015,8 +2970,8 @@ class TucanaCameraController(
         aiSceneOrdinal: Int? = null,
     ): Result<CapturedPhoto> {
         var portraitLockUsed = false
-        val isBokehMode = cameraMode == OpticaCameraMode.BOKEH
-        val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT
+        val isBokehMode = false
+        val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT || cameraMode == OpticaCameraMode.BOKEH
         if (isBokehMode) {
             isPortraitCapturePaused = true
         }
@@ -3960,7 +3915,7 @@ class TucanaCameraController(
                 },
                 cameraHandler,
             )
-            withTimeoutOrNull(380L) { locked.await() } ?: false
+            withTimeoutOrNull(260L) { locked.await() } ?: false
         }.getOrElse {
             onLog(logEntry(node.id, LogLevel.WARN, "Verrouillage Dual Pixel AF ignoré: ${it.message}"))
             false
@@ -5323,8 +5278,8 @@ class TucanaCameraController(
                 }
             }
 
-            val isBokehMode = cameraMode == OpticaCameraMode.BOKEH
-            val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT
+            val isBokehMode = false
+            val isOpticalPortrait = cameraMode == OpticaCameraMode.PORTRAIT || cameraMode == OpticaCameraMode.BOKEH
             val applyHdr = (hdrMode == OpticaHdrMode.HDR ||
                 hdrMode == OpticaHdrMode.HDR_PLUS ||
                 hdrMode == OpticaHdrMode.ENHANCED_HDR) &&

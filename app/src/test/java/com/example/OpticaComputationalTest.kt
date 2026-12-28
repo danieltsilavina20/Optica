@@ -602,7 +602,7 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `sanitizeModeOrderAndEnabled locks only PHOTO and VIDEO and preserves custom 3+5 order`() {
+    fun `sanitizeModeOrderAndEnabled locks only PHOTO and VIDEO and migrates BOKEH to PORTRAIT`() {
         val customOrder = listOf(
             OpticaCameraMode.NIGHT,
             OpticaCameraMode.PORTRAIT,
@@ -612,12 +612,21 @@ class OpticaComputationalTest {
             OpticaCameraMode.AI_CAM,
             OpticaCameraMode.PRO_108MP,
         )
-        // Request disabling everything including locked modes and BOKEH/PORTRAIT
+        val expectedOrder = listOf(
+            OpticaCameraMode.NIGHT,
+            OpticaCameraMode.PORTRAIT,
+            OpticaCameraMode.PHOTO,
+            OpticaCameraMode.VIDEO,
+            OpticaCameraMode.AI_CAM,
+            OpticaCameraMode.PRO_108MP,
+        )
+        // Request disabling everything including locked modes and legacy BOKEH/PORTRAIT
         val (sanitizedOrder, enabledOnlyLocked) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
             order = customOrder,
             enabled = emptyList(),
         )
-        assertEquals(customOrder, sanitizedOrder)
+        assertEquals(expectedOrder, sanitizedOrder)
+        assertFalse(OpticaCameraMode.BOKEH in sanitizedOrder)
         assertEquals(
             listOf(OpticaCameraMode.PHOTO, OpticaCameraMode.VIDEO),
             enabledOnlyLocked,
@@ -625,22 +634,27 @@ class OpticaComputationalTest {
         assertFalse(OpticaCameraMode.BOKEH in enabledOnlyLocked)
         assertFalse(OpticaCameraMode.PORTRAIT in enabledOnlyLocked)
 
-        // Custom enabled subset keeps exact user order and respects 3 primary + 5 secondary cap
+        // Legacy BOKEH in enabled list migrates cleanly to PORTRAIT without duplication
         val (_, customEnabled) = OpticaPreferencesRepository.sanitizeModeOrderAndEnabled(
-            order = customOrder,
+            order = listOf(
+                OpticaCameraMode.NIGHT,
+                OpticaCameraMode.PHOTO,
+                OpticaCameraMode.BOKEH,
+                OpticaCameraMode.VIDEO,
+                OpticaCameraMode.PRO_108MP,
+            ),
             enabled = listOf(
                 OpticaCameraMode.PRO_108MP,
-                OpticaCameraMode.PORTRAIT,
                 OpticaCameraMode.NIGHT,
                 OpticaCameraMode.BOKEH,
             ),
         )
+        assertFalse(OpticaCameraMode.BOKEH in customEnabled)
         assertEquals(
             listOf(
                 OpticaCameraMode.NIGHT,
-                OpticaCameraMode.PORTRAIT,
                 OpticaCameraMode.PHOTO,
-                OpticaCameraMode.BOKEH,
+                OpticaCameraMode.PORTRAIT,
                 OpticaCameraMode.VIDEO,
                 OpticaCameraMode.PRO_108MP,
             ),

@@ -164,12 +164,14 @@ class OpticaPreferencesRepository(private val context: Context) {
             order: List<OpticaCameraMode>,
             enabled: List<OpticaCameraMode>,
         ): Pair<List<OpticaCameraMode>, List<OpticaCameraMode>> {
+            val normalizedOrder = order.map { if (it == OpticaCameraMode.BOKEH) OpticaCameraMode.PORTRAIT else it }
+            val normalizedEnabled = enabled.map { if (it == OpticaCameraMode.BOKEH) OpticaCameraMode.PORTRAIT else it }
             val fullOrder = buildList {
-                order.forEach { if (it !in this) add(it) }
+                normalizedOrder.forEach { if (it != OpticaCameraMode.BOKEH && it !in this) add(it) }
                 OpticaCameraMode.DEFAULT_MODE_ORDER.forEach { if (it !in this) add(it) }
             }
             val enabledSet = buildSet {
-                addAll(enabled)
+                addAll(normalizedEnabled)
                 addAll(OpticaCameraMode.LOCKED_MODES)
             }
             val maxTotal = OpticaCameraMode.MAX_PRIMARY_MODES + OpticaCameraMode.MAX_SECONDARY_MODES

@@ -240,7 +240,7 @@ fun CameraPreviewSurface(
     }
 
     LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode, isAwaitingFirstFrame) {
-        if (useSurfaceView || cameraMode == OpticaCameraMode.BOKEH || isAwaitingFirstFrame) return@LaunchedEffect
+        if (useSurfaceView || isAwaitingFirstFrame) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -474,117 +474,6 @@ fun CameraPreviewSurface(
                             },
                         )
                     }
-                } else if (cameraMode == OpticaCameraMode.BOKEH) {
-                    val glRenderer = remember(surfaceKey) {
-                        PortraitPreviewGLRenderer(
-                            mainHandler = mainHandler,
-                            onCameraSurfaceReady = { camSurfaceTexture, w, h ->
-                                latestOnAvailable(
-                                    PreviewSurfaceHandle(
-                                        token = viewToken,
-                                        key = surfaceKey,
-                                        input = PreviewSurfaceInput(
-                                            surface = null,
-                                            surfaceTexture = camSurfaceTexture,
-                                            isSurfaceView = false,
-                                            viewWidth = w,
-                                            viewHeight = h,
-                                        ),
-                                    ),
-                                )
-                            },
-                            onFirstFrameRendered = {
-                                latestOnFirstFrameRendered(surfaceKey)
-                            },
-                            context = context,
-                        )
-                    }
-                    DisposableEffect(glRenderer) {
-                        activePortraitGlRenderer = glRenderer
-                        onDispose {
-                            if (activePortraitGlRenderer === glRenderer) {
-                                activePortraitGlRenderer = null
-                            }
-                            glRenderer.release()
-                        }
-                    }
-                    var lastPortraitLensSession by remember(glRenderer) {
-                        mutableStateOf<Pair<String?, CameraFacingKind>?>(null)
-                    }
-                    LaunchedEffect(glRenderer, cameraId, facing) {
-                        glRenderer.updateLensProfile(cameraId, facing)
-                        val nextSession = cameraId to facing
-                        if (lastPortraitLensSession != null && lastPortraitLensSession != nextSession) {
-                            glRenderer.notifyNewCameraSession()
-                        }
-                        lastPortraitLensSession = nextSession
-                    }
-                    LaunchedEffect(glRenderer, previewSize, displayRotation, portraitApertureFStop) {
-                        glRenderer.updateCameraConfig(previewSize, displayRotation, portraitApertureFStop)
-                    }
-                    LaunchedEffect(glRenderer, liveFocusDistanceNorm, liveAfFocused) {
-                        glRenderer.updateFocusTelemetry(liveAfFocused, liveFocusDistanceNorm)
-                    }
-                    LaunchedEffect(glRenderer, livePortraitMaskFlow) {
-                        livePortraitMaskFlow?.collect { maskFrame ->
-                            glRenderer.updateLiveMask(maskFrame)
-                        }
-                    }
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                textureViewRef = this
-                                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                                    val w = right - left
-                                    val h = bottom - top
-                                    if (w > 0 && h > 0) {
-                                        glRenderer.updateViewSize(w, h)
-                                    }
-                                }
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    override fun onSurfaceTextureAvailable(
-                                        surface: SurfaceTexture,
-                                        width: Int,
-                                        height: Int,
-                                    ) {
-                                        glRenderer.start(
-                                            windowSurface = surface,
-                                            width = width,
-                                            height = height,
-                                            initialPreviewSize = latestPreviewSize,
-                                            initialDisplayRotation = latestDisplayRotation,
-                                            initialApertureFStop = latestPortraitAperture,
-                                        )
-                                    }
-
-                                    override fun onSurfaceTextureSizeChanged(
-                                        surface: SurfaceTexture,
-                                        width: Int,
-                                        height: Int,
-                                    ) {
-                                        glRenderer.updateViewSize(width, height)
-                                        glRenderer.updateCameraConfig(
-                                            latestPreviewSize,
-                                            latestDisplayRotation,
-                                            latestPortraitAperture,
-                                        )
-                                    }
-
-                                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                        glRenderer.release()
-                                        latestOnDestroyed(viewToken)
-                                        return true
-                                    }
-
-                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                                }
-                            }
-                        },
-                        update = { tv ->
-                            textureViewRef = tv
-                        },
-                    )
                 } else {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -697,18 +586,13 @@ fun CameraPreviewSurface(
 
             val activeTrackedBox = if (subjectTrackingEnabled) trackedSubjectBox else null
             val hasReticleOrTrack = focusReticle != null || activeTrackedBox != null
-            if (cameraMode == OpticaCameraMode.BOKEH || hasReticleOrTrack) {
-                val liveMask = if (cameraMode == OpticaCameraMode.BOKEH) {
-                    livePortraitMaskFlow?.collectAsState()?.value
-                } else {
-                    null
-                }
+            if (hasReticleOrTrack) {
                 FocusReticleOverlay(
                     reticle = focusReticle,
                     trackedSubjectBox = activeTrackedBox,
-                    visible = hasReticleOrTrack,
+                    visible = true,
                     accentColor = MaterialTheme.colorScheme.tertiary,
-                    livePortraitMask = liveMask,
+                    livePortraitMask = null,
                     onExposureBiasChange = onFocusExposureBiasChange,
                     onExposureInteraction = onFocusExposureInteraction,
                     modifier = Modifier.fillMaxSize(),

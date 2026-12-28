@@ -26,10 +26,11 @@ enum class LogLevel {
 }
 
 enum class OpticaCameraMode(val label: String, val description: String) {
-    BOKEH("Bokeh", "Flou optique naturel en direct avec légère touche logicielle"),
+    @Deprecated("Migrated to pure-optical PORTRAIT mode")
+    BOKEH("Portrait", "Migré vers le mode Portrait optique"),
     PHOTO("Photo", "Capture principale équilibrée (mode essentiel)"),
     VIDEO("Vidéo", "Enregistrement fluide jusqu'en 4K UHD (mode essentiel)"),
-    PORTRAIT("Portrait", "100 % profondeur optique réelle et traitement GCam avancé"),
+    PORTRAIT("Portrait", "Flou optique naturel de l’objectif, capture rapide et fidèle"),
     NIGHT("Nuit", "Pose longue multi-images en basse lumière"),
     AI_CAM("AI Cam", "Détection automatique de scène et réglages"),
     PRO_108MP("108 MP", "Pleine résolution native du capteur principal"),
@@ -45,10 +46,9 @@ enum class OpticaCameraMode(val label: String, val description: String) {
         )
 
         val DEFAULT_MODE_ORDER: List<OpticaCameraMode> = listOf(
-            BOKEH,
+            PORTRAIT,
             PHOTO,
             VIDEO,
-            PORTRAIT,
             NIGHT,
             AI_CAM,
             PRO_108MP,

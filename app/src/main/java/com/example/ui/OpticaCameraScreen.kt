@@ -139,7 +139,6 @@ import com.example.camera.model.SessionVisualState
 import com.example.camera.model.SubjectBoxNorm
 import com.example.ui.components.CameraInspectorSheet
 import com.example.ui.components.CameraPreviewSurface
-import com.example.ui.components.HyperOsApertureControl
 import com.example.ui.components.HyperOsZoomControl
 import com.example.ui.components.OpticaSettingsScreen
 import com.example.ui.components.currentDisplayRotation
@@ -299,7 +298,6 @@ fun OpticaCameraScreen(
                 onToggleGrid = viewModel::toggleGrid,
                 onToggleEffectsPicker = viewModel::toggleEffectsPicker,
                 onSelectPhotoEffect = viewModel::selectPhotoEffect,
-                onApertureChange = viewModel::setPortraitAperture,
                 onOpenSettings = { viewModel.setSettingsOpen(true) },
                 onOpenInspector = { viewModel.setInspectorOpen(true) },
                 onOpenGallery = {
@@ -432,7 +430,6 @@ private fun OpticaViewfinderWorkspace(
     onToggleGrid: () -> Unit,
     onToggleEffectsPicker: () -> Unit,
     onSelectPhotoEffect: (OpticaPhotoEffect) -> Unit,
-    onApertureChange: (Float) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInspector: () -> Unit,
     onOpenGallery: () -> Unit,
@@ -527,7 +524,6 @@ private fun OpticaViewfinderWorkspace(
                 hasFlash = selected?.hasFlash == true,
                 hdrMode = uiState.hdrMode,
                 showHdrControl = uiState.cameraMode == OpticaCameraMode.PHOTO ||
-                    uiState.cameraMode == OpticaCameraMode.BOKEH ||
                     uiState.cameraMode == OpticaCameraMode.PORTRAIT,
                 isVideoMode = uiState.cameraMode == OpticaCameraMode.VIDEO,
                 isAiCamMode = uiState.cameraMode == OpticaCameraMode.AI_CAM,
@@ -699,20 +695,6 @@ private fun OpticaViewfinderWorkspace(
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AnimatedVisibility(
-                visible = !uiState.showModesDrawer &&
-                    uiState.cameraMode == OpticaCameraMode.BOKEH &&
-                    session !is SessionVisualState.Error,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(120)),
-                modifier = Modifier.padding(bottom = 8.dp),
-            ) {
-                HyperOsApertureControl(
-                    apertureFStop = uiState.portraitApertureFStop,
-                    onApertureChange = onApertureChange,
-                )
-            }
-
             AnimatedVisibility(
                 visible = !uiState.showModesDrawer,
                 enter = fadeIn(tween(180)),
@@ -1871,8 +1853,7 @@ private fun MiuiAdaptiveShutterButton(
     }
 
     val showRedDot = !recording && (
-        cameraMode == OpticaCameraMode.BOKEH ||
-            cameraMode == OpticaCameraMode.PORTRAIT ||
+        cameraMode == OpticaCameraMode.PORTRAIT ||
             cameraMode == OpticaCameraMode.NIGHT ||
             cameraMode == OpticaCameraMode.AI_CAM
         )
