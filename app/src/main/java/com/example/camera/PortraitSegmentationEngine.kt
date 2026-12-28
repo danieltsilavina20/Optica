@@ -204,8 +204,10 @@ class PortraitSegmentationEngine(
         val multiclass = runMediaPipeMulticlass(analysisBitmap)
 
         // 3) Standalone ONNX U2Net-P (salient foreground objects, arms, hands, held props, pets)
-        // Run when faces/human detected, tap-object armed, OR when multiclass missed (catches side views/back views/objects!)
-        val u2netMask = if (hasDetectedFaces || multiclass?.humanDetected == true || allowTapObject || multiclass == null) {
+        // Only run when GMS Subject is absent (GMS branch discards u2netMask completely, saving ~350–600ms!)
+        val u2netMask = if (gmsMask == null &&
+            (hasDetectedFaces || multiclass?.humanDetected == true || allowTapObject || multiclass == null)
+        ) {
             runU2NetOnnx(analysisBitmap)
         } else {
             null
@@ -293,9 +295,10 @@ class PortraitSegmentationEngine(
             engineLabel = "StandbySharp"
         }
 
-        // Guaranteed safety fallback: if primary models returned empty/no subject, always try bundled ML Kit Selfie!
+        // Guaranteed safety fallback: if primary models returned empty/no subject, try bundled ML Kit Selfie
+        // unless both GMS Subject and MediaPipe MultiClass ran cleanly and agreed there is no human.
         var hasAnySubject = fusedAlpha.any { it >= 0.50f }
-        if (!hasAnySubject) {
+        if (!hasAnySubject && (gmsMask == null || multiclass == null || hasDetectedFaces)) {
             val mlMask = runCatching { awaitMlkitSelfie(mlkitStillFallback, analysisBitmap) }.getOrNull()
             if (mlMask != null) {
                 val raw = FloatArray(mlMask.width * mlMask.height)

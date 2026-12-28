@@ -493,13 +493,12 @@ object DepthPlaneFusionEngine {
         // seamlessly — zero sharp cutout rim AND zero artificial fixed-strength halo.
         if (fgDilated != null) {
             val bleedPatched = physicalCoc.copyOf()
-            val searchR = (guardRadius + 2).coerceIn(3, 8)
+            val searchR = (guardRadius + 1).coerceIn(3, 6)
             for (y in 0 until maskH) {
                 val row = y * maskW
                 for (x in 0 until maskW) {
                     val i = row + x
                     if (segAlpha[i] >= 0.25f || !fgDilated[i]) continue
-                    var maxBgCoc = physicalCoc[i]
                     var bgSum = 0f
                     var bgCount = 0
                     val y0 = (y - searchR).coerceAtLeast(0)
@@ -513,7 +512,6 @@ object DepthPlaneFusionEngine {
                             if (segAlpha[ni] < 0.15f && !fgDilated[ni]) {
                                 bgSum += physicalCoc[ni]
                                 bgCount++
-                                if (physicalCoc[ni] > maxBgCoc) maxBgCoc = physicalCoc[ni]
                             }
                         }
                     }

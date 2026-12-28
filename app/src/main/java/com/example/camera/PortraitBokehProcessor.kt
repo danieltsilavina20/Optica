@@ -748,8 +748,8 @@ class PortraitBokehProcessor(
             src = rawSource,
             w = outW,
             h = outH,
-            radius = (min(outW, outH) / 36).coerceIn(4, 8),
-            eps = 0.0014f,
+            radius = 2,
+            eps = 0.0009f,
         )
 
         val pMask = prevMask
@@ -760,7 +760,7 @@ class PortraitBokehProcessor(
                 val da = kotlin.math.abs(refined[i] - pMask[i])
                 val motion = ((dl - 2.0f) / 7.5f).coerceIn(0f, 1f)
                 val jump = ((da - 0.08f) / 0.22f).coerceIn(0f, 1f)
-                val w = (0.76f + 0.22f * maxOf(motion, jump)).coerceIn(0.76f, 0.98f)
+                val w = (0.88f + 0.11f * maxOf(motion, jump)).coerceIn(0.88f, 0.99f)
                 refined[i] = (pMask[i] * (1f - w) + refined[i] * w).coerceIn(0f, 1f)
             }
         }
@@ -1092,35 +1092,58 @@ class PortraitBokehProcessor(
                 }
 
                 // Hair/ear wispy edge polish & sky/wall color decontamination via liboptica_matte.so
+                // Always operate on a dedicated mutable copy so fullResBitmap stays untouched for backup/XMP.
                 var matteSrcBitmap = fullResBitmap
-                if (OpticaNativeEngine.isMatteLoaded && aW >= 8 && aH >= 8 && outAlpha.size >= aW * aH) {
-                    val alphaBytes = ByteArray(aW * aH) { idx ->
-                        (outAlpha[idx].coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255).toByte()
-                    }
-                    val mutableMatte = if (fullResBitmap.isMutable && fullResBitmap.config == Bitmap.Config.ARGB_8888) {
-                        fullResBitmap
-                    } else {
-                        runCatching { fullResBitmap.copy(Bitmap.Config.ARGB_8888, true) }.getOrNull()
-                    }
-                    if (mutableMatte != null && OpticaNativeEngine.refineHairAndDecontaminate(
-                            srcBitmap = mutableMatte,
-                            alphaBytes = alphaBytes,
-                            maskWidth = aW,
-                            maskHeight = aH,
-                            decontaminateStrength = 0.60f,
-                        )
-                    ) {
-                        for (i in 0 until (aW * aH)) {
-                            outAlpha[i] = (alphaBytes[i].toInt() and 0xFF) / 255f
+                val mutableMatte = if (OpticaNativeEngine.isMatteLoaded && aW >= 8 && aH >= 8 && outAlpha.size >= aW * aH) {
+                    runCatching { fullResBitmap.copy(Bitmap.Config.ARGB_8888, true) }.getOrNull()
+                } else if (OpticaNativeEngine.isDetailLoaded) {
+                    runCatching { fullResBitmap.copy(Bitmap.Config.ARGB_8888, true) }.getOrNull()
+                } else {
+                    null
+                }
+                if (mutableMatte != null) {
+                    if (OpticaNativeEngine.isMatteLoaded && aW >= 8 && aH >= 8 && outAlpha.size >= aW * aH) {
+                        val alphaBytes = ByteArray(aW * aH) { idx ->
+                            (outAlpha[idx].coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255).toByte()
                         }
-                        if (faces.isNotEmpty()) {
-                            reinforceFacesInMask(outAlpha, aW, aH, faces, aW, aH, minAlpha = 0.98f)
+                        if (OpticaNativeEngine.refineHairAndDecontaminate(
+                                srcBitmap = mutableMatte,
+                                alphaBytes = alphaBytes,
+                                maskWidth = aW,
+                                maskHeight = aH,
+                                decontaminateStrength = 0.60f,
+                            )
+                        ) {
+                            for (i in 0 until (aW * aH)) {
+                                outAlpha[i] = (alphaBytes[i].toInt() and 0xFF) / 255f
+                            }
+                            if (faces.isNotEmpty()) {
+                                val swF = aW.toFloat().coerceAtLeast(1f)
+                                val shF = aH.toFloat().coerceAtLeast(1f)
+                                val normFaces = faces.map { f ->
+                                    val b = f.boundingBox
+                                    NormalizedFaceRect(
+                                        left = (b.left / swF).coerceIn(0f, 1f),
+                                        top = (b.top / shF).coerceIn(0f, 1f),
+                                        right = (b.right / swF).coerceIn(0f, 1f),
+                                        bottom = (b.bottom / shF).coerceIn(0f, 1f),
+                                    )
+                                }
+                                MultiFaceMaskProtector.reinforceNormalizedFaces(
+                                    mask = outAlpha,
+                                    maskW = aW,
+                                    maskH = aH,
+                                    faces = normFaces,
+                                    minAlpha = 0.98f,
+                                    cocToZero = depthCocForRender,
+                                )
+                            }
+                            engineUsed = "$engineUsed + Matte"
                         }
-                        matteSrcBitmap = mutableMatte
-                        engineUsed = "$engineUsed + Matte"
-                    } else if (mutableMatte != null && mutableMatte !== fullResBitmap && !mutableMatte.isRecycled) {
-                        mutableMatte.recycle()
                     }
+                    // Enhance detail BEFORE bokeh so only the sharp subject gets micro-contrast (never sharpening bokeh noise/halos!)
+                    OpticaNativeEngine.enhanceDetail(mutableMatte, detailStrength = 0.28f, caSuppressStrength = 0.36f)
+                    matteSrcBitmap = mutableMatte
                 }
 
                 val rendered = try {
@@ -1223,7 +1246,6 @@ class PortraitBokehProcessor(
             focusDistanceGain = focusDistanceGain,
         )
         if (glRendered != null) {
-            OpticaNativeEngine.enhanceDetail(glRendered, detailStrength = 0.28f, caSuppressStrength = 0.36f)
             return glRendered
         }
 
@@ -1268,7 +1290,6 @@ class PortraitBokehProcessor(
                     maskW = maskW,
                     maskH = maskH,
                 )
-                OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.28f, caSuppressStrength = 0.36f)
                 return composited
             }
             psfBmp.recycle()
@@ -1320,7 +1341,6 @@ class PortraitBokehProcessor(
                     maskW = maskW,
                     maskH = maskH,
                 )
-                OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.28f, caSuppressStrength = 0.36f)
                 return composited
             }
             bokehWorkBmp.recycle()
@@ -1395,7 +1415,7 @@ class PortraitBokehProcessor(
     ): Bitmap {
         return runCatching {
             onStage("Segmentation géodésique IA…")
-            val maxAnalysisDim = 960
+            val maxAnalysisDim = 512
             val aScale = minOf(
                 1f,
                 maxAnalysisDim.toFloat() / maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1),
@@ -1414,8 +1434,8 @@ class PortraitBokehProcessor(
             val aH = analysisBitmap.height
             val dofGain = focusDistanceGain.coerceIn(0.76f, 1.28f)
 
-            val geoW = (aW / 3).coerceIn(120, 320)
-            val geoH = ((geoW.toFloat() * aH) / aW.coerceAtLeast(1)).roundToInt().coerceIn(90, 320)
+            val geoW = (aW / 2).coerceIn(120, 256)
+            val geoH = ((geoW.toFloat() * aH) / aW.coerceAtLeast(1)).roundToInt().coerceIn(90, 256)
             val geoField = FloatArray(geoW * geoH)
             val nativeGeoOk = OpticaNativeEngine.isBokehLoaded &&
                 OpticaNativeEngine.computeGeodesicStillMask(
@@ -1438,7 +1458,7 @@ class PortraitBokehProcessor(
             }
 
             onStage("Profondeur 3D IA offline…")
-            val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 392)
+            val stillDepth = depthEstimator.estimateStillDepth(analysisBitmap, targetMaxSide = 280)
 
             val analysisPixels = IntArray(aW * aH)
             analysisBitmap.getPixels(analysisPixels, 0, aW, 0, 0, aW, aH)
@@ -1452,11 +1472,10 @@ class PortraitBokehProcessor(
                 src = upscaledGeo,
                 w = aW,
                 h = aH,
-                radius = (min(aW, aH) / 48).coerceIn(6, 14),
-                eps = 0.0009f,
+                radius = (min(aW, aH) / 64).coerceIn(3, 5),
+                eps = 0.0012f,
             )
-            val polished = refineAlphaContoursColorBilateral(analysisPixels, guidedGeo, aW, aH, radius = 2)
-            var alphaMap = FloatArray(polished.size) { i -> smoothStep(0.10f, 0.90f, polished[i]) }
+            var alphaMap = FloatArray(guidedGeo.size) { i -> smoothStep(0.10f, 0.90f, guidedGeo[i]) }
             var physicalDepthCoc: FloatArray? = null
 
             if (stillDepth != null) {
@@ -1480,91 +1499,33 @@ class PortraitBokehProcessor(
                 physicalDepthCoc = fusion.physicalDepthCoc
             }
 
-            onStage("Bokeh optique 9 lames IA…")
-            val fullLong = maxOf(fullResBitmap.width, fullResBitmap.height).coerceAtLeast(1)
-            val workScale = minOf(0.65f, 2200f / fullLong.toFloat())
-            val workW = (fullResBitmap.width * workScale).roundToInt().coerceAtLeast(1)
-            val workH = (fullResBitmap.height * workScale).roundToInt().coerceAtLeast(1)
-            val workBmp = Bitmap.createScaledBitmap(fullResBitmap, workW, workH, true)
-
-            if (OpticaNativeEngine.isBokehLoaded) {
-                val bokehWorkBmp = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
-                val ok = if (physicalDepthCoc != null) {
-                    OpticaNativeEngine.renderOpticalPortraitWithDepth(
-                        srcBitmap = workBmp,
-                        dstBitmap = bokehWorkBmp,
-                        maskArray = alphaMap,
-                        maskWidth = aW,
-                        maskHeight = aH,
-                        depthCocArray = physicalDepthCoc,
-                        depthWidth = aW,
-                        depthHeight = aH,
-                        apertureFStop = apertureFStop,
-                        focusNormX = focusNormX,
-                        focusNormY = focusNormY,
-                        liveOverlayMode = false,
-                        focusGain = dofGain,
-                    )
-                } else {
-                    OpticaNativeEngine.renderOpticalPortrait(
-                        srcBitmap = workBmp,
-                        dstBitmap = bokehWorkBmp,
-                        maskArray = alphaMap,
-                        maskWidth = aW,
-                        maskHeight = aH,
-                        apertureFStop = apertureFStop,
-                        focusNormX = focusNormX,
-                        focusNormY = focusNormY,
-                        liveOverlayMode = false,
-                        focusGain = dofGain,
-                    )
-                }
-                workBmp.recycle()
-                if (ok) {
-                    val bokehPix = IntArray(workW * workH)
-                    bokehWorkBmp.getPixels(bokehPix, 0, workW, 0, 0, workW, workH)
-                    bokehWorkBmp.recycle()
-                    val composited = compositeCrispSubjectOverNativeBokeh(
-                        sharp = fullResBitmap,
-                        bokehPix = bokehPix,
-                        workW = workW,
-                        workH = workH,
-                        alphaMap = alphaMap,
-                        maskW = aW,
-                        maskH = aH,
-                    )
-                    OpticaNativeEngine.enhanceDetail(composited, detailStrength = 0.28f, caSuppressStrength = 0.36f)
-                    return@runCatching composited
-                }
-                bokehWorkBmp.recycle()
+            // Enhance subject detail on a mutable copy BEFORE bokeh so background blur stays clean & noise-free
+            val sharpWork = if (OpticaNativeEngine.isDetailLoaded) {
+                runCatching { fullResBitmap.copy(Bitmap.Config.ARGB_8888, true) }.getOrNull()?.also { copy ->
+                    OpticaNativeEngine.enhanceDetail(copy, detailStrength = 0.28f, caSuppressStrength = 0.36f)
+                } ?: fullResBitmap
             } else {
-                val workPix = IntArray(workW * workH)
-                workBmp.getPixels(workPix, 0, workW, 0, 0, workW, workH)
-                workBmp.recycle()
-                val workAlpha = bilinearUpscaleMask(alphaMap, aW, aH, workW, workH)
-                val farRadius = (apertureToBlurRadius(apertureFStop, workW) * dofGain).coerceIn(2.5f, 34f)
-                val midRadius = (farRadius * 0.56f).coerceAtLeast(1.6f)
-                val nearRadius = (farRadius * 0.24f).coerceAtLeast(1.0f)
-                val nearPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, nearRadius, liveDiscOffsets, false)
-                val midPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, midRadius, studioDiscOffsets, apertureFStop <= 4.8f)
-                val farPix = renderForegroundExcludedOpticalBokeh(workPix, workAlpha, workW, workH, farRadius, studioDiscOffsets, apertureFStop <= 4.8f)
-                val depthMap = physicalDepthCoc ?: buildContinuousDepthFalloff(alphaMap, aW, aH, focusNormY)
-                return@runCatching compositeMultiDepthPortrait(
-                    sharp = fullResBitmap,
-                    nearPix = nearPix,
-                    midPix = midPix,
-                    farPix = farPix,
-                    workW = workW,
-                    workH = workH,
+                fullResBitmap
+            }
+
+            try {
+                renderStillBokehWithMask(
+                    sharpBitmap = sharpWork,
                     alphaMap = alphaMap,
-                    depthMap = depthMap,
                     maskW = aW,
                     maskH = aH,
                     apertureFStop = apertureFStop,
-                    dofGain = dofGain,
+                    focusNormX = focusNormX,
+                    focusNormY = focusNormY,
+                    focusDistanceGain = dofGain,
+                    customDepthMap = physicalDepthCoc,
+                    onStage = onStage,
                 )
+            } finally {
+                if (sharpWork !== fullResBitmap && !sharpWork.isRecycled) {
+                    sharpWork.recycle()
+                }
             }
-            fullResBitmap
         }.getOrElse { fullResBitmap }
     }
 
@@ -1806,7 +1767,8 @@ class PortraitBokehProcessor(
                     (alphaMap[my1 * maskW + mx0] * (1f - mfx) + alphaMap[my1 * maskW + mx1] * mfx) * mfy).coerceIn(0f, 1f)
 
                 val s = sharpRow[x]
-                if (fgAlpha >= 0.80f) {
+                val fgMatte = smoothStep(0.24f, 0.74f, fgAlpha)
+                if (fgMatte >= 0.998f) {
                     outRow[x] = s
                     continue
                 }
@@ -1820,17 +1782,21 @@ class PortraitBokehProcessor(
                 val i01 = wy1 * workW + wx0
                 val i11 = wy1 * workW + wx1
 
-                val br = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 16)
-                val bg = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 8)
-                val bb = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 0)
+                val br = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 16).roundToInt().coerceIn(0, 255)
+                val bg = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 8).roundToInt().coerceIn(0, 255)
+                val bb = bilerpChannel(bokehPix, i00, i10, i01, i11, wfx, wfy, 0).roundToInt().coerceIn(0, 255)
 
                 val sr = (s shr 16) and 0xFF
                 val sg = (s shr 8) and 0xFF
                 val sb = s and 0xFF
 
-                val outR = (br + (sr - br) * fgAlpha).roundToInt().coerceIn(0, 255)
-                val outG = (bg + (sg - bg) * fgAlpha).roundToInt().coerceIn(0, 255)
-                val outB = (bb + (sb - bb) * fgAlpha).roundToInt().coerceIn(0, 255)
+                // Exact Linear-Light Porter-Duff Over (zero dark halo or 0.80 hard-clip seam)
+                val linR = srgbToLinearLut[br] + (srgbToLinearLut[sr] - srgbToLinearLut[br]) * fgMatte
+                val linG = srgbToLinearLut[bg] + (srgbToLinearLut[sg] - srgbToLinearLut[bg]) * fgMatte
+                val linB = srgbToLinearLut[bb] + (srgbToLinearLut[sb] - srgbToLinearLut[bb]) * fgMatte
+                val outR = linearToSrgbLut[(linR.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
+                val outG = linearToSrgbLut[(linG.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
+                val outB = linearToSrgbLut[(linB.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
                 outRow[x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
             outBitmap.setPixels(outRow, 0, w, 0, y, w, 1)
@@ -2052,35 +2018,51 @@ class PortraitBokehProcessor(
         val bgWeight = FloatArray(n)
         val lut = srgbToLinearLut
 
-        // Strictly background-only extrapolation prevents skin/hair halos on large portraits
+        // Strict 1-texel eroded background isolation prevents skin/hair halos in pure background blur
         val validBg = BooleanArray(n)
-        for (i in 0 until n) {
-            val c = srcPixels[i]
-            var r = lut[(c shr 16) and 0xFF]
-            var g = lut[(c shr 8) and 0xFF]
-            var b = lut[c and 0xFF]
-            val bgW = 1f - smoothStep(0.08f, 0.72f, fgAlpha[i])
-            bgWeight[i] = bgW
-            validBg[i] = bgW > 0.16f
-            if (highlightBloom && bgW > 0.06f) {
-                val lum = r * 0.2126f + g * 0.7152f + b * 0.0722f
-                if (lum > 0.44f) {
-                    val hiNorm = (lum - 0.44f) / 0.56f
-                    val boost = 1f + hiNorm.pow(1.30f) * 1.85f * bgW
-                    r *= boost
-                    g *= boost
-                    b *= boost
+        for (y in 0 until h) {
+            val rowOff = y * w
+            val yUp = if (y > 0) (y - 1) * w else rowOff
+            val yDn = if (y + 1 < h) (y + 1) * w else rowOff
+            for (x in 0 until w) {
+                val i = rowOff + x
+                val c = srcPixels[i]
+                var r = lut[(c shr 16) and 0xFF]
+                var g = lut[(c shr 8) and 0xFF]
+                var b = lut[c and 0xFF]
+                val xL = if (x > 0) x - 1 else x
+                val xR = if (x + 1 < w) x + 1 else x
+                val fgMax = maxOf(
+                    fgAlpha[i],
+                    fgAlpha[rowOff + xL],
+                    fgAlpha[rowOff + xR],
+                    fgAlpha[yUp + x],
+                    fgAlpha[yDn + x],
+                )
+                val bgW = 1f - smoothStep(0.02f, 0.22f, fgMax)
+                bgWeight[i] = bgW
+                validBg[i] = bgW > 0.25f
+                if (highlightBloom && bgW > 0.25f) {
+                    val lum = r * 0.2126f + g * 0.7152f + b * 0.0722f
+                    if (lum > 0.44f) {
+                        val hiNorm = (lum - 0.44f) / 0.56f
+                        val boost = 1f + hiNorm.pow(1.30f) * 1.85f * bgW
+                        r *= boost
+                        g *= boost
+                        b *= boost
+                    }
                 }
+                linR[i] = r
+                linG[i] = g
+                linB[i] = b
             }
-            linR[i] = r
-            linG[i] = g
-            linB[i] = b
         }
 
-        // Propagate pure background color inward across foreground mask (zero subject bleed)
+        // 4-direction pure background propagation inward across foreground mask (prevents horizontal streaks)
         val pureR = linR.copyOf()
         val pureG = linG.copyOf()
         val pureB = linB.copyOf()
+        val filledCount = IntArray(n) { if (validBg[it]) 1 else 0 }
         for (y in 0 until h) {
             val rowOff = y * w
             var lastIdx = -1
@@ -2092,6 +2074,7 @@ class PortraitBokehProcessor(
                     pureR[idx] = pureR[lastIdx]
                     pureG[idx] = pureG[lastIdx]
                     pureB[idx] = pureB[lastIdx]
+                    filledCount[idx] = 1
                 }
             }
             lastIdx = -1
@@ -2100,9 +2083,46 @@ class PortraitBokehProcessor(
                 if (validBg[idx]) {
                     lastIdx = idx
                 } else if (lastIdx >= 0) {
-                    pureR[idx] = if (validBg[idx]) pureR[idx] else (pureR[idx] + pureR[lastIdx]) * 0.5f
-                    pureG[idx] = if (validBg[idx]) pureG[idx] else (pureG[idx] + pureG[lastIdx]) * 0.5f
-                    pureB[idx] = if (validBg[idx]) pureB[idx] else (pureB[idx] + pureB[lastIdx]) * 0.5f
+                    if (filledCount[idx] == 0) {
+                        pureR[idx] = pureR[lastIdx]
+                        pureG[idx] = pureG[lastIdx]
+                        pureB[idx] = pureB[lastIdx]
+                    } else {
+                        pureR[idx] = (pureR[idx] + pureR[lastIdx]) * 0.5f
+                        pureG[idx] = (pureG[idx] + pureG[lastIdx]) * 0.5f
+                        pureB[idx] = (pureB[idx] + pureB[lastIdx]) * 0.5f
+                    }
+                    filledCount[idx] = filledCount[idx] + 1
+                }
+            }
+        }
+        for (x in 0 until w) {
+            var lastIdx = -1
+            for (y in 0 until h) {
+                val idx = y * w + x
+                if (validBg[idx]) {
+                    lastIdx = idx
+                } else if (lastIdx >= 0) {
+                    val cnt = filledCount[idx]
+                    val inv = 1f / (cnt + 1f)
+                    pureR[idx] = (pureR[idx] * cnt + pureR[lastIdx]) * inv
+                    pureG[idx] = (pureG[idx] * cnt + pureG[lastIdx]) * inv
+                    pureB[idx] = (pureB[idx] * cnt + pureB[lastIdx]) * inv
+                    filledCount[idx] = cnt + 1
+                }
+            }
+            lastIdx = -1
+            for (y in h - 1 downTo 0) {
+                val idx = y * w + x
+                if (validBg[idx]) {
+                    lastIdx = idx
+                } else if (lastIdx >= 0) {
+                    val cnt = filledCount[idx]
+                    val inv = 1f / (cnt + 1f)
+                    pureR[idx] = (pureR[idx] * cnt + pureR[lastIdx]) * inv
+                    pureG[idx] = (pureG[idx] * cnt + pureG[lastIdx]) * inv
+                    pureB[idx] = (pureB[idx] * cnt + pureB[lastIdx]) * inv
+                    filledCount[idx] = cnt + 1
                 }
             }
         }
@@ -2223,7 +2243,8 @@ class PortraitBokehProcessor(
                     (alphaMap[my1 * maskW + mx0] * (1f - mfx) + alphaMap[my1 * maskW + mx1] * mfx) * mfy).coerceIn(0f, 1f)
 
                 val s = sharpRow[x]
-                if (fgAlpha >= 0.80f) {
+                val fgMatte = smoothStep(0.24f, 0.74f, fgAlpha)
+                if (fgMatte >= 0.998f) {
                     outRow[x] = s
                     continue
                 }
@@ -2231,8 +2252,8 @@ class PortraitBokehProcessor(
                 val depth = ((depthMap[my0 * maskW + mx0] * (1f - mfx) + depthMap[my0 * maskW + mx1] * mfx) * (1f - mfy) +
                     (depthMap[my1 * maskW + mx0] * (1f - mfx) + depthMap[my1 * maskW + mx1] * mfx) * mfy).coerceIn(0f, 1f)
 
-                val coc = ((1f - fgAlpha) * depth * strength).coerceIn(0f, 1f)
-                if (coc <= 0.02f) {
+                val bgCoc = (depth * strength).coerceIn(0f, 1f)
+                if (bgCoc <= 0.02f) {
                     outRow[x] = s
                     continue
                 }
@@ -2251,20 +2272,20 @@ class PortraitBokehProcessor(
                 val sg = (s shr 8) and 0xFF
                 val sb = s and 0xFF
 
-                val (outR, outG, outB) = when {
-                    coc < 0.34f -> {
-                        val t = coc / 0.34f
+                val (bgR, bgG, bgB) = when {
+                    bgCoc < 0.34f -> {
+                        val t = bgCoc / 0.34f
                         val nr = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 16)
                         val ng = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 8)
                         val nb = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 0)
                         Triple(
-                            (sr * (1f - t) + nr * t).toInt(),
-                            (sg * (1f - t) + ng * t).toInt(),
-                            (sb * (1f - t) + nb * t).toInt(),
+                            (sr * (1f - t) + nr * t).roundToInt().coerceIn(0, 255),
+                            (sg * (1f - t) + ng * t).roundToInt().coerceIn(0, 255),
+                            (sb * (1f - t) + nb * t).roundToInt().coerceIn(0, 255),
                         )
                     }
-                    coc < 0.68f -> {
-                        val t = (coc - 0.34f) / 0.34f
+                    bgCoc < 0.68f -> {
+                        val t = (bgCoc - 0.34f) / 0.34f
                         val nr = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 16)
                         val ng = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 8)
                         val nb = bilerpChannel(nearPix, i00, i10, i01, i11, wfx, wfy, 0)
@@ -2272,13 +2293,13 @@ class PortraitBokehProcessor(
                         val mg = bilerpChannel(midPix, i00, i10, i01, i11, wfx, wfy, 8)
                         val mb = bilerpChannel(midPix, i00, i10, i01, i11, wfx, wfy, 0)
                         Triple(
-                            (nr * (1f - t) + mr * t).toInt(),
-                            (ng * (1f - t) + mg * t).toInt(),
-                            (nb * (1f - t) + mb * t).toInt(),
+                            (nr * (1f - t) + mr * t).roundToInt().coerceIn(0, 255),
+                            (ng * (1f - t) + mg * t).roundToInt().coerceIn(0, 255),
+                            (nb * (1f - t) + mb * t).roundToInt().coerceIn(0, 255),
                         )
                     }
                     else -> {
-                        val t = ((coc - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                        val t = ((bgCoc - 0.68f) / 0.32f).coerceIn(0f, 1f)
                         val mr = bilerpChannel(midPix, i00, i10, i01, i11, wfx, wfy, 16)
                         val mg = bilerpChannel(midPix, i00, i10, i01, i11, wfx, wfy, 8)
                         val mb = bilerpChannel(midPix, i00, i10, i01, i11, wfx, wfy, 0)
@@ -2286,17 +2307,21 @@ class PortraitBokehProcessor(
                         val fg = bilerpChannel(farPix, i00, i10, i01, i11, wfx, wfy, 8)
                         val fb = bilerpChannel(farPix, i00, i10, i01, i11, wfx, wfy, 0)
                         Triple(
-                            (mr * (1f - t) + fr * t).toInt(),
-                            (mg * (1f - t) + fg * t).toInt(),
-                            (mb * (1f - t) + fb * t).toInt(),
+                            (mr * (1f - t) + fr * t).roundToInt().coerceIn(0, 255),
+                            (mg * (1f - t) + fg * t).roundToInt().coerceIn(0, 255),
+                            (mb * (1f - t) + fb * t).roundToInt().coerceIn(0, 255),
                         )
                     }
                 }
 
-                outRow[x] = (0xFF shl 24) or
-                    (outR.coerceIn(0, 255) shl 16) or
-                    (outG.coerceIn(0, 255) shl 8) or
-                    outB.coerceIn(0, 255)
+                // Exact Linear-Light Porter-Duff Over (zero double-edge cutout seam)
+                val linR = srgbToLinearLut[bgR] + (srgbToLinearLut[sr] - srgbToLinearLut[bgR]) * fgMatte
+                val linG = srgbToLinearLut[bgG] + (srgbToLinearLut[sg] - srgbToLinearLut[bgG]) * fgMatte
+                val linB = srgbToLinearLut[bgB] + (srgbToLinearLut[sb] - srgbToLinearLut[bgB]) * fgMatte
+                val outR = linearToSrgbLut[(linR.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
+                val outG = linearToSrgbLut[(linG.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
+                val outB = linearToSrgbLut[(linB.coerceIn(0f, 1f) * 4095f).roundToInt().coerceIn(0, 4095)]
+                outRow[x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
             outBitmap.setPixels(outRow, 0, w, 0, y, w, 1)
         }

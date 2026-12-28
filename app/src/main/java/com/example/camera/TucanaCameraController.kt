@@ -984,10 +984,16 @@ class TucanaCameraController(
                                     var passedBmp: Bitmap? = null
                                     var fallbackNv21: ByteArray? = null
                                     if (OpticaNativeEngine.isBokehLoaded) {
-                                        val bmp = reusableAnalysisBmp?.takeIf {
-                                            !it.isRecycled && it.width == dstW && it.height == dstH
-                                        } ?: Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).also {
-                                            reusableAnalysisBmp = it
+                                        val existing = reusableAnalysisBmp
+                                        val bmp = if (existing != null && !existing.isRecycled &&
+                                            existing.width == dstW && existing.height == dstH
+                                        ) {
+                                            existing
+                                        } else {
+                                            if (existing != null && !existing.isRecycled) existing.recycle()
+                                            Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888).also {
+                                                reusableAnalysisBmp = it
+                                            }
                                         }
                                         val yP = img.planes[0]
                                         val uP = img.planes[1]
@@ -1006,9 +1012,8 @@ class TucanaCameraController(
                                             dstBitmap = bmp,
                                         )
                                         if (nativeConverted) {
-                                            // Copy so cameraHandler never mutates a Bitmap being read by ML Kit/TFLite
-                                            passedBmp = runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-                                            nativeConverted = passedBmp != null
+                                            // Safe without copy: isProcessingPortraitLive serializes cameraHandler write vs portraitScope read
+                                            passedBmp = bmp
                                         }
                                     }
                                     if (!nativeConverted) {
@@ -1017,7 +1022,7 @@ class TucanaCameraController(
 
                                     launched = true
                                     portraitScope.launch {
-                                        var tempBmp: Bitmap? = if (nativeConverted) passedBmp else null
+                                        var tempBmp: Bitmap? = null
                                         try {
                                             if (generation.get() == currentGen) {
                                                 val analysisBmp = if (nativeConverted) {

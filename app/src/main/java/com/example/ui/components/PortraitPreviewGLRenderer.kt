@@ -22,6 +22,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -214,6 +215,8 @@ class PortraitPreviewGLRenderer(
     private var frameAvailable: Boolean = false
     private var hasFirstCameraFrame: Boolean = false
     private var notifiedFirstFrame: Boolean = false
+    private val drawQueued = AtomicBoolean(false)
+    private var lastDrawAtMs: Long = 0L
 
     @Volatile
     private var released: Boolean = false
@@ -249,6 +252,8 @@ class PortraitPreviewGLRenderer(
         maskShiftNormY = 0f
         animMaskShiftX = 0f
         animMaskShiftY = 0f
+        drawQueued.set(false)
+        lastDrawAtMs = 0L
 
         val thread = HandlerThread("OpticaPortraitGL").also { it.start() }
         renderThread = thread
@@ -289,7 +294,7 @@ class PortraitPreviewGLRenderer(
             if (released) return@post
             runCatching {
                 ensureKawaseFbos(viewWidth, viewHeight)
-                if (hasFirstCameraFrame) drawFrame()
+                if (hasFirstCameraFrame) requestDraw()
             }
         }
     }
@@ -305,10 +310,7 @@ class PortraitPreviewGLRenderer(
         this.previewSize = previewSize
         this.displayRotation = displayRotation
         this.targetApertureFStop = apertureFStop.coerceIn(1.4f, 8.0f)
-        renderHandler?.post {
-            if (released) return@post
-            if (hasFirstCameraFrame) drawFrame()
-        }
+        if (hasFirstCameraFrame) requestDraw()
     }
 
     fun updateLensProfile(cameraId: String?, facing: CameraFacingKind) {
@@ -317,9 +319,20 @@ class PortraitPreviewGLRenderer(
             isFront = facing == CameraFacingKind.FRONT,
         )
         lensProfile = nextProfile
-        renderHandler?.post {
-            if (released) return@post
-            if (hasFirstCameraFrame) drawFrame()
+        if (hasFirstCameraFrame) requestDraw()
+    }
+
+    private fun requestDraw() {
+        if (released) return
+        val handler = renderHandler ?: return
+        if (drawQueued.compareAndSet(false, true)) {
+            val posted = handler.post {
+                drawQueued.set(false)
+                if (!released) drawFrame()
+            }
+            if (!posted) {
+                drawQueued.set(false)
+            }
         }
     }
 
@@ -327,11 +340,6 @@ class PortraitPreviewGLRenderer(
         rackTriggeredAtMs = SystemClock.elapsedRealtime()
         rackMaxHoldMs = holdMs.coerceIn(120L, 260L)
         targetRackBlur = 0.58f
-    }
-
-    fun updateMaskRigidShift(dxNorm: Float, dyNorm: Float) {
-        maskShiftNormX = dxNorm.coerceIn(-0.12f, 0.12f)
-        maskShiftNormY = dyNorm.coerceIn(-0.12f, 0.12f)
     }
 
     fun notifyNewCameraSession() {
@@ -375,37 +383,25 @@ class PortraitPreviewGLRenderer(
             lastAfFocusedState = afFocused
             targetFocusGain = if (afFocused) 1.0f else 0.72f
         }
-        renderHandler?.post {
-            if (released) return@post
-            if (hasFirstCameraFrame) drawFrame()
-        }
+        if (hasFirstCameraFrame) requestDraw()
     }
 
     fun updateFocusTelemetry(afFocused: Boolean, focusDistanceNorm: Float) {
         lastAfFocusedState = afFocused
         targetFocusGain = if (afFocused) 1.0f else 0.72f
         targetFocusDistanceNorm = focusDistanceNorm.coerceIn(0f, 1f)
-        renderHandler?.post {
-            if (released) return@post
-            if (hasFirstCameraFrame) drawFrame()
-        }
+        if (hasFirstCameraFrame) requestDraw()
     }
 
     fun updateLiveMask(frame: LivePortraitMaskFrame?) {
         if (frame == null) {
             pendingMaskFrame = null
             targetPresence = 0f
-            renderHandler?.post {
-                if (!released && hasFirstCameraFrame) drawFrame()
-            }
+            if (hasFirstCameraFrame) requestDraw()
             return
         }
         pendingMaskFrame = frame
-        renderHandler?.post {
-            if (!released && hasFirstCameraFrame) {
-                drawFrame()
-            }
-        }
+        if (hasFirstCameraFrame) requestDraw()
     }
 
     fun release() {
@@ -552,7 +548,7 @@ class PortraitPreviewGLRenderer(
         cameraSurfaceTexture = SurfaceTexture(cameraTexId).apply {
             setOnFrameAvailableListener({
                 frameAvailable = true
-                renderHandler?.post { drawFrame() }
+                requestDraw()
             }, renderHandler)
         }
 
@@ -798,28 +794,38 @@ class PortraitPreviewGLRenderer(
 
             uploadPendingMaskIfNeeded()
 
-            // Smooth 60 fps optical slew
-            animPresence += (targetPresence - animPresence) * 0.34f
+            // Delta-time normalized 60 fps optical slew (independent of telemetry churn rate)
+            val nowMs = SystemClock.elapsedRealtime()
+            val dtFrames = if (lastDrawAtMs > 0L) {
+                ((nowMs - lastDrawAtMs).coerceIn(4L, 66L) / 16.67f)
+            } else {
+                1f
+            }
+            lastDrawAtMs = nowMs
+            fun slewRate(base: Float): Float = (1f - (1f - base).pow(dtFrames)).coerceIn(0f, 1f)
+
+            animPresence += (targetPresence - animPresence) * slewRate(0.34f)
             if (abs(targetPresence - animPresence) < 0.005f) animPresence = targetPresence
-            animFocusGain += (targetFocusGain - animFocusGain) * 0.28f
-            animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * 0.26f
-            animApertureFStop += (targetApertureFStop - animApertureFStop) * 0.30f
-            animFocusNormX += (targetFocusNormX - animFocusNormX) * 0.42f
-            animFocusNormY += (targetFocusNormY - animFocusNormY) * 0.42f
-            animMaskShiftX += (maskShiftNormX - animMaskShiftX) * 0.55f
-            animMaskShiftY += (maskShiftNormY - animMaskShiftY) * 0.55f
+            animFocusGain += (targetFocusGain - animFocusGain) * slewRate(0.28f)
+            animFocusDistanceNorm += (targetFocusDistanceNorm - animFocusDistanceNorm) * slewRate(0.26f)
+            animApertureFStop += (targetApertureFStop - animApertureFStop) * slewRate(0.30f)
+            animFocusNormX += (targetFocusNormX - animFocusNormX) * slewRate(0.42f)
+            animFocusNormY += (targetFocusNormY - animFocusNormY) * slewRate(0.42f)
+            animMaskShiftX = 0f
+            animMaskShiftY = 0f
 
             // Strictly time-bounded brief optical breath on explicit tap — zero possibility of getting stuck
             if (targetRackBlur > 0.01f) {
-                val elapsed = SystemClock.elapsedRealtime() - rackTriggeredAtMs
+                val elapsed = nowMs - rackTriggeredAtMs
                 if (elapsed >= rackMaxHoldMs) {
                     targetRackBlur = 0f
                     rackMaxHoldMs = 0L
                 }
             }
-            val rackRate = if (targetRackBlur > animRackBlur) 0.45f else 0.24f
-            animRackBlur += (targetRackBlur - animRackBlur) * rackRate
+            val rackBase = if (targetRackBlur > animRackBlur) 0.45f else 0.24f
+            animRackBlur += (targetRackBlur - animRackBlur) * slewRate(rackBase)
             if (abs(targetRackBlur - animRackBlur) < 0.008f) animRackBlur = targetRackBlur
+            val needsFollowUpRackFrame = targetRackBlur > 0.01f || animRackBlur > 0.008f
 
             val cropParams = computeCenterCropParams()
             val cropScaleX = cropParams[0]
@@ -1060,6 +1066,9 @@ class PortraitPreviewGLRenderer(
             }
 
             EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+            if (needsFollowUpRackFrame && !released) {
+                renderHandler?.postDelayed({ requestDraw() }, 16L)
+            }
             if (!notifiedFirstFrame) {
                 notifiedFirstFrame = true
                 mainHandler.post {
