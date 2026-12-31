@@ -224,7 +224,7 @@ data class OpticaUiState(
     val maxGlobalZoom: Float
         get() = when {
             isFrontCameraSelected -> (selectedCamera?.zoomRatioRange?.second ?: 2.0f).coerceIn(1.5f, 2.5f)
-            cameraMode == OpticaCameraMode.PRO_108MP -> 10.0f
+            cameraMode == OpticaCameraMode.PRO_108MP -> 1.0f
             cameraMode == OpticaCameraMode.BOKEH || cameraMode == OpticaCameraMode.PORTRAIT -> when {
                 rearLenses.any { it.id == "2" } && rearLenses.any { it.id == "5" } -> 5.0f
                 rearLenses.any { it.id == "2" } -> 4.0f
@@ -733,8 +733,12 @@ class OpticaViewModel(
         targetGlobalZoom: Float,
     ): Pair<String, Float> {
         val currentId = state.selectedCameraId ?: "0"
-        if (state.isFrontCameraSelected || state.cameraMode == OpticaCameraMode.PRO_108MP) {
+        if (state.isFrontCameraSelected) {
             return currentId to targetGlobalZoom.coerceAtLeast(1.0f)
+        }
+        if (state.cameraMode == OpticaCameraMode.PRO_108MP) {
+            val mainId = if (state.rearLenses.any { it.id == "0" }) "0" else currentId
+            return mainId to 1.0f
         }
 
         val hasMacro = state.rearLenses.any { it.id == "4" }
@@ -810,13 +814,11 @@ class OpticaViewModel(
             )
             else -> currentId
         }
-        val nextZoom = if (nextId != currentId) {
-            OpticaUiState.baseZoomForLens(nextId)
-        } else {
-            state.globalZoom.coerceIn(
-                if (effectiveMode == OpticaCameraMode.PRO_108MP ||
-                    effectiveMode == OpticaCameraMode.PORTRAIT
-                ) 1.0f else state.minGlobalZoom,
+        val nextZoom = when {
+            effectiveMode == OpticaCameraMode.PRO_108MP -> 1.0f
+            nextId != currentId -> OpticaUiState.baseZoomForLens(nextId)
+            else -> state.globalZoom.coerceIn(
+                if (effectiveMode == OpticaCameraMode.PORTRAIT) 1.0f else state.minGlobalZoom,
                 state.maxGlobalZoom,
             )
         }
@@ -1470,7 +1472,7 @@ class OpticaViewModel(
 
             try {
                 val captureTimeoutMs = when (stateSnapshot.cameraMode) {
-                    OpticaCameraMode.PRO_108MP -> 55_000L
+                    OpticaCameraMode.PRO_108MP -> 25_000L
                     OpticaCameraMode.NIGHT, OpticaCameraMode.BOKEH, OpticaCameraMode.AI_CAM -> 48_000L
                     else -> 30_000L
                 }

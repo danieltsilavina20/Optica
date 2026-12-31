@@ -870,4 +870,14 @@ class OpticaComputationalTest {
         val msCount = Regex("""SimpleDateFormat\("yyyyMMdd_HHmmss_SSS"""").findAll(src).count()
         assertTrue("Expected millisecond timestamps in JPEG/DNG/Video helpers (found $msCount)", msCount >= 3)
     }
+
+    @Test
+    fun `PRO_108MP locks global zoom strictly to native 1x matching Xiaomi behavior`() {
+        val state = OpticaUiState(
+            cameraMode = OpticaCameraMode.PRO_108MP,
+            globalZoom = 1.0f,
+        )
+        assertEquals(1.0f, state.minGlobalZoom, 0.001f)
+        assertEquals(1.0f, state.maxGlobalZoom, 0.001f)
+    }
 }

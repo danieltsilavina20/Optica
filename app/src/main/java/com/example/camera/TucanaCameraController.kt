@@ -454,11 +454,14 @@ class TucanaCameraController(
             ?.map { CameraSize(it.width, it.height) }
             ?.sortedByDescending { it.width * it.height }
             .orEmpty()
-        val highResJpegSizes = streamMap
+        val standardHighResJpegSizes = streamMap
             ?.getHighResolutionOutputSizes(ImageFormat.JPEG)
             ?.map { CameraSize(it.width, it.height) }
-            ?.sortedByDescending { it.width * it.height }
             .orEmpty()
+        val vendorQcfaJpegSizes = readVendorQcfaJpegSizes(chars)
+        val highResJpegSizes = (standardHighResJpegSizes + vendorQcfaJpegSizes)
+            .distinctBy { it.width to it.height }
+            .sortedByDescending { it.width.toLong() * it.height.toLong() }
         val yuvSizes = streamMap
             ?.getOutputSizes(ImageFormat.YUV_420_888)
             ?.map { CameraSize(it.width, it.height) }
@@ -568,6 +571,49 @@ class TucanaCameraController(
             else -> null
         }
     }.getOrNull()
+
+    private fun readVendorIntArrayCharacteristic(
+        chars: CameraCharacteristics,
+        keyName: String,
+    ): IntArray? = runCatching {
+        val key = chars.keys.firstOrNull { it.name == keyName } ?: return null
+        chars.get(key) as? IntArray
+    }.getOrNull()
+
+    private fun readVendorQcfaJpegSizes(chars: CameraCharacteristics): List<CameraSize> {
+        val isQcfa = readVendorIntCharacteristic(chars, "org.codeaurora.qcamera3.quadra_cfa.is_qcfa_sensor") == 1
+        val found = LinkedHashSet<Pair<Int, Int>>()
+
+        if (isQcfa) {
+            val dim = readVendorIntArrayCharacteristic(chars, "org.codeaurora.qcamera3.quadra_cfa.qcfa_dimension")
+            if (dim != null && dim.size >= 2 && dim[0] >= 10000 && dim[1] > 0) {
+                found.add(dim[0] to dim[1])
+            }
+        }
+
+        val configKeys = listOf(
+            "org.codeaurora.qcamera3.quadra_cfa.availableStreamConfigurations",
+            "xiaomi.scaler.availableStreamConfigurations",
+        )
+        for (keyName in configKeys) {
+            val cfg = readVendorIntArrayCharacteristic(chars, keyName) ?: continue
+            var i = 0
+            while (i + 3 < cfg.size) {
+                val format = cfg[i]
+                val width = cfg[i + 1]
+                val height = cfg[i + 2]
+                val direction = cfg[i + 3] // 0 = OUTPUT
+                if (format == ImageFormat.JPEG && direction == 0 && width >= 10000 && height > 0) {
+                    found.add(width to height)
+                }
+                i += 4
+            }
+        }
+
+        return found
+            .map { (w, h) -> CameraSize(w, h) }
+            .sortedByDescending { it.width.toLong() * it.height.toLong() }
+    }
 
     @SuppressLint("MissingPermission")
     suspend fun openCamera(
@@ -1141,22 +1187,68 @@ class TucanaCameraController(
 
             val sessionStartMs = SystemClock.elapsedRealtime()
             val session = try {
-                createSessionAwait(
-                    cameraId = node.id,
-                    device = openedDevice,
-                    outputs = sessionOutputs,
-                    operatingMode = operatingMode,
-                    sessionParameters = sessionParamRequest,
-                    useLegacyCreateSession = useLegacySession,
-                    onLog = onLog,
-                )
+                if (native108Candidate != null && tele5xProfile == null) {
+                    // Xiaomi S5KHMX QCFA modes from MiuiCamera: QCFA (32775), ULTRA_PIXEL (33011), then REGULAR
+                    runCatching { portraitAnalysisReader?.close() }
+                    portraitAnalysisReader = null
+                    activePortraitAnalysisReader = null
+                    val qcfaOutputs = listOfNotNull(previewSurface, imageReader?.surface)
+                    val qcfaModes = listOf(32775, 33011, SessionConfiguration.SESSION_REGULAR)
+                    var qcfaSession: CameraCaptureSession? = null
+                    var lastQcfaErr: Throwable? = null
+                    for (mode in qcfaModes) {
+                        if (generation.get() != currentGen) break
+                        try {
+                            qcfaSession = createSessionAwait(
+                                cameraId = node.id,
+                                device = openedDevice,
+                                outputs = qcfaOutputs,
+                                operatingMode = mode,
+                                sessionParameters = null,
+                                useLegacyCreateSession = false,
+                                onLog = onLog,
+                            )
+                            onLog(
+                                logEntry(
+                                    node.id,
+                                    LogLevel.SUCCESS,
+                                    "Session matérielle QCFA 108MP ouverte (${native108Candidate.label}, opMode=$mode)",
+                                ),
+                            )
+                            break
+                        } catch (err: Throwable) {
+                            lastQcfaErr = err
+                            onLog(logEntry(node.id, LogLevel.WARN, "QCFA opMode=$mode refusé (${err.message})"))
+                        }
+                    }
+                    qcfaSession ?: throw (lastQcfaErr ?: IllegalStateException("QCFA 108MP refusé par le HAL"))
+                } else {
+                    createSessionAwait(
+                        cameraId = node.id,
+                        device = openedDevice,
+                        outputs = sessionOutputs,
+                        operatingMode = operatingMode,
+                        sessionParameters = sessionParamRequest,
+                        useLegacyCreateSession = useLegacySession,
+                        onLog = onLog,
+                    )
+                }
             } catch (sessionErr: Throwable) {
                 when {
                     native108Candidate != null && generation.get() == currentGen -> {
                         native108MpRejectedIds.add(node.id)
-                        onLog(logEntry(node.id, LogLevel.WARN, "Flux matériel 108MP natif refusé (${sessionErr.message}) -> repli haute résolution"))
+                        runCatching { portraitAnalysisReader?.close() }
+                        portraitAnalysisReader = null
+                        activePortraitAnalysisReader = null
                         val safeSize = TucanaRoleClassifier.selectSafeJpegSize(node.availableJpegSizes)
                             ?: node.selectedCaptureSize ?: previewSize
+                        onLog(
+                            logEntry(
+                                node.id,
+                                LogLevel.WARN,
+                                "Flux matériel QCFA 108MP refusé par le HAL (${sessionErr.message}) -> repli natif ${safeSize.label}",
+                            ),
+                        )
                         activeImageReader?.close()
                         val fallbackReader = ImageReader.newInstance(
                             safeSize.width,
@@ -1174,9 +1266,9 @@ class TucanaCameraController(
                             cameraId = node.id,
                             device = openedDevice,
                             outputs = fallbackOutputs,
-                            operatingMode = operatingMode,
+                            operatingMode = SessionConfiguration.SESSION_REGULAR,
                             sessionParameters = null,
-                            useLegacyCreateSession = useLegacySession,
+                            useLegacyCreateSession = false,
                             onLog = onLog,
                         )
                     }
@@ -1843,26 +1935,8 @@ class TucanaCameraController(
                 return@withLock res to null
             }
 
-            val capturedLongSideCheck = activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 0
-            if (cameraMode == OpticaCameraMode.PRO_108MP &&
-                node.id == "0" &&
-                capturedLongSideCheck < 10000 &&
-                outputFormat == OpticaOutputFormat.JPEG &&
-                OpticaNativeEngine.isMfsrLoaded
-            ) {
-                val res = capture108MpMfsrBurstLocked(
-                    device = device,
-                    session = session,
-                    reader = reader,
-                    node = node,
-                    chars = chars,
-                    displayRotation = displayRotation,
-                    aspectRatio = aspectRatio,
-                    screenAspectPortrait = screenAspectPortrait,
-                    onLog = onLog,
-                )
-                return@withLock res to null
-            }
+            // PRO_108MP uses a single native hardware JPEG capture (true QCFA 12032x9024 if accepted by HAL,
+            // otherwise largest native JPEG exposed) — never fake 108MP via MFSR upscale.
 
             val wantsMultiFrameHdr = (hdrMode == OpticaHdrMode.HDR ||
                 hdrMode == OpticaHdrMode.HDR_PLUS ||
@@ -2044,10 +2118,12 @@ class TucanaCameraController(
                 val activeArrayForZoom = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
                 val requestedZoomForGrab = activeZoomRatio
                 val (rawJpegBytes, captureTotalResult) = try {
-                    val primaryTimeout = if (reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile != null) {
-                        2200L
-                    } else {
-                        5000L
+                    val isNative108Capture = cameraMode == OpticaCameraMode.PRO_108MP &&
+                        (activeCaptureSize?.let { maxOf(it.width, it.height) } ?: 0) >= 10000
+                    val primaryTimeout = when {
+                        reader.imageFormat == ImageFormat.YUV_420_888 && activeTeleProfile != null -> 2200L
+                        isNative108Capture -> 10_000L
+                        else -> 5000L
                     }
                     runCaptureAttempt(
                         template = if (useTeleLiveMatchCapture) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE,
@@ -2163,7 +2239,8 @@ class TucanaCameraController(
         val needsWatermark = activeWatermarkEnabled
         val needsDigitalZoomCrop = grab.requestedZoomRatio > 1.04f &&
             grab.appliedHalZoom < grab.requestedZoomRatio * 0.96f
-        // Fast path: standard PHOTO with HDR OFF, no effect, no watermark, no mirror, no missing zoom crop, and native 4:3 skips 27MP re-encode!
+        // Fast path: standard PHOTO or PRO_108MP with no effect/watermark/mirror/crop saves exact hardware JPEG bytes
+        // straight to disk (avoids 430 MB decode/re-encode OOM and preserves true S5KHMX sharpness).
         val needsBitmapPostProcess = isBokehMode ||
             isOpticalPortrait ||
             applyHdrSingle ||
@@ -2171,15 +2248,15 @@ class TucanaCameraController(
             needsPhotoEffect ||
             needsWatermark ||
             needsDigitalZoomCrop ||
-            (cameraMode == OpticaCameraMode.PRO_108MP && !alreadyNative108Mp) ||
-            (targetAspectFloat != null && !alreadyNative108Mp)
+            (targetAspectFloat != null && cameraMode != OpticaCameraMode.PRO_108MP)
 
         val suffix = when {
             isBokehMode && applyHdrSingle -> "Bokeh_HDR"
             isBokehMode -> "Bokeh"
             isOpticalPortrait && applyHdrSingle -> "Portrait_HDR"
             isOpticalPortrait -> "Portrait"
-            cameraMode == OpticaCameraMode.PRO_108MP -> "108MP"
+            cameraMode == OpticaCameraMode.PRO_108MP && alreadyNative108Mp -> "108MP"
+            cameraMode == OpticaCameraMode.PRO_108MP -> "Pro_Native"
             hdrMode == OpticaHdrMode.ENHANCED_HDR && applyHdrSingle -> "HDR_Enhanced"
             hdrMode == OpticaHdrMode.HDR_PLUS && applyHdrSingle -> "HDR+"
             applyHdrSingle -> "HDR"
@@ -2276,11 +2353,7 @@ class TucanaCameraController(
                         baseProcessed
                     }
 
-                    val upscale108Target = if (cameraMode == OpticaCameraMode.PRO_108MP && grab.nodeId == "0") {
-                        9024
-                    } else {
-                        null
-                    }
+                    val upscale108Target: Int? = null
                     val ratioProcessed = if (isBokehMode || isOpticalPortrait) {
                         processed
                     } else {
@@ -4546,6 +4619,14 @@ class TucanaCameraController(
 
         if (tele5xProfile?.forceEarlyPcrDisable == true) {
             setVendorByteKey(builder, "org.quic.camera.EarlyPCRenable.EarlyPCRenable", 0.toByte())
+        }
+
+        if (isStillCapture &&
+            cameraMode == OpticaCameraMode.PRO_108MP &&
+            node.id == "0" &&
+            requestKeySet.contains("xiaomi.remosaic.enabled")
+        ) {
+            setVendorByteKey(builder, "xiaomi.remosaic.enabled", 1.toByte())
         }
 
         val shouldForceZslOff = tele5xProfile?.forceZslOff ?: true
