@@ -1,0 +1,662 @@
+ETAPE 3 — COUCHE NATIVE DE MIUICAMERA : .so DE L'APP, ASSETS, ET CE QUI VIT COTE VENDOR (HAL CamX)
+==========================================================================================
+
+But de cette etape : suivre le code au-dessous de Java. Quelles bibliotheques natives
+l'APK embarque, ce qu'elles font, comment Java les charge, ce que contiennent les
+assets (modeles, filtres, videos), et surtout : ou tournent reellement les algorithmes
+photo (fusion SAT, QCFA, nuit, super-resolution, beaute, bokeh, HDR).
+
+Methode (lecture seule, aucun code execute) :
+- dump EROFS : /data/local/UnpackerSystem/erofs
+  APK  : system/system/priv-app/MiuiCamera/MiuiCamera.apk  (165 828 925 o)
+  libs : system/system/priv-app/MiuiCamera/lib/arm64/      (24 .so, 144 404 032 o = 137,7 MiB)
+  vendor: vendor/lib64, vendor/etc/camera
+- outils : /system/bin/readelf (--dyn-syms, -d), strings, unzip, totaux awk.
+  Pas de nm/objdump sur ce device. Le dossier lib/arm64 de l'image n'est lisible que
+  via su (owner root) -> scripts $HOME/etape3*.sh, sorties dans $HOME/etape3/.
+- preuves sur disque :
+  $HOME/etape3/libs.tsv      24 libs app (taille, ELF, soname, def/und/jni)
+  $HOME/etape3/needed.txt    DT_NEEDED par lib
+  $HOME/etape3/jni.txt       640 symboles Java_* classes par lib
+  $HOME/etape3/keywords.txt  comptage mots-cles + tailles vendor
+  $HOME/etape3/libcheck.txt  libs demandees par loadLibrary : presente/absente
+  annexes livrees : ETAPE3_annexe_libs_app.txt, ETAPE3_annexe_jni.txt,
+                    ETAPE3_annexe_vendor_hal.txt
+
+Constat central de l'etape, a garder en tete pour tout le reste :
+  AUCUNE bibliotheque de l'APK n'implemente la fusion SAT, le remosaic QCFA, le
+  MFNR/nuit, la super-resolution zoom, la beaute ou le bokeh. Les 24 .so de l'app
+  ne font que : rendu GL/JPEG/watermark, traitement document, DollyZoom, video
+  (edition/lecture Mimoji/vlog), clone SNPE, ambilight, ASR de reveil, cles API.
+  Tout le pipeline photo proprietaire tourne dans le HAL CamX (/vendor) sous forme
+  de "components" charges par le provider camera, pilotes par les modes/roles et
+  les vendor tags deja decrits en ETAPE 1 et 2.
+
+
+1. VUE D'ENSEMBLE DES COUCHES NATIVES
+-------------------------------------
+
+(a) 24 .so propres a l'APK (system/system/priv-app/MiuiCamera/lib/arm64) :
+    137,7 MiB. Beaucoup de poids mort pour l'appareil photo classique :
+    - 5 libs video/edition : inception_video 11,0 Mo, record_video 10,9 Mo,
+      mimoji_video2gif 10,9 Mo, ffmpeg 9,9 Mo, DollyZoom 10,3 Mo ;
+    - 6 libs Mimoji/clone/SNPE : mimoji_avatarengine 27,9 Mo,
+      mimoji_bokeh_845_video 7,5 Mo, fenshen_snpe 5,8 Mo, mimoji_tracking 4,0 Mo,
+      mimoji_jni 1,1 Mo, mimoji_soundsupport 0,25 Mo ;
+    - 4 libs document/ambilight : DocumentProcess_qcom 13,1 Mo,
+      camera_ambilight_ambt_qcom 16,8 Mo, camera_ambilight_utils_qcom 0,48 Mo,
+      camera_mialgo_ambilight_qcom 0,10 Mo ;
+    - utilitaires : CameraEffectJNI 0,47 Mo, jpegutil 11 Ko, requestutil 11 Ko,
+      mianodejni 73 Ko, multi-wakeup-engine 4,0 Mo, wideselfie_mpbase 5 Ko,
+      3 copies de libc++_shared (1,0 Mo chacune, dont libclone_c++_shared et
+      libvvc++_shared qui sont le meme SONAME libc++_shared.so).
+
+(b) libs systeme attendues par le code Java via System.loadLibrary (hors APK) :
+    presentes dans /system/system/lib64 :
+      libcamera_algoup_jni.xiaomi.so   52 264 o
+      libjni_wideselfie.so            370 464 o
+      libarcsoft_wideselfie.so      4 015 720 o
+      libmorpho_sensor_fusion.so       98 184 o
+      libmorpho_panorama_gp3.so     2 245 256 o
+      libmorpho_memory_allocator.so    14 952 o
+      libmiuinative.so                 80 848 o
+      libmiuidiffpatcher.so            84 984 o
+      libmp3lame.so                   271 344 o
+      libvideo_extra_interpolator.so  714 264 o
+      libvideo_extra_color_converter.so 9 608 o
+    ABSENTES de cette image (donc fonctionnalites correspondantes non chargeables) :
+      camera_beauty_mpbase, camera_arcsoft_beautyshot, arcsoft_super_night_raw_mpbase,
+      arcsoft_super_night_raw_mtk, arcsoft_supernight_jni, beauty_jni, deflicker_jni,
+      image_arcsoft_4plus, jni_arcsoft_beautyshot, camera_960_mpbase,
+      camera_handgesture_mpbase, camera_arcsoft_handgesture, handengine.arcsoft,
+      jni_imagecodec, jni_ispinterface, arc_layer_sgl, CNamaSDK, st_mobile,
+      stmobile_jni, magicvideosky, mace, QnnHtpAltPrepStub, morpho_groupshot,
+      miuiblur, miuiblursdk, fuai, FUP2AHelper, FUAuthHelper, idmtrans, idmtransfile,
+      pta_server, tt_jni, vidsegment, volume-detection, YuvWatermark, BlurDrawable,
+      DocumentProcess_mtk, arcsoft_sn_mtk_apu, camera_sound_effect...
+      (liste exacte : annexe A, section libcheck)
+
+(c) cote vendor (HAL, hors APK) : voir section 7. C'est la que se trouvent les
+    algorithmes photo.
+
+Si on doit resumer : l'app est un "client" riche (UI, modes, traitements post-capture
+et video) ; le "cerveau" photo (3A, fusion, remosaic, HDR, nuit, beaute, bokeh,
+super-res) est dans /vendor, declenche par les sessions/roles/params de la couche
+Camera2CompatAdapter (ETAPE 2) et expose a l'app via les roles 60 (photo SAT),
+61 (bokeh), 62 (video SAT), 63 (UW bokeh), 120 (triple SAT), 180 (standalone SAT),
+100/101/102 (virtuels).
+
+
+2. LES 24 .so DE L'APK — TABLEAU GENERAL
+----------------------------------------
+
+Colonnes : fichier | taille (o) | def (symboles definis) | und (importes) |
+           Java_* exportes | SONAME | role deduit.
+
+libCameraEffectJNI.so          493736  def=303   und=75  jni=22  -> Effect/GL/JPEG
+libDocumentProcess_qcom.so   13755200  def=3780  und=245 jni=17  -> OCR/doc Xiaomi
+libDollyZoom.so              10788360  def=4758  und=297 jni=17  -> DollyZoom video
+libc++_shared.so              1054640  def=1536  und=133 jni=0   -> STL (copie 1)
+libcamera_ambilight_ambt_qcom.so 17577504 def=1344 und=211 jni=0 -> ambilight moteur
+libcamera_ambilight_utils_qcom.so  503848 def=146  und=59  jni=0  -> ambilight utils
+libcamera_mialgo_ambilight_qcom.so 104704 def=16   und=18  jni=14 -> ambilight JNI
+libcamera_wideselfie_mpbase.so       5304 def=14   und=8   jni=0  -> stub plugin ArcSoft
+libclone_c++_shared.so        1054640  def=1536  und=133 jni=0   -> STL (copie 2)
+libcom.xiaomi.camera.mianodejni.so 74568 def=116  und=119 jni=3  -> MiaNode ClearShot
+libcom.xiaomi.camera.requestutil.so 11160 def=5   und=14  jni=5  -> cles API/SDK
+libfenshen_snpe.so            6120408  def=630   und=416 jni=50  -> clone (SNPE)
+libffmpeg.so                 10414680  def=2834  und=183 jni=0   -> codecs
+libinception_video.so        11559120  def=1108  und=618 jni=169 -> lecteur/editeur
+libjni_jpegutil_xiaomi.so       11272  def=2     und=5   jni=2   -> JpegUtil
+libmimoji_avatarengine.so    29206632  def=281   und=225 jni=0   -> moteur avatar
+libmimoji_bokeh_845_video.so  7906736  def=69    und=293 jni=0   -> bokeh video Mimoji
+libmimoji_jni.so              1182632  def=1797  und=174 jni=0   -> glue Mimoji (JNI_OnLoad)
+libmimoji_soundsupport.so      265688  def=285   und=44  jni=0   -> sons Mimoji
+libmimoji_tracking.so         4183416  def=3790  und=215 jni=0   -> tracking visage/corps
+libmimoji_video2gif.so       11417904  def=1115  und=649 jni=176 -> video->GIF (editeur)
+libmulti-wakeup-engine.so     4188232  def=1827  und=174 jni=7   -> reveil vocal (ASR)
+librecord_video.so           11469008  def=1097  und=615 jni=158 -> enregistreur video
+libvvc++_shared.so            1054640  def=1536  und=133 jni=0   -> STL (copie 3)
+
+Total des 24 .so : 144 404 032 o (137,7 MiB).
+Detail complet (soname, NEEDED, JNI) : annexes A et B ; bruts : $HOME/etape3/*.tsv|txt.
+
+Remarques ELF :
+- 5 libs exportent JNI_OnLoad (enregistrement dynamique des methodes natives, donc
+  zero ou peu de symboles Java_ visibles) : libDollyZoom.so, libinception_video.so,
+  libmimoji_jni.so, libmimoji_video2gif.so, librecord_video.so.
+- libmimoji_jni.so n'exporte AUCUN Java_* : tout est enregistre dynamiquement.
+- SONAME particuliers : libDocumentProcess_qcom -> libDocumentProcess.so ;
+  libDollyZoom -> libDollyZoom_v1_0.so ; libcamera_ambilight_ambt_qcom ->
+  libmialgo_ambt.so ; libcamera_ambilight_utils_qcom -> libmialgo_utils.so ;
+  libfenshen_snpe -> libfenshen.so ; libcamera_wideselfie_mpbase -> libmpbase.so
+  (stub du plugin public vendor libmpbase.so) ; 3 libc++ partagent libc++_shared.so.
+
+
+3. COMMENT JAVA CHARGE LES LIBS (System.loadLibrary)
+------------------------------------------------------
+
+Balayage des 13 dex desassembles (/data/local/tmp/micam/dis/classes*.txt) : ~78
+chaines distinctes vues dans le contexte d'un System.loadLibrary(vX) (dont 4 qui
+sont des messages de log "loaded"/"start loading"/"Failed to load", pas des noms).
+
+Noms effectivement demandes (liste utile) :
+  CameraEffectJNI, DollyZoom, inception_video, jni_jpegutil_xiaomi, jni_wideselfie,
+  camera_algoup_jni.xiaomi, com.xiaomi.camera.mianodejni, com.xiaomi.camera.requestutil,
+  camera_ambilight_ambt, camera_ambilight_utils, camera_mialgo_ambilight,
+  camera_wideselfie_mpbase, mimoji_avatarengine, mimoji_bokeh_845_video, mimoji_jni,
+  mimoji_soundsupport, mimoji_tracking, mimoji_video2gif, record_video, ffmpeg,
+  vvc++_shared, multi-wakeup? (voir ci-dessous), mp3lame, mp3lame,
+  miuinative, miuidiffpatcher, miuiblur, miuiblursdk, morpho_sensor_fusion,
+  morpho_panorama_gp3, morpho_memory_allocator, morpho_groupshot, mace,
+  QnnHtpAltPrepStub, fuai, FUP2AHelper, FUAuthHelper, CNamaSDK, st_mobile,
+  stmobile_jni, magicvideosky, pta_server, tt_jni, idmtrans, idmtransfile,
+  vidsegment, video_extra_interpolator, video_extra_color_converter, YuvWatermark,
+  BlurDrawable, arc_layer_sgl, camera_sound_effect, arcsoft_wideselfie,
+  arcsoft_super_night_raw_mpbase, arcsoft_super_night_raw_mtk, arcsoft_supernight_jni,
+  arcsoft_sn_mtk_apu, beauty_jni, deflicker_jni, image_arcsoft_4plus,
+  jni_arcsoft_beautyshot, handengine.arcsoft, camera_960_mpbase,
+  camera_beauty_mpbase, camera_arcsoft_beautyshot, camera_arcsoft_handgesture,
+  camera_handgesture_mpbase, DocumentProcess_qcom, DocumentProcess_mtk,
+  jni_imagecodec, jni_ispinterface, volume-detection, camera_mialgo_ambilight.
+
+Regle Android : System.loadLibrary("x") cherche libx.so dans le repertoire de libs
+de l'app puis dans les chemins publics (public.libraries.txt system + vendor).
+
+Resultat de la verification de presence (annexe A, libcheck) :
+- 11 libs trouvees dans /system/system/lib64 : camera_algoup_jni.xiaomi,
+  jni_wideselfie, arcsoft_wideselfie, morpho_sensor_fusion, morpho_panorama_gp3,
+  morpho_memory_allocator, miuinative, miuidiffpatcher, mp3lame,
+  video_extra_interpolator, video_extra_color_converter.
+- Tout le reste -> ABSENT de cette image : en particulier camera_beauty_mpbase,
+  camera_arcsoft_beautyshot, arcsoft_super_night_raw_*, beauty_jni, deflicker_jni,
+  image_arcsoft_4plus, jni_imagecodec, jni_ispinterface, mace, QnnHtpAltPrepStub,
+  fuai/FUP2AHelper (FaceUnity), CNamaSDK (SenseTime), st_mobile (SenseTime),
+  magicvideosky, vidsegment, camera_sound_effect, camera_960_mpbase,
+  camera_handgesture_mpbase, camera_wideselfie_mpbase (present dans l'APK lui-meme,
+  ok), camera_ambilight_* (presentes dans l'APK, ok), camera_mialgo_ambilight (APK).
+
+Lecture : le port n'a embarque QUE ce que l'APK fournit + 11 libs systeme. Les
+fonctionnalites adossees aux libs absentes (beaute ArcSoft, super-night ArcSoft,
+morpho_groupshot, mace/QNN, FaceUnity, SenseTime, etc.) echoueront au chargement
+(UnsatisfiedLinkError) ou sont gardees par des tests de presence/reflexion.
+Les fonctions photo principales (SAT/QCFA/HDR/nuit) ne dependent PAS de ces libs :
+elles passent par le HAL (section 7), donc restent fonctionnelles dans ce port.
+
+Note : les libs "camera_ambilight_ambt"/"utils"/"camera_mialgo_ambilight" n'existent
+dans l'APK qu'avec le suffixe _qcom (libcamera_ambilight_ambt_qcom.so...). Le code
+Java charge donc probablement "camera_ambilight_ambt" + suffixe _qcom construit
+dynamiquement (chaine "_qcom" absente des dex -> probablement concatene via
+Build.HARDWARE / SystemProperties ; UNVERIFIED, non bloquant).
+
+
+4. PONTS JAVA <-> NATIF, LIB PAR LIB
+------------------------------------
+
+4.1 libCameraEffectJNI.so (22 Java_*, classes com.android.camera.effect.ShaderNativeUtil)
+  compressJpeg, decompressJpeg, getJpegPicture, getJpegFromMemImage,
+  getCenterSquareImage, genWaterMarkRange, getWaterMarkRange, mergeWaterMarkRange,
+  mergeYUV, parseYUVImage, initJpegTexture, texChannelY, texChannelUV,
+  setupGraphicBuffer, setupGraphicBufferWithChannels, readGraphicBuffer,
+  releaseGraphicBuffer, resizeGraphicBuffer, getGraphicBufferFboTexId,
+  readPixelsAndMerge, readPixelsPboPlainMerge, updateTextureWidthStride.
+  -> utilitaires GL/GraphicBuffer/JPEG/watermark ; NEEDED : libjnigraphics, libGLESv2, libGLESv3, libEGL,
+     libandroid, liblog, libc++_shared.
+  -> Utilise par la capture photo (fusion watermark, copie de buffers, JPEG).
+
+4.2 libjni_jpegutil_xiaomi.so (2) : com.android.camera.JpegUtil.nativeClassInit,
+  nativeGetPlanesExtra. NEEDED : libion, libmedia, libcamera_client,
+  libandroid_runtime, libnativehelper, libgui, libui, libbinder, libhidlbase,
+  libhidltransport, libc++ (accroche profonde au framework).
+  -> acces aux plans/offsets des Image (JPEG buffer) - complement de 4.1.
+
+4.3 libDocumentProcess_qcom.so (17) : com.xiaomi.ocr.sdk.imgprocess.DocumentProcessJNI.*
+  (nativeCropAndEnhanceYUV/Bitmap, nativeCropImage, nativeCropImageBitmap,
+  nativeScanDocument(YUV/Bitmap), nativeAlignDocumentBitmap, nativeRotateDocumentYUVScanPoints,
+  nativeNormalizationPoints, nativeEnhance, nativeInit, nativeInitAndRun, nativeGlobalInit,
+  nativeRelease, nativeGetVersion, nativeCropAndEnhanceBitmap).
+  -> mode "Document" / scan de documents (sdk OCR Xiaomi, 13,1 Mo).
+
+4.4 libDollyZoom.so (17, + JNI_OnLoad) : com.xiaomi.dollyzoomprocess.MediaEffectCamera
+  (ConstructRenderAndPipelineJni, ConstructRenderJni, InitRenderJni, RenderFrameJni,
+  PushExtraYAndUVFrameJni, GetNowScale, GetNowState, GetNowEncoderState,
+  SetDollyZoomOutputConfigJni, SetDollyZoomOrientationJni, ResetDollyZoomStateJni,
+  PausePipelineJni, RecoverPipelineJni, DoSomethingAtStopJni, DestructDollyZoomBlockJni,
+  DestructRenderJni) + com.xiaomi.dollyzoomprocess.OpenGlRender.SetCurrentGLContextJni.
+  -> mode "Dolly Zoom" (zoom cinematique video). Rendu GL + pipeline encodeur.
+
+4.5 libcamera_mialgo_ambilight_qcom.so (14) + libcamera_ambilight_ambt_qcom.so
+  + libcamera_ambilight_utils_qcom.so :
+  Java_com_android_camera_ambilight_AmbilightEngine.* : init, initData, prepare,
+  prepareData, frameProc, postProc, updatePreview, getPreviewWidth/Height, setZoomRoi,
+  setFlipMode, getCostTime, getEngineStatus, destroy.
+  -> "ambilight" (eclairage d'ambiance ecran, pilote de couleurs) : le JNI est
+     dans mialgo_ambilight (14), le moteur dans ambt (17,5 Mo, SONAME libmialgo_ambt)
+     et les utilitaires dans utils (SONAME libmialgo_utils). Assets : 4 XML
+     ambilight (default, apollo, gauguin, surya) = parametres par device.
+     NOTA : libmialgo_utils.so existe aussi en vendor (public.libraries) - deux
+     exemplaires potentiels (app/lib et vendor/lib64) ; celui de l'app a SONAME
+     libmialgo_utils.so, donc risque de collision/choix par nom : a garder en tete
+     si on reutilise ces libs dans une app rivale.
+
+4.6 libcom.xiaomi.camera.mianodejni.so (3) : com.xiaomi.engine.MiaNodeJNI.init,
+  processRequest, deInit. Strings internes : "MIALGO_clearshot", "MiaNodeClearShot",
+  "/vendor/lib64/libVDClearShot.so", "/vendor/lib64/libVDDualCameraClearShot.so",
+  "/vendor/etc/camera/visidon_clearshot_params_algoup.xml".
+  NEEDED : libvndksupport, libcamera_client, libcamera_metadata, libgui, libbinder,
+  libutils, libcutils, liblog, libxml2, libc++.
+  -> pont JNI vers les libs VENDOR Visidon (ClearShot = algorithme de fusion
+     multi-expositions / basse lumiere, "MIALGO_clearshot").
+     Verifie dans le dump vendor :
+       libVDClearShot.so            3 510 264 o  PRESENTE
+       libVDDualCameraClearShot.so             ABSENTE
+       visidon_clearshot_params_algoup.xml     PRESENTE (147 891 o, /vendor/etc/camera)
+     -> ClearShot mono-camera utilisable ; la variante dual-camera ne l'est pas.
+     Preuve supplementaire que le code "photo intelligente" de l'app n'est qu'un
+     relais vers des libs vendor : ce JNI charge explicitement des chemins /vendor
+     via android_link_namespaces (libvndksupport).
+     Aucun autre algo photo dans cette lib (version, init, processRequest).
+
+4.7 libcom.xiaomi.camera.requestutil.so (5) : com.android.camera.resource.RequestHelper :
+  genSubtitleAccessAppID, genSubtitleAccessAppKey, genSubtitleAccessAppSecret,
+  genTMAccessKey, generate. Strings : EVP_BytesToKey (OpenSSL). NEEDED : libcrypto,
+  libssl, libc++. -> generation/signature de cles d'acces pour les services
+  "subtitle" et "TM" (telechargement de sous-titres / ressources en ligne).
+  Sans interet pour le pipeline photo ; indique des appels reseau signes.
+
+4.8 libfenshen_snpe.so (50) : deux familles de classes :
+  - com.decster.dexcam.DexCam.* (nativeInit, nativeSetEnv, nativeSetScriptPath,
+    nativeSetLandScapeMode, nativeAddFrame(2), nativeAddPhoto(2/3), nativeAddPhotoBurst,
+    nativeAddTextureFrameAndRender, nativeRender, nativeRenderInit, nativeCmd,
+    nativePullCmd, nativeGetState, nativeGetStatus, nativeGetResultJpeg, nativeRelease)
+  - com.xiaomi.fenshen.FenShenCam.* (nativeInit, nativeAddPhoto, nativeAddPreviewFrame,
+    nativeCancelEdit/Photo/Video, nativeFinishPhoto, nativeGetCurrentSubjectCount,
+    nativeGetResultJpeg, nativeIsPlaying, nativePausePlayEffect, nativePlayPreview,
+    nativePullCmd, nativeRender, nativeRelease, nativeEditMultiCopy).
+  NEEDED : libSNPE.so (vendor, public), libOpenCL.so ? (voir needed.txt), libc++.
+  Assets : 4 jeux de modele SNPE xseg2_dlc (assets/1.44.3, 1.45_7350, 1.45_8350,
+  default ; snpe_model.json ~27-30 o + xseg2_dlc ~4,9-5,0 Mo chacun) = segmentation
+  sujet pour "clone" (fenshen = clone) et video clone. Le .json liste sans doute la
+  version de runtime SNPE attendue (ne peut pas etre lu ici sans le decompresser).
+  -> clone photo/video sur Snapdragon via SNPE (DSP/CPU/GPU).
+
+4.9 libinception_video.so (169, + JNI_OnLoad) :
+  classes com.xiaomi.inceptionplayer.Player.* (une soixantaine de methodes :
+  constructPlayer, start, seekTo, pause, resume, stop, setVideoSurface, setGravity,
+  setSpeedRatio, filtres addFlash/Grayscale/MotionFlow/PngMix/Shake/SlowDown/
+  SobelEdge/Soul/VideoMap, compressMP4File, cache URI, audio EQ, volume, etc.),
+  com.xiaomi.inceptionmediaprocess.VideoThumbnailHelper.*, com.xiaomi.mediacodec.*
+  (MiHWDecoder, MiHWEncoder, Logg), com.xiaomi.utils.Logger.Log.
+  NEEDED : libffmpeg.so (app), libGLESv3, libEGL, libmediandk, libandroid,
+  libc++_shared.
+  -> moteur media "Inception" de Xiaomi (lecteur/editeur pour vlog, ralenti,
+     time-freeze, etc.) - voir assets vlog2.zip (28,3 Mo), dollyzoom (15,1 Mo),
+     clone_*, time_freeze_*, slow_shutter_* (videos d'aide et exemples).
+
+4.10 librecord_video.so (158, + JNI_OnLoad) : com.xiaomi.recordmediaprocess.*
+  (EffectMediaPlayer, MediaComposeFile, MediaEffectCamera, MediaEffectGraph,
+  MediaEffect, MediaProcess, MediaTrim, OpenGlRender, VideoThumbnailHelper) -
+  meme famille que libmimoji_video2gif.so (qui expose com.xiaomi.Video2GifEditer.*
+  et com.xiaomi.Video2GifPlayer.*, 176 symboles + JNI_OnLoad) : deux grosses libs
+  (~11 Mo chacune, tres proches) = moteur d'enregistrement/edition video GL.
+  NEEDED : libffmpeg, libGLESv3, libEGL, libmediandk, libandroid, libc++_shared.
+
+4.11 libmulti-wakeup-engine.so (7) : com.xiaomi.asr.engine.jni.MultiWakeupEngineInterface :
+  wakeupInit, wakeupFeedData, wakeupDebugFeedData, wakeupGetFrameSize, wakeupReset,
+  wakeupDestroy, wakeupVersion.
+  Strings : chemins sources /home/pzhang/work/xiaomi/soil-engine/... ("soil engine"
+  = moteur de reseau neuronal maison, noeuds conv/gru/lstm/normalize/embedding).
+  -> moteur de detection de mot de reveil vocal (probablement declenchement
+     "photo par la voix" / "Xiaoai" ?) - sans rapport avec le pipeline photo.
+
+4.12 libmimoji_jni.so (JNI_OnLoad, 0 Java_*), libmimoji_avatarengine.so,
+  libmimoji_bokeh_845_video.so, libmimoji_tracking.so, libmimoji_soundsupport.so :
+  pile "Mimoji" (avatars animes 3D dans la camera) : moteur avatar (27,9 Mo),
+  bokeh video (7,5 Mo, SNPE), tracking (4,0 Mo), sons (0,27 Mo), glue JNI.
+  Depend de libSNPE.so / libOpenCL.so, d'OES/GLES, d'audio. Assets : assets/sounds
+  (22 fichiers), divers .mp4 guides, watermarks, filtres.
+
+4.13 libcamera_wideselfie_mpbase.so (stub 5 304 o) : chaine "ArcSoft_Mpbase_0.1.0.4",
+  reference libmpbase.so (plugin vendor public). Sert au "wideselfie" (selfie large) ;
+  les libs reelles cote system : libarcsoft_wideselfie.so (4,0 Mo) + libjni_wideselfie.so
+  (370 Ko), toutes deux presentes dans /system/system/lib64 (probablement le plugin
+  complet). La lib de l'app n'est qu'un en-tete de version.
+
+4.14 Reste : libc++_shared (3 copies) ; libffmpeg.so (codecs, utilise par
+  inception_video/record_video/mimoji_video2gif/ffmpeg) ; libmimoji_soundsupport.so
+  (sons) ; libcamera_ambilight_utils_qcom.so (utilitaires ambilight).
+
+
+5. ASSETS DE L'APK (306 fichiers, 111 906 014 o = ~106,7 MiB)
+-------------------------------------------------------------
+
+Compression : le contenu total de l'APK est 165,8 Mo ; assets = 106,7 Mo non
+compresses ; lib/arm64 = 137,7 Mo separe du blob APK (donc APK + libs = ~303 Mo
+sur /system).
+
+Principaux dossiers d'assets (fichiers | taille decompressee) :
+  vlog2.zip                              1     28 282 444
+  filter                               210     21 203 294   (filtres, LUTs, PNG)
+  dollyzoom                              5     15 087 617
+  1.44.3                                 2      5 039 382   (snpe_model.json + xseg2_dlc)
+  1.45_7350                              2      4 913 877
+  1.45_8350                              2      4 883 802
+  default                                2      3 302 666
+  live / sounds / watermarks ...         -      (voir ci-dessous)
+  clone_*_samples.mp4 / *_use_guide*.mp4 (videos d'aide clone/freeze/time_freeze) ~20 Mo
+  time_freeze / timestop / longexposuredelay / effect / paralleldream /
+  slowshutter / gif_subtitle / slow_shutter_sport_use_guide.mp4 / shading_script /
+  sensi / beauty_ui9_intelligent_params.config (6 730 o) /
+  eyelineblush.cng (79 620 o) / qigsaw_5.0.0.0_2.0.json (11 730 o) /
+  authpack/authpack.bin (1 151 o) / ambilight/{ambilight_parameter, apollo, gauguin,
+  surya}.xml / watermarks (11 fichiers) / sounds (22 fichiers, ~124 Ko) /
+  dollyzoom, etc.
+
+Lecture :
+- 4 dossiers SNPE (1.44.3, 1.45_7350, 1.45_8350, default) = modeles de segmentation
+  "xseg2_dlc" (~4,9 Mo) + un snpe_model.json de 25-30 o. Sert au clone (fenshen) et
+  au Mimoji ; la version de SNPE requise est probablement dans le json.
+- filter (210 fichiers, 21,2 Mo) = filtres/looks et vignettes.
+- vlog2.zip 28,3 Mo = resources du mode vlog (Inception).
+- authpack.bin = paquet d'authentification d'un SDK tiers (nom standard utilise par
+  plusieurs editeurs, Megvii FaceEngine / FaceUnity ; ici le code Java nomme
+  FUAuthHelper/FUP2AHelper (FaceUnity) et FUP2AHelper -> probablement FaceUnity,
+  mais UNVERIFIED).
+- Videos d'aide : clone, time_freeze, slow_shutter, paralleldream, etc. (mode demo).
+- Aucun asset ne contient de parametres de tuning photo (3A, HPD, etc.) : ceux-ci
+  sont dans /vendor/etc/camera et /vendor/lib64/camera (section 7) ou dans les
+  vendor tags (ETAPE 2).
+
+
+6. CONSTANTES ET REPERES UTILES (recap rapide)
+-----------------------------------------------
+- 24 .so app, 640 symboles Java_* au total (repartition detaillee en annexe B).
+- Libs app critiques pour la photo "classique" : CameraEffectJNI (GL/watermark/JPEG),
+  jpegutil, mianodejni (ClearShot via Visidon vendor), ambilight (ecran, pas photo),
+  requestutil (cles services). Tout le reste = video / Mimoji / clone / doc / ASR.
+- Libs natives de l'ecran photo : aucune ! On en deduit que l'app se repose
+  entierement sur Camera2/HAL pour le rendu photo et sur ses .so pour post-traitement
+  leger (watermark, JPEG, copie de buffers).
+- Chainage a retenir pour une app rivale : les fonctions photo "intelligentes" ne
+  sont pas accessibles en appelant les .so de MiuiCamera (elles n'y sont pas) ;
+  elles sont accessibles en ouvrant les bons camera ids (roles 60/61/62/120/180)
+  et en demandant les bons modes (session parameters 32769..61456, ETAPE 2) - le
+  HAL fait le reste. Eventuellement en utilisant les libs vendor publiques
+  (section 7.4) pour du post-traitement maison (SNPE, ClearShot, ArcSoft).
+
+
+7. COTE VENDOR : LE HAL CamX ET SES "COMPONENTS"
+------------------------------------------------
+
+Racine : /data/local/UnpackerSystem/erofs/vendor (identique au vendor live tucana
+pour l'essentiel : mlisting et configurations ci-dessous).
+
+7.1 vendor/lib64/camera/components : 61 .so + 1 sous-dossier "etc"
+   total 17 038 129 o (16,2 MiB) ; 38 .so Qualcomm (15,35 Mo) + 23 .so tiers
+   (1,69 Mo) ; composer le total "poids" : les composants tiers sont souvent des
+   enveloppes qui chargent des libs vendor lourdes (ArcSoft, Visidon, etc.).
+
+  Tier (non-QTI) :
+    almalence  : com.almalence.node.sr.so (60 136)
+    altek      : depurple (28 720), distortioncorrection (54 688)
+    arcsoft    : bodyslim (33 216), capturebokeh (59 072), deflicker (20 304),
+                 distortioncorrection (33 064), hdr (33 928),
+                 multicam_snapshot_fusion (41 064), realtimebokeh (37 152),
+                 skinbeautifier (42 632), smoothtransition (58 568),
+                 superlowlight (24 744), superlowlightraw (32 744),
+                 superportrait (24 832)
+    xiaomi     : node.mibokeh (33 432), node.mifragment (24 872),
+                 node.misegment (24 904)
+    mi         : com.mi.node.aiasd.so (649 176)  (detection scene/AI)
+    vidhance   : node.eis (202 696), stats.aec_dmbr (69 600)
+    visidon    : node.clearshot (49 768), node.sr (45 768)
+  Qualcomm (com.qti.*, com.qtistatic.*) : aec/af/awb/asd/haf/pdlib/pdlibsony,
+    eisv2/eisv3 (nodes 41-45 Ko et stats 268-400 Ko), node.depth, node.dummysat,
+    node.remosaic (remosaic QCFA), node.stich (fusion SAT), node.photosolid,
+    node.fcv, node.gpu, node.memcpy, node.mimovie, node.watermark (11 138 857 o:
+    polices d'eau embarquees), camx.chiiqutils, stats.* ; + libdepthmapwrapper,
+    libmmcamera_cac3 ; total des 38 QTI ~15,35 Mo (dont 11,1 Mo pour watermark).
+
+7.2 vendor/lib64 : libs notables (taille o)
+    libarcmulticamsat.so              43 352   (fusion multi-camera SAT ArcSoft)
+    libcamera_scene.so               845 968   (detection scene)
+    libcamera_dirty.so             1 693 576
+    libcamera_nn_stub.so              26 672
+    libcamxfdalgov7.so             1 654 200   (face detection v7)
+    libcamxfdalgov8.so               944 936    (v8)
+    libcamxfdengine.so               295 792
+    libcamxstatscore.so               68 904
+    libcamxswprocessalgo.so           69 216
+    libcamxtintlessalgo.so           129 920
+    libmialgo_basic.so               598 248
+    libmialgo_fs.so                  255 704   (fs = ? inconnu)
+    libmialgo_rfs.so                  46 624
+    libmialgo_sd.so                  378 768   (sd = scene detection?)
+    libmialgo_utils.so               968 640
+    libmialgoengine.so               498 800   (moteur MIALGO public)
+    libsdm-colormgr-algo.so           45 896
+    libswregistrationalgo.so       5 693 920   (registration/SW pour fusion)
+  + libs publiques vendor (public.libraries.txt) :
+    38 entrees ; 28 presentes, 10 absentes. Principales presentes :
+      libSNPE.so 7 579 248 ; libOpenCL.so 115 120 ;
+      libarcsoft_beautyshot.so 43 258 384 ; libarcsoft_distortion_correction.so
+      2 288 912 ; libarcsoft_dualcam_refocus*(3x 30,6 Mo) ;
+      libarcsoft_portrait_lighting(_c) 15,7/18,2 Mo ;
+      libmialgoengine.so, libmialgo_utils.so ; libmibokeh_712.so 51 476 160 ;
+      libmpbase.so 5 296 ; libVDClearShot.so 3 510 264 ;
+      libVDSuperPhotoAPI.so 1 570 528 ; libSuperSensor.so 396 680 ;
+      libSuperSensorCPU.so 1 582 384 ; libalAILDC.so 3 046 400 ;
+      libalCFR.so 616 592 ; libalhLDC.so 628 392 ; libsymphony-cpu.so 567 040 ;
+      libhta_hexagon_runtime.so 2 237 960 ; libadsprpc.so, libcdsprpc.so,
+      libsdsprpc.so ; libsnpe_dsp_domains_v2.so 22 000 ;
+      libHalSuperSensorServer.so 1 112 064 ; libsuper? (voir annexe C).
+    Absentes (alors qu'annoncees dans public.libraries.txt) : libbeauty_face_interface,
+      libhvx_interface, libmiai_portraitsupernight, libmialgo_ie_capture,
+      librelight_only, libsdk_sr, lib_sr_models, libxmi_hdr_checker,
+      libxmi_high_dynamic_range, libxml2_vendor.
+
+7.3 vendor/etc/camera : configuration et donnees des algorithmes
+    (extrait significatif, complet en annexe C)
+
+    SUPER-RESOLUTION / ZOOM (Almalence) :
+      almalence_sr_params_wide.config            (grand-angle)
+      almalence_sr_params_wide-27M-binning.config
+      almalence_sr_params_wide-108M-remosaic.config     <- QCFA / remosaic 108 Mpx
+      almalence_sr_params_tele.config
+      almalence_sr_params_tele4x.config
+      almalence_sr_params_tele4x_moon.config            <- mode lune 4x
+      almalence_sr_params_tele4x_zoom20x.config
+      almalence_sr_params_tele4x_zoom30x.config
+      almalence_sr_params_tele4x_zoom40x.config
+      (couvre exactement les zooms 20/30/40x et le mode lune = constantes
+       HybridZoomingSystem vues en ETAPE 2)
+
+    BEAUTE / PORTRAIT / HDR (ArcSoft "UI9") :
+      beauty_ui9_intelligent_params.config (1 709 o)
+      body_slim_ui9_params.config (416 o)
+      hdr_ui9_params.config (796 o)
+      hdrd_ui9_params.config (566 o)
+      eyelineblush.cng (79 620) ; female_bg.png/female_icon.png, male_* (UI beauté)
+
+    NUIT / BASSE LUMIERE (Morpho + Visidon + ArcSoft) :
+      morpho_lowlight4.0.xml (77 528)
+      morpho_lowlight4.0_3hdr.xml (16 047)
+      morpho_lowlight4.0_adrc_high.xml (93 082)
+      morpho_lowlight4.0_adrc_high_1.xml (91 922)
+      visidon_clearshot_params_algoup.xml (147 891)
+      (plus libVDClearShot.so 3,5 Mo + libVDSuperPhotoAPI.so 1,57 Mo)
+
+    BOKEH / RETOUCHE :
+      mibokeh_712_parameter.bin (20 453) ; mibokeh_712_opencl.bin (533 497)
+      model.dat (33 322 096) ; megviifacepp_0_5_2_model (7 837 119)
+      model_back.dlc (3 309 729) ; model_front.dlc (3 277 953)
+      sceneDetection.xml (6 285)
+
+    LENTILLES / CALIBRATION / EIS :
+      LDC_table_src1.dat (48 128 016) ; LDC_table_src2.dat (34 185 027)
+      LDC_FPC_TUNING_DATA.bin ; LDC_PACKDATA_VENDORID_0x01/0x07.bin
+      CFR_para_W_V08 / T_2x_V03 / T_4x_V03 / UW_V01 (4 x 2 126)
+      golden_rear_dc_cal_{tt,wt,wu}.bin (2 048 chacun)
+      GpuKernelRepo.pb (110 241)
+      vidhance_calibration (56) ; eisoverridesettings.txt (201 o, 6 lignes :
+        EISWidthMargin=0.25, EISHeightMargin=0.666, SUPEREISWidthMargin=1.07,
+        SUPEREISHeightMargin=0.55, EISLDCGridEnabled=1, EISv3/EISv2OperationMode=0)
+      watermarks : MIUI_Time.ttf, Miui-Light.ttf, watermark_font_2300_3199.dat
+      multianchor.txt, style/ (dossier), etc.
+
+    camxoverridesettings.txt (1 219 o) - drapeaux globaux du HAL (extrait textuel) :
+      multiCameraEnable=TRUE
+      enableNCSService=TRUE
+      disableOIS=FALSE ; disablePDAF=FALSE ; pdafHWEnableMask=0x2
+      advanceFeatureMask=0x7E7
+      isBeautyMakeupSupported=TRUE
+      isSuperPortraitSupported=TRUE
+      is3rdLightWeightSupported=TRUE
+      isVideoBeautifierSupported=TRUE
+      exposeFullSizeForQCFA=FALSE
+      useFeatureForQCFA=1
+      enableSensorHWSync=TRUE ; multiCameraFrameSync=1 ; enableSensorFpsMatch=TRUE
+      enableICAInGrid=1 ; forceDisableUBWCOnIfeIpeLink=0
+      enableInternalHALPixelStreamConfig=TRUE ; iseispreviewSupported=TRUE
+      enableBubbleRecovery=FALSE
+      minReprocessInputWidth=6016 ; minReprocessInputHeight=4512
+      ismfnrbokehsupported=TRUE ; fovcEnable=1 ; tintlessEnable=TRUE
+      enableTOFInterface=TRUE ; dynamicEnableTOFInterface=TRUE
+      isTeleOisSupported=TRUE ; gyroSensitivityLLS=0.04 ; gyroSensitivityLLSEnable=FALSE
+      FDPreProcessing=GTM ; enableOfflineNoiseReprocess=1 ; enableOISOptimization=TRUE
+      Moon : enableMoonOffset=1 ; cubicParamMoonOffset=-0.003 ;
+             quadraticParamMoonOffset=0.1801 ; linerParamMoonOffset=1.3999 ;
+             constantParamMoonOffset=-135.14
+      (#isParallelCameraDeviceSupported=TRUE commente)
+
+    Lecture : le HAL CamX est configure pour activer la fusion multi-camera
+    (multiCameraEnable, multiCameraFrameSync), le remosaic QCFA (useFeatureForQCFA=1,
+    exposeFullSizeForQCFA=FALSE = le plein format sort en 108 Mpx remosaic via
+    almalence wide-108M-remosaic), la beaute/portrait/HDR ArcSoft, le MFNR bokeh,
+    le FOVC, le mode lune (5 parametres paraboliques), OIS tele, TOF, etc.
+    Ce sont ces drapeaux qui arment les modes que l'app envoie (ETAPE 2).
+
+7.4 Comment une app tierce/systeme accede a ces libs :
+    - Composants CamX (vendor/lib64/camera/components) : non chargeables par une
+      app ; ils sont instancies par le provider camera (HAL) selon les "use case"
+      et configs CamX.
+    - Libs vendor publiques (public.libraries.txt) : chargeables par toute app
+      (apres dlopen normal) - interet pour une app rivale : libSNPE (IA),
+      libVDClearShot + libVDSuperPhotoAPI (nettete/clear shot), libOpenCL,
+      libarcsoft_* (beaute, portrait lighting, distortion, refocus...) dont
+      libarcsoft_beautyshot.so 43 Mo et les 3 x 30,6 Mo dualcam refocus,
+      libmibokeh_712.so 51 Mo (bokeh), libmialgoengine/utils, libSuperSensor*,
+      libalAILDC/alCFR/alhLDC (LDC Algoltek), etc.
+    - Attention : 10 libs publiques annoncees sont physiquement absentes ->
+      dlopen echouera (fail propre) pour celles-la.
+
+7.5 Les 62 "composants" et la ou se joue chaque fonction (synthese)
+
+  Fonction             | Ou (cote vendor)                                           | Vu dans l'app (rappel ETAPE2)
+  ---------------------+------------------------------------------------------------+------------------------------
+  Fusion SAT photo     | HAL multicam (multiCameraEnable/FrameSync, node.stich     | roles 60 PHOTO_SAT (id 6),
+                       | QTI, arcsoft multicam_snapshot_fusion, libarcmulticamsat, | 120 TRIPLE_SAT (id 10),
+                       | libswregistrationalgo)                                    | 180 STANDALONE_SAT (id 11)
+  Video SAT            | meme chemin (multiCameraFrameSync) + role 62              | role 62 (id 8), 63 (id 9)
+  Bokeh / portrait     | arcsoft capturebokeh/realtimebokeh, xiaomi mibokeh,       | roles 61 (id 7), 63, 81,
+                       | mibokeh_712 (lib 51 Mo + params/OpenCL), mfnr bokeh       | 24 etc. ; modes bokeh
+  Beaute / retouche    | arcsoft skinbeautifier/superportrait/bodyslim + UI9       | ComponentConfig beauty,
+                       | configs + libarcsoft_beautyshot (vendor public)           | pref_*_beauty
+  Nuit / basse lumiere | arcsoft superlowlight( raw), morpho_lowlight4.0*.xml,     | modes 32775/32778/36865/36866
+                       | visidon clearshot (libVDClearShot) via mianodejni ;       | etc. (session params)
+                       | enableOfflineNoiseReprocess, minReprocessInput 6016x4512  |
+  QCFA / remosaic      | com.qti.node.remosaic, useFeatureForQCFA=1,               | mode 32775 QCFA, mode
+                       | almalence_sr_params_wide-108M-remosaic.config             | ultra-pixel (indices 0..5)
+  Super-res zoom       | almalence node.sr + params tele/tele4x/20/30/40x/moon,    | HybridZoomingSystem
+                       | visidon node.sr                                           | (2..30x), mode lune
+  HDR                  | arcsoft node.hdr, hdr_ui9_params, hdrd_ui9_params         | modes HDR
+  Scene / visage / AI  | mi.node.aiasd, qti stats.asd, xiaomi misegment/mifragment,| pref_ai_*, mode AI
+                       | libcamera_scene, sceneDetection.xml, xiaomi genderage     |
+  EIS / video          | vidhance node.eis + qti eis v2/v3, eisoverridesettings    | modes video (61442...)
+  Watermark            | com.qti.node.watermark (11 Mo) + polices + CameraEffectJNI| watermark, watermarks
+  Ambilight (ecran)    | app : ambilight_ambt (17,5 Mo) + XML par device           | pref ambilight
+  ClearShot (nuit)     | app JNI mianodejni -> vendor libVDClearShot.so             | MIALGO_clearshot
+
+  Conclusion : quand l'app utilise le role 60/61/62 (ids 6/7/8) ou les modes
+  speciaux, c'est le HAL qui execute arcsoft/almalence/visidon/etc. L'app ne
+  fournit que la demande (session params, vendor tags, formats) et, apres coup,
+  ses post-traitements (GL, JPEG, watermark, etc.).
+
+
+8. ENQUETE SUR LE CHARGEUR DE camera-feature.xml
+-------------------------------------------------
+
+Question posee en ETAPE 1/2 : qui lit /system/system/cameradata/camera-feature.xml ?
+
+Faits verifies dans cette etape :
+1. L'APK ne contient aucune reference a "camera-feature" ni "cameradata" :
+   - grep des 13 dex (allstr) : 0 occurrence ;
+   - strings du resources.arsc (extrait de l'APK) : 0 occurrence de
+     "camera-feature", "cameradata", "FeatureParser" ;
+   - strings de miuicamera-res.apk, miui.apk, libmiuinative.so : 0 occurrence.
+2. La seule occurrence de "miui.util.FeatureParser" dans tout le code de l'APK est
+   dans la couche analytics Xiaomi : classe Lcom/xiaomi/stat/d/e; (dex classes9,
+   offset 21d332), methodes i(), appel reflechissant FeatureParser.getBoolean
+   ("is_pad") pour savoir si l'appareil est une tablette. Rien a voir avec la photo.
+3. MIUI framework absent de cette image : framework.jar, miui.apk, miuicamera-res.apk
+   ne contiennent pas de classe/string "FeatureParser" (scan dex des 3 paquets = 0).
+   Le systeme de l'image est d'ailleurs un systeme Samsung (system/system/build.prop :
+   samsung / SM-A736B / a73xqxx) portant un vendor Xiaomi tucana
+   (vendor/build.prop : ro.product.vendor.device=tucana, ro.product.vendor.name=
+   lineage_tucana) : c'est une ROM de portage non-MIUI. Les fichiers d'integration
+   du port sont explicites (commentaires espagnols "[port] MiuiCamera ..." dans
+   system/system/etc/permissions/miuicamera-cloud-common.xml,
+   etc/sysconfig/miuicamera-hiddenapi.xml, miuicamera-miuicore.xml,
+   default-permissions-miuicamera.xml, privapp-permissions-miuicamera.xml).
+4. Seule autre reference au nom de fichier dans l'image : irremovable_list.txt
+   (liste de fichiers a ne pas supprimer), pas un lecteur.
+5. Sur le device live (tucana, Android 16 BP4A.251205.006, fingerprint MIUI
+   spoofe raphael), /system/system n'existe pas : le dossier dump est donc une
+   image EROFS d'un autre systeme (system Samsung + vendor tucana), MiuiCamera
+   n'y etant integree que comme portage.
+
+Conclusion : dans CE port, camera-feature.xml est un vestige de MIUI non lu par
+l'application (aucun lecteur trouve ; sur MIUI stock, c'est miui.util.FeatureParser
+qui le lit - classe absente ici). Les dispositifs de l'app sont donc pilotes par
+les vendor tags CameraCharacteristics (ETAPE 2) et ses propres valeurs par defaut.
+Statut : UNVERIFIED pour un eventuel lecteur cache (nom construit dynamiquement
+ou lecture par un service systeme absent de l'image), mais aucune trace dans les
+paquets presents.
+
+Consequence concrete pour l'app rivale : pas besoin de reproduire FeatureParser
+pour ce device ; le meme resultat s'obtient en lisant les vendor tags de role
+(com.xiaomi.cameraid.role.cameraId(s)) et les modes/valeurs de Characteristiques
+de Camera2. Garder camera-feature.xml uniquement comme reference de ce que
+l'app attend quand FeatureParser existe (stock MIUI).
+
+
+9. CE QU'ON RETIENT POUR L'APP RIVALE (ETAPE 3)
+-----------------------------------------------
+1. Ne pas chercher a reutiliser les .so de MiuiCamera pour la photo : ils ne
+   contiennent aucun algo photo. Ils servent au video/Mimoji/clone/doc/GL/JPEG.
+2. Le pipeline photo se pilote par Camera2/HAL :
+   - ouvrir les ids 6 (PHOTO_SAT), 7 (BOKEH), 8 (VIDEO_SAT), 10 (TRIPLE_SAT),
+     11 (STANDALONE_SAT), 9 (UW_BOKEH) pour beneficier de la fusion multi-camera ;
+   - les modes : session params 32769..61456 (ETAPE 2) + vendor tags ;
+   - les 3A, HDR, nuit, super-res, beaute, bokeh sont faits par le HAL.
+3. Les briques reutilisables par une app tierce sont les libs vendor PUBLIQUES
+   (public.libraries.txt, section 7.4) : SNPE pour l'IA, Visualon, ArcSoft beauty
+   et portrait lighting, libmialgoengine/utils, ClearShot, SuperSensor, etc.
+   ............ 28 libs presentes, 10 annoncees mais absentes.
+4. Le JNI mianodejni montre le schema : app -> JNI -> dlopen namespace vendor ->
+   libVDClearShot.so. Pour une app rivale, passer par public.libraries.txt est la
+   voie propre (VDClearShot y est) pour du ClearShot maison.
+5. camera-feature.xml : inutile sur ce port (section 8).
+6. Pièges : libmialgo_utils.so existe en double (app SONAME et vendor) ;
+   libc++_shared en 3 copies dans l'APK ; DocumentProcess_qcom a SONAME
+   libDocumentProcess.so ; libfenshen_snpe a SONAME libfenshen.so.
+
+Prochaine etape (ETAPE 4) : les APK/composants externes (system/app, miui.apk
+"com.miui.core", frameworks et services systeme) et ce que l'app utilise vraiment
+comme API systeme/reseau (authpack, requestutil, telechargements de ressources,
+content providers, permissions privees liste privapp-permissions-miuicamera.xml).
+
+Annexes :
+  ETAPE3_annexe_libs_app.txt     24 libs app (taille/soname/def/und/jni) + libcheck
+  ETAPE3_annexe_jni.txt          640 symboles Java_* par lib
+  ETAPE3_annexe_vendor_hal.txt   61 components + libs vendor + /vendor/etc/camera

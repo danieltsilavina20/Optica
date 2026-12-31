@@ -1,0 +1,656 @@
+================================================================================
+ETAPE1 — DÉTECTION DES LENTILLES CAMÉRA SUR TUCANA (Mi CC9 Pro / Mi Note 10)
+Base technique pour créer une application caméra — analyse LECTURE SEULE
+================================================================================
+Date        : 2026-12-31 (UTC)
+Appareil    : tucana — ro.product.device=tucana, ro.product.model=MiCC9 Pro
+OS live     : Android 16, BP4A.251205.006 release-keys (ROM custom, vendor Qualcomm)
+Dump source : /data/local/UnpackerSystem/erofs  (EROFS unpacké, non modifié)
+APK analysé : /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/MiuiCamera.apk
+              (com.android.camera, 165 828 925 octets, 13 dex)
+Portée      : aucune écriture dans le dump. Seul ce fichier a été créé.
+Méthode     : lecture de configs, strings/objdump-like (strings), dumpsys media.camera,
+              getprop. Aucun décompilage jadx (réservé à ETAPE2).
+
+--------------------------------------------------------------------------------
+0. RÉSUMÉ EXÉCUTIF (à lire en premier)
+--------------------------------------------------------------------------------
+· L'appareil a 6 objectifs physiques :
+    1) ARRIÈRE PRINCIPAL (WIDE)  : Samsung S5KHMX 108 MP (exposé 27 MP binné, 6016×4512)
+    2) ARRIÈRE TÉLÉ 2x           : Samsung S5K2L7 12 MP (4032×3024)
+    3) ARRIÈRE ULTRA-WIDE        : Sony IMX350 20 MP (5184×3880)
+    4) ARRIÈRE MACRO             : OmniVision OV02A10 2 MP (1600×1200)
+    5) ARRIÈRE TÉLÉ "5x"         : OmniVision OV08A10 8 MP (3264×2448)
+    6) AVANT                     : Samsung S5KGD1 32 MP (exposé 8 MP binné, 3280×2464)
+· Le HAL CamX (Qualcomm) n'expose pas 6 mais 15 IDs caméra (0..14) via
+  android.hardware.camera.provider@2.4::ICameraProvider/legacy/0 :
+    6 devices "standalone" (les 6 capteurs physiques, logicalType=0)
+    9 devices "logiques" (combinaisons SAT / parallèle / zoom, logicalType=1,2,6)
+· Chaque device porte un VENDOR TAG décisif :
+    com.xiaomi.cameraid.role.cameraId   (int32)  → l'ID de rôle Xiaomi
+      → 0=main, 1=front, 20=télé 2x, 21=ultra-wide, 22=macro, 23=télé 5x
+      → 60..63, 100..102, 120, 180 = caméras logiques (multi-capteurs)
+    org.codeaurora.qcamera3.logicalCameraType.logical_camera_type (byte)
+      → 0 = standalone, 1/2/6 = logiques
+· Le HAL n'expose PAS la clé standard android.logicalMultiCamera.physicalIds
+  (0 occurrence dans dumpsys) → getPhysicalCameraIds() ne suffit pas ici.
+  Il faut donc classifier par caractéristiques (focale, taille capteur, FOV,
+  minFocus, résolution) ET/OU lire le vendor tag role ci-dessus.
+· Le HAL NE liste PAS le capability LOGICAL_MULTI_CAMERA (valeur 11) dans
+  REQUEST_AVAILABLE_CAPABILITIES des 15 devices. Ne pas compter dessus.
+· MiuiCamera (portée, package com.android.camera) s'appuie sur :
+    - Camera2 + vendor tags xiaomi/qualcomm (role.cameraId, logicalCameraType, etc.)
+    - /system/system/cameradata/camera-feature.xml (config MIUI, IDs "MIUI")
+    - la prop vendor.camera.remapid (fixée par init rc, = la liste triée des 15 role IDs)
+    - les props persist.vendor.camera.* (module.info, vendorID)
+    - son propre remap ID framework (0..14) → IDs rôle Xiaomi (preuve : string dans dex)
+· Piège majeur pour une app : getCameraIdList() retourne 15 IDs, pas 6.
+  Les 9 devices logiques dupliquent les caractéristiques du main/du 2x/du front.
+  Il faut dédupliquer (même couple facing+focale+taille capteur) et garder les
+  6 standalone (logicalType=0) comme "vraies lentilles".
+
+--------------------------------------------------------------------------------
+1. MATÉRIEL, PROPS ET MAPPING CAPTEURS
+--------------------------------------------------------------------------------
+1.1 Props live pertinentes (getprop, device réel) :
+    ro.product.device = tucana
+    ro.product.model  = MiCC9 Pro
+    ro.build.version.release = 16
+    camera.disable_zsl_mode = 1
+    persist.vendor.camera.privapp.list = com.android.camera
+    vendor.camera.aux.packagelist = org.codeaurora.snapcam,com.android.camera,
+                                    org.lineageos.aperture,org.lineageos.aperture.dev
+    persist.vendor.camera.mi.module.info      = back_camera=F4_semco_Samsung_s5khmx;back_camera_aux=F4_semco_Samsung_s5k2l7;
+    persist.vendor.camera.mi.module.infoext   = front_camera=F4_sunny_Samsung_s5kgd1;back_camera_aux=F4_sunny_Sony_imx350;
+    persist.vendor.camera.mi.module.infoext2  = back_camera_aux=F4_sunny_OV_ov02a10;back_camera_aux=F4_semco_OV_ov08a10;
+    persist.vendor.camera.rearMain.vendorID  = 8F
+    persist.vendor.camera.rearTele.vendorID  = 03
+    persist.vendor.camera.rearTele4x.vendorID= 03
+    persist.vendor.camera.rearUltra.vendorID = 01
+    persist.vendor.camera.rearMacro.vendorID = 01
+    persist.vendor.camera.frontMain.vendorID = 01
+
+    Lecture des props module.info :
+      "F4"       = génération/module Xiaomi
+      "semco"    = fabricant du module (Semco) ; "sunny" = Sunny Optical
+      "Samsung"/"Sony"/"OV" = marque du capteur
+      "s5khmx", "s5k2l7", "s5kgd1", "imx350", "ov02a10", "ov08a10" = modèle capteur
+      back_camera     = objectif principal arrière
+      back_camera_aux = objectif secondaire arrière (×4)
+      front_camera    = objectif avant
+    Les 4 aux apparaissent dans l'ordre des roles 20→23 :
+      s5k2l7 (20, télé 2x) → imx350 (21, UW) → ov02a10 (22, macro) → ov08a10 (23, télé 5x)
+
+1.2 Les 6 capteurs et leurs drivers/modules (dans le dump) :
+  Capteur          Rôle            Driver HAL (vendor/lib64/camera/)            Module bin (vendor/lib64/camera/)
+  ---------------  --------------  ------------------------------------------  -------------------------------------------------
+  Samsung S5KHMX   Principal wide  com.qti.sensor.s5khmx_tucana.so             com.qti.sensormodule.tucana_semco_s5khmx.bin
+                                                                               (+ variante ...tucana_semco_s5khmx_8plens.bin)
+  Samsung S5K2L7   Télé 2x         com.qti.sensor.s5k2l7.so                    com.qti.sensormodule.tucana_semco_s5k2l7.bin
+                                                                               (+ ...s5k2l7_v1.bin)
+  Sony IMX350      Ultra-wide      com.qti.sensor.imx350_tucana.so             com.qti.sensormodule.tucana_semco_imx350.bin
+  OV OV02A10       Macro           com.qti.sensor.ov02a10_tucana.so            com.qti.sensormodule.tucana_sunny_ov02a10.bin
+  OV OV08A10       Télé "5x"       com.qti.sensor.ov08a10_tucana.so            com.qti.sensormodule.tucana_semco_ov08a10.bin
+  Samsung S5KGD1   Avant           com.qti.sensor.s5kgd1_tucana.so             com.qti.sensormodule.tucana_sunny_s5kgd1.bin
+
+  Tuning (calibration/ISP) associés : com.qti.tuned.tucana_semco_s5khmx.bin (22 MB),
+  ..._s5khmx_8plens.bin, ..._s5khmx_global.bin, ..._s5k2l7(.global), ..._imx350(.global),
+  ..._ov08a10(.global), ..._ov02a10(.global), ..._s5kgd1(.global), com.qti.tuned.default.bin
+
+  Format des *.bin "sensormodule" : en-tête texte "QTI Chromatix Header" +
+  "Parameter Parser V1.3.1 (1807311300)" puis sections binaires :
+    cameraModuleData / sensorDriverData / EEPROMDriverData / SoftflashDriverData /
+    flashDriverData / actuatorDriver / OISDriver / PDConfigData
+  champs texte visibles : moduleName, sensorName, sensorSlaveAddress,
+    sensorI2CFrequencyMode, actuatorName, oisName, eepromName, flashName, softflashName, pdafName.
+  Exemple (s5khmx) strings utiles : semco, s5khmx_tucana, ak7377_s5khmx (VCM AF),
+    tucana_ois (OIS), tucana_semco_m24c128x_s5khmx (EEPROM), aw3644_tucana (flash),
+    tucana_semco_s5khmx, s5khmx_pdaf, tucana_tele4x_ois.
+  Variante "8plens" = module S5KHMX à 8 lentilles (différenciée par les .bin).
+
+1.3 Caractéristiques optiques MESURÉES par le HAL (dumpsys media.camera) :
+  (valeurs exactes des clés Camera2 exposées, format "valeur [unité]")
+  Objectif        Focale    f/N     Capteur physique (mm)    Pixel array   FOV diag*  Équiv. 35mm*  Crop*
+  --------------  --------  ------  -----------------------  -----------  --------  -----------  -----
+  Principal wide  6.74 mm   1.69    9.6256 × 7.2192 mm       6016×4512    83.5°     24.2 mm      3.60
+  Avant           3.85 mm   2.00    5.2480 × 3.9424 mm       3280×2464    80.9°     25.4 mm      6.59
+  Télé 2x         8.16 mm   2.00    5.6448 × 4.2336 mm       4032×3024    46.8°     50.0 mm      6.13
+  Ultra-wide      2.35 mm   2.20    5.1840 × 3.8800 mm       5184×3880   108.1°     15.7 mm      6.68
+  Macro           1.94 mm   2.40    1.7920 × 1.3440 mm       1600×1200    60.0°     37.5 mm     19.32
+  Télé "5x"       8.74 mm   2.00    3.2901 × 2.4676 mm       3264×2448    26.5°     91.9 mm     10.52
+  (* FOV/équiv./crop calculés : diag=sqrt(w²+h²) ; FOV=2·atan(diag/(2f)) ; equiv=f·43.2666/diag ;
+     crop=43.2666/diag — formules standard, vérifiées par awk)
+
+  ⇒ En FOV relatif au principal :
+      ultra-wide = 0.65× ; télé 2x = 2.07× ; télé 5x = 3.80× ; macro = 1.55× ; avant = 1.05×
+  ⇒ Les valeurs "2x" et "5x" du marketing Xiaomi viennent des équivalents 35 mm
+    (24 mm → 50 mm = 2x ; 24 mm → 92 mm ≈ 4-5x). Le "5x" n'est PAS 5× la focale
+    du principal en focale brute : c'est un 3.8× optique réel (51 mm équiv. vs 24).
+
+  Autres clés utiles relevées par device (dumpsys) :
+    hwLevel = 3 (FULL) pour les 15 devices
+    minFocus (LENS_INFO_MINIMUM_FOCUS_DISTANCE, dioptries) :
+      main 10.0 | front 0.0 (focus fixe) | télé2x 3.33 | UW 66.67 | macro 50.0 | télé5x 2.0
+      ⚠ valeurs "HAL" suspectes pour UW/macro (fixes) → ne pas s'y fier seul
+    AF modes : [0 1 2 3 4] sur tous sauf avant [0]
+    OIS (LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) : main [0 1] ; télé5x [0 1] ; les autres [0]
+    Flash : présent sur tous les devices avant/arrière, absent sur les 2 avant (1,13)
+    QCFA (vendor tag org.codeaurora.qcamera3.quadra_cfa.is_qcfa_sensor) :
+      =1 sur tout le "bloc principal" (0,6,8,9,10,11,12,14), le front 1/13, =absent
+      sur télé2x(2/7), UW(3), macro(4), télé5x(5)
+
+  CALCULS DES FOV (détail, à réutiliser dans une app) :
+    diag(mm) = sqrt(SENSOR_INFO_PHYSICAL_SIZE.width² + height²)
+    fovDeg   = 2*atan( diag/(2*LENS_INFO_AVAILABLE_FOCAL_LENGTHS[0]) ) * 180/π
+    equiv35  = focale * 43.2666153 / diag
+    hFOV     = 2*atan(w/(2f)) ; vFOV = 2*atan(h/(2f))
+    → main: h71.1 v56.3 d83.5 | front: h68.6 v54.2 d80.9 | télé2x: h38.2 v29.1 d46.8
+      UW: h95.6 v79.1 d108.1 | macro: h49.6 v38.2 d60.0 | télé5x: h21.3 v16.1 d26.5
+
+--------------------------------------------------------------------------------
+2. CHAÎNE HAL DANS LE DUMP (fichiers exacts)
+--------------------------------------------------------------------------------
+2.1 VINTF (ce qui déclare le provider) :
+  /vendor/etc/vintf/manifest.xml :
+    <hal format="hidl">
+      <name>android.hardware.camera.provider</name>
+      <transport>hwbinder</transport>
+      <fqname>@2.4::ICameraProvider/legacy/0</fqname>
+    </hal>
+
+2.2 Service init :
+  /vendor/etc/init/android.hardware.camera.provider@2.4-service_64.rc
+    service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64
+        interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+        class hal
+        user cameraserver
+        group audio camera input drmrpc
+        ioprio rt 4
+        capabilities SYS_NICE
+        task_profiles CameraServiceCapacity MaxPerformance
+
+2.3 Binaires / bibliothèques HAL :
+  /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64   (14 536 o)
+  /vendor/lib64/hw/android.hardware.camera.provider@2.4-impl.so   (23 232 o)
+  /vendor/lib64/hw/camera.qcom.so                                 (6 618 456 o)  ← impl Qcamera/CamX
+  /vendor/lib64/android.hardware.camera.provider@2.4*.so (legacy, external, impl)
+  /vendor/lib64/android.hardware.camera.device@3.2…3.6.so + common/metadata
+  /vendor/lib64/camera/*.so ; *.bin ; /vendor/lib64/camera/components/*.so
+  Chaînes internes de camera.qcom.so : camximagesensormoduledatamanager.cpp,
+    ProbeImageSensorModules, CreateAllSensorModuleSetManagers, GetSensorModuleManagerObj,
+    "logicalCameraId < m_numLogicalCameras", "sensor: %d, logicalCameraId: %d, facing: %d"
+  ⇒ Le HAL est CamX3.x (@3.5 device) exposé via provider 2.4 (legacy).
+
+2.4 Composants CamX présents (vendor/lib64/camera/components/ ~60 .so) :
+  stats/3A : com.qti.stats.aec/af/awb/asd/haf/hafoverride/afd/localhistogram/pdlib/pdlibsony
+  EIS      : com.qti.eisv2/eisv3, com.vidhance.node.eis, com.vidhance.stats.aec_dmbr
+  pipeline : com.qti.node.depth, .dummyrtb, .dummysat, .eisv2, .eisv3, .fcv, .gpu, .memcpy,
+             .mimovie, .photosolid, .remosaic, .stich, .swregistration, .watermark,
+             .xiaomigenderage, com.qti.camx.chiiqutils
+  post     : com.almalence.node.sr ; com.altek.node.depurple/distortioncorrection ;
+             com.arcsoft.node.* (bodyslim, capturebokeh, deflicker, distortioncorrection,
+             hdr, multicam_snapshot_fusion, realtimebokeh, skinbeautifier, smoothtransition,
+             superlowlight, superlowlightraw, superportrait) ; com.mi.node.aiasd ;
+             com.xiaomi.node.mibokeh, .mifragment ; com.visidon.node.clearshot, .sr
+  Libs racine utiles : libarcmulticamsat.so, libarcsoft_dualcam_optical_zoom_control.so,
+             libarcsoft_dualcam_refocus*.so, libcamxfdalgov7/v8.so, libcamxfdengine.so,
+             libcamxswprocessalgo.so, libcamera_metadata.so, libcamera_scene.so
+  ⇒ "SAT"/fusion multi-cam et zoom optique sont gérés côté HAL (pas par l'app).
+
+2.5 Réglages CamX : /vendor/etc/camera/camxoverridesettings.txt (extraits qui compte)
+    multiCameraEnable=TRUE
+    enableNCSService=TRUE
+    disableOIS=FALSE ; disablePDAF=FALSE ; pdafHWEnableMask=0x2
+    enableSensorHWSync=TRUE ; multiCameraFrameSync=1 ; enableSensorFpsMatch=TRUE
+    enableInternalHALPixelStreamConfig=TRUE
+    minReprocessInputWidth=6016 ; minReprocessInputHeight=4512   ← taille du main binné
+    ismfnrbokehsupported=TRUE ; fovcEnable=1
+    enableTOFInterface=TRUE ; dynamicEnableTOFInterface=TRUE
+    isTeleOisSupported=TRUE
+    exposeFullSizeForQCFA=FALSE ; useFeatureForQCFA=1
+    isBeautyMakeupSupported=TRUE ; isSuperPortraitSupported=TRUE ;
+    is3rdLightWeightSupported=TRUE ; isVideoBeautifierSupported=TRUE
+    advancFeatureMask=0x7E7
+    Moon mode : enableMoonOffset=1, cubicParamMoonOffset=-0.003,
+                quadraticParamMoonOffset=0.1801, linerParamMoonOffset=1.3999,
+                constantParamMoonOffset=-135.14
+  + /vendor/etc/camera/eisoverridesettings.txt
+  ⇒ flags qui activent multi-cam, sync capteurs, OIS télé, QCFA (mode 108MP) côté HAL.
+
+2.6 Permissions / features :
+  /vendor/etc/permissions/android.hardware.camera.{flash-autofocus,front,full,raw}.xml
+  /system/system/etc/permissions/privapp-permissions-miuicamera.xml (package com.android.camera)
+  /system/system/etc/default-permissions/default-permissions-miuicamera.xml
+  /system/system/etc/init/cameraserver.rc ; miuicamera-ids.rc ; virtual_camera.hal.rc
+
+--------------------------------------------------------------------------------
+3. LES 15 DEVICES EXPOSÉS PAR LE HAL (dumpsys media.camera, live)
+--------------------------------------------------------------------------------
+Commande : su -c 'dumpsys media.camera'
+En-tête  : "Number of camera devices: 15" ; "Device N maps to N" pour N=0..14
+Provider : "Camera Provider HAL legacy/0-1 (v2.5, remote) static info: 15 devices"
+HAL      : "Camera HAL device device@3.5/legacy/N (v3.5) static information"
+
+3.1 Table complète (extraite par parser awk, cf §7) :
+ID  Role  logicalType  Face   Focale  f/N    Capteur (mm)        Pixel array  Zoom       Rôle réel
+0   0     0            BACK   6.74    1.69   9.6256×7.2192       6016×4512    1..10      MAIN (S5KHMX)
+1   1     0            FRONT  3.85    2.00   5.2480×3.9424       3280×2464    1..10      FRONT (S5KGD1)
+2   20    0            BACK   8.16    2.00   5.6448×4.2336       4032×3024    1..10      TÉLÉ 2x (S5K2L7)
+3   21    0            BACK   2.35    2.20   5.1840×3.8800       5184×3880    1..10      ULTRA-WIDE (IMX350)
+4   22    0            BACK   1.94    2.40   1.7920×1.3440       1600×1200    1..10      MACRO (OV02A10)
+5   23    0            BACK   8.74    2.00   3.2901×2.4676       3264×2448    1..10      TÉLÉ 5x (OV08A10)
+6   60    2            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+7   61    1            BACK   8.16    2.00   = télé2x           4032×3024    1..10      LOGIQUE (base 2x)
+8   62    2            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+9   63    1            BACK   6.74    1.69   = main             6016×4512    1..10      LOGIQUE (base main)
+10  120   2            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+11  180   2            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+12  100   6            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+13  101   6            FRONT  3.85    2.00   = front            3280×2464    1..50      LOGIQUE (base front)
+14  102   6            BACK   6.74    1.69   = main             6016×4512    1..50      LOGIQUE (base main)
+
+3.2 Détails par device (valeurs brutes dumpsys) :
+  - Caps (REQUEST_AVAILABLE_CAPABILITIES) :
+      ID 0,1,4,6,8,9,10,11,12,13,14 :
+        BACKWARD_COMPATIBLE RAW YUV_REPROCESSING PRIVATE_REPROCESSING
+        READ_SENSOR_SETTINGS MANUAL_SENSOR BURST_CAPTURE MANUAL_POST_PROCESSING
+      ID 2,5,7 :
+        BACKWARD_COMPATIBLE YUV_REPROCESSING PRIVATE_REPROCESSING
+        READ_SENSOR_SETTINGS MANUAL_SENSOR BURST_CAPTURE MANUAL_POST_PROCESSING  (pas de RAW)
+      ID 3 (UW) :
+        BACKWARD_COMPATIBLE CONSTRAINED_HIGH_SPEED_VIDEO RAW YUV_REPROCESSING
+        PRIVATE_REPROCESSING READ_SENSOR_SETTINGS MANUAL_SENSOR BURST_CAPTURE
+        MANUAL_POST_PROCESSING                                                    (9 caps)
+      ⇒ AUCUN device ne déclare LOGICAL_MULTI_CAMERA dans cette liste.
+      ⇒ android.logicalMultiCamera.physicalIds : 0 occurrence (clé non exposée).
+  - OIS : main [0 1] ; télé5x [0 1] ; tous les autres [0]
+  - Flash : TRUE sur tous sauf ID 1 et 13 (avant)
+  - minFocus (dioptries) : 0:10.0 | 1:0 | 2:3.33 | 3:66.67 | 4:50.0 | 5:2.0 |
+      10:10 | 11:10 | 12:10 | 13:0 | 14:10
+  - zoomRatioRange (CONTROL_ZOOM_RATIO_RANGE) : standalone = [1.0, 10.0] ;
+      logiques (6,8,9,10,11,12,13,14) = [1.0, 50.0] ; 7 = [1.0, 10.0]
+  - scaler.availableMaxDigitalZoom : aligné sur zoomRange (10 ou 50)
+  - vendor tag com.qti.chi.multicamerasensorconfig.sensorsyncmodeconfig (byte[8]) :
+      ID 0 (main)   : 1 0 0 0 1 0 0 0
+      ID 1 (front)  : 1 0 0 0 1 0 0 0
+      ID 2 (télé2x) : 1 0 0 0 2 0 0 0
+      ID 3 (UW)     : 1 0 0 0 2 0 0 0
+      ID 4 (macro)  : 1 0 0 0 2 0 0 0
+      ID 5 (télé5x) : 1 0 0 0 2 0 0 0
+      IDs 6..14     : absent
+  - xiaomi.capabilities.satAdaptiveSnapshotSizeSupported = 1 sur les 15
+  - com.xiaomi.cameraid.role.cameraId = voir table §3.1
+  - org.codeaurora.qcamera3.logicalCameraType.logical_camera_type = voir table §3.1
+  - com.xiaomi.camera.supportedfeatures.parallelCameraDevice = 0 sur les 15
+    (donc ce n'est PAS ce flag qui identifie les logiques)
+
+3.3 Interprétation :
+  · 6 devices physiques = ID legacy 0..5 ; ce sont eux qu'il faut présenter à
+    l'utilisateur comme "les 6 objectifs".
+  · 9 devices logiques = ID 6..14, portant les rôles 60,61,62,63,100,101,102,120,180.
+    Ils partagent focale/taille capteur avec leur base → ce sont des variantes
+    multi-capteurs (fusion SAT, zoom sans couture, parallèle) créées par le HAL
+    CamX/Xiaomi. Leur zoom va jusqu'à 50× (connecté à camera-feature.xml
+    DEFAULT_MAX_ZOOM_VALUE=1000, soit 10×100 = scale 10.0 ? voir §5).
+    Le mapping exact rôle→combinaison (ex: 100/101/102 = "virtual parallel",
+    120/180 = SAT) n'est pas documenté dans le dump → UNVERIFIED (cf ETAPE2).
+  · Ne jamais supposer "ID == objectif" : l'ordre dépend du HAL/vendor.
+    Toujours classifier par caractéristiques ou par vendor tag.
+
+--------------------------------------------------------------------------------
+4. COMMENT UNE APPLICATION DOIT DÉTECTER CHAQUE OBJECTIF (recette prête à coder)
+--------------------------------------------------------------------------------
+4.1 Énumération (Camera2) :
+    CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+    String[] ids = cm.getCameraIdList();           // ici 15 IDs : "0".."14"
+    for (String id : ids) {
+        CameraCharacteristics c = cm.getCameraCharacteristics(id);
+        ...
+    }
+
+4.2 Clés à lire par device :
+    LENS_FACING                          → BACK / FRONT / EXTERNAL
+    LENS_INFO_AVAILABLE_FOCAL_LENGTHS    → float[] mm (ex 6.74, 8.16, ...)
+    LENS_INFO_AVAILABLE_APERTURES        → float[] f/N (1.69, 2.0, ...)
+    SENSOR_INFO_PHYSICAL_SIZE            → SizeF en mm (ex 9.6256 × 7.2192)
+    SENSOR_INFO_PIXEL_ARRAY_SIZE         → Size en px (ex 6016 × 4512)
+    SCALER_AVAILABLE_MAX_DIGITAL_ZOOM    → float (10.0 ou 50.0)
+    CONTROL_ZOOM_RATIO_RANGE             → Range<Float> (API 30+) [1.0,10.0] / [1.0,50.0]
+    LENS_INFO_MINIMUM_FOCUS_DISTANCE     → Float (dioptries ; 0 = focus fixe/infini)
+    LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION → [0] ou [0,1]
+    CONTROL_AF_AVAILABLE_MODES           → [0] (fixe) ou [0..4]
+    REQUEST_AVAILABLE_CAPABILITIES       → comparer à
+        CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA (=11)
+        (ici JAMAIS présent → ne pas se baser dessus)
+    getPhysicalCameraIds()               → Set<String> (API 28+ ; ici vide/inexploitable
+                                            car la clé logicalMultiCamera n'est pas exportée)
+    Vendor tags (voir 4.5) :
+        "com.xiaomi.cameraid.role.cameraId"          (Integer)
+        "org.codeaurora.qcamera3.logicalCameraType.logical_camera_type" (Byte)
+        "com.xiaomi.camera.supportedfeatures.parallelCameraDevice" (Byte)
+        "org.codeaurora.qcamera3.quadra_cfa.is_qcfa_sensor" (Byte)
+
+4.3 Algorithme de classification (sans vendor tag, fonctionne sur tout téléphone) :
+    a) Pour chaque device calculer :
+         diagMM = hypot(physW, physH)
+         dFOV   = 2*atan(diagMM / (2*focal)) * 180/π
+         equiv35 = focal * 43.2666153 / diagMM
+         pixels  = pixelArray.width * pixelArray.height
+    b) Séparer FRONT (facing==FRONT) et BACK.
+    c) Sur les BACK, dédupliquer :
+         clé = (round(focal,2), round(physW,2), round(physH,2), round(aperture,2))
+         Un groupe avec plusieurs IDs = 1 lentille réelle + des variantes logiques.
+         → garder comme "lentille" le device dont logicalType==0 si vendor tag dispo,
+           sinon celui avec le plus petit maxZoom (le standalone) ou celui avec
+           le pixelArray/focale identique le plus "simple".
+         → les doublons deviennent des "modes zoom/fusion" (maxZoom 50).
+    d) Classer les BACK uniques par dFOV décroissant :
+         - dFOV max (≈108°)                        → ULTRA_WIDE
+         - dFOV min (≈26.5°, fmt 3264×2448)        → TÉLÉ LONG ("5x")
+         - 2e plus petite dFOV (≈46.8°, 4032×3024) → TÉLÉ 2x
+         - plus grand capteur / plus grand pixelArray (9.6×7.2 mm, 6016×4512, dFOV≈83°) → PRINCIPAL
+         - petit capteur (diag < 2.5 mm ou ≤1600×1200) → MACRO
+         (garde-fous : préférer le tag role si présent — voir 4.5)
+    e) Trier pour l'UI : [ULTRA_WIDE, PRINCIPAL, TÉLÉ_2X, TÉLÉ_LONG, MACRO] + FRONT
+    f) Cas particuliers de ce téléphone :
+         - macro = OV02A10 2 MP, capteur 1.79×1.34 mm, f/2.4, pixelArray 1600×1200
+         - "5x"  = OV08A10 8 MP, capteur 3.29×2.47 mm, f/2.0, OIS = oui
+         - 2x    = S5K2L7 12 MP, capteur 5.64×4.23 mm, f/2.0, pas d'OIS
+         - UW    = IMX350 20 MP, capteur 5.18×3.88 mm, f/2.2
+         - main  = S5KHMX, exposé 6016×4512 (27 MP) en binning 2×2 (4-en-1) du 108 MP
+         - avant = S5KGD1, exposé 3280×2464 (8 MP) binning du 32 MP
+
+4.4 Détection par vendor tag (fiable sur CE téléphone) :
+    role = c.get(new CameraCharacteristics.Key<>("com.xiaomi.cameraid.role.cameraId", Integer.class));
+    mapping constaté (dumpsys) :
+       0  → principal (main, S5KHMX, 6016×4512, 6.74 mm, f/1.69, OIS)
+       1  → avant (front, S5KGD1, 3280×2464, 3.85 mm, f/2.0)
+       20 → télé 2x (S5K2L7, 4032×3024, 8.16 mm, f/2.0)
+       21 → ultra-wide (IMX350, 5184×3880, 2.35 mm, f/2.2)
+       22 → macro (OV02A10, 1600×1200, 1.94 mm, f/2.4)
+       23 → télé 5x (OV08A10, 3264×2448, 8.74 mm, f/2.0, OIS)
+       60,61,62,63,100,101,102,120,180 → caméras logiques multi-capteurs (zoom/SAT/parallèle)
+    logicalType = c.get(new CameraCharacteristics.Key<>("org.codeaurora.qcamera3.logicalCameraType.logical_camera_type", Byte.class));
+       0 = standalone (6 vrais capteurs), 1/2/6 = logiques.
+    NOTE : ces vendor tags sont des clés CameraCharacteristics non publiques dans le
+    SDK (Key<T> avec nom vendor) — l'accès compile via CameraCharacteristics.Key
+    (constructeur public selon SDK), sinon réflexion. À tester dans ETAPE2.
+    Repli : si le tag est absent (autre ROM/autre appareil), utiliser 4.3.
+
+4.5 Code Java minimal (squelette) :
+    ---------------------------------------------------------------
+    CameraManager cm = ...;
+    for (String id : cm.getCameraIdList()) {
+        CameraCharacteristics c = cm.getCameraCharacteristics(id);
+        Integer face = c.get(CameraCharacteristics.LENS_FACING);
+        float[] foc  = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        float[] ap   = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+        SizeF   sz   = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        Size    px   = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+        Range<Float> zr = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE); // API 30+
+        int[] caps   = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        boolean logical = false;
+        for (int k : caps)
+            if (k == CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) logical = true;
+        double diag = Math.hypot(sz.getWidth(), sz.getHeight());
+        double dfov = Math.toDegrees(2.0 * Math.atan(diag / (2.0 * foc[0])));
+        double eq35 = foc[0] * 43.2666153 / diag;
+        int role = -1;
+        try {
+            role = c.get(new CameraCharacteristics.Key<>(
+                     "com.xiaomi.cameraid.role.cameraId", Integer.class));
+        } catch (Throwable t) { /* vendor tag absent */ }
+        // ... classifier (voir 4.3/4.4)
+    }
+    ---------------------------------------------------------------
+
+4.6 Avec CameraX (si l'app est CameraX) :
+    ProcessCameraProvider p = ProcessCameraProvider.getInstance(ctx).get();
+    for (CameraInfo ci : p.getAvailableCameraInfos()) {
+        CameraCharacteristics c = ci.getCameraCharacteristics(); // mêmes clés
+        // CameraInfo.getCameraSelector() pour reconstruire un selector
+        // Camera2Interop.Extender pour les vendor tags / clés vendor sur la capture
+    }
+    CameraSelector sel = new CameraSelector.Builder()
+        .addCameraFilter(list -> /* filtrer par characteristics (4.3) */ list)
+        .build();
+
+4.7 Zoom / changement de lentille (logique "base caméra") :
+    - Chaque standalone a CONTROL_ZOOM_RATIO_RANGE [1..10] (digital) ;
+      les caméras logiques (60..180) montent à [1..50] et font le relais
+      interne entre capteurs (fusion SAT / seamless zoom) → pour un zoom
+      fluide 1×→50× utiliser ces IDs logiques (rôle 60+), pas les standalone.
+    - Repères de transition observés dans la config MIUI (camera-feature.xml) :
+        TRANSITION_SCALE_FACTOR_WIDE_TO_NORMAL = 1.9f   (bascule ultra-wide → main à 1.9×)
+        TRANSITION_NORMAL_TO_WIDE_ANIMATION_DURATION = 600 ms
+        DEFAULT_MAX_ZOOM_VALUE = 1000 (échelle ×1000 = 100× dans l'UI MIUI)
+        SUPPORT_DIGITAL_TELE_ZOOM = true ; SUPPORT_SENSOR_CROP = true
+        SUPPORT_SEAMLESS_LENS_CHANGE_VI = true
+    - Règle pratique : si l'utilisateur demande un zoom <1.0× → ultra-wide (ID 3) ;
+      entre 1 et ~2× → principal (ID 0) ; au-delà → basculer télé 2x (ID 2) puis
+      télé 5x (ID 5) ; pour un zoom continu >10× → device logique (ex. ID 9/6/8/10/11).
+    - En Camera2 "classique", pour changer de capteur : fermer la session et
+      rouvrir sur l'autre camera ID (ou utiliser les logical devices pour éviter
+      la coupure). Les logical devices font le "seamless" côté HAL.
+
+4.8 Mode 108 MP (remosaic/QCFA) :
+    - Le pixelArray exposé est 6016×4512 = 27 MP (binning 2×2 du 108 MP 12032×9024).
+    - Le 108 MP nécessite le mode QCFA/remosaic (vendor tag
+      org.codeaurora.qcamera3.quadra_cfa.is_qcfa_sensor=1 sur le main ;
+      camxoverridesettings useFeatureForQCFA=1, exposeFullSizeForQCFA=FALSE).
+    - La config MIUI (camera-feature.xml) prévoit 12000×9000 (108 MP) et
+      BACK_CAMERA_RESOLUTION_HIGH_RESOLUTION_16BY9=12000×6752.
+    - Une app tierce ne verra pas 108 MP par l'API standard sans passer par les
+      flux QCFA/vendor → à vérifier en ETAPE2 (stream configurations du main).
+
+--------------------------------------------------------------------------------
+5. MIUICAMERA.APK — COMMENT ELLE S'APPUIE SUR LE VENDOR (preuves)
+--------------------------------------------------------------------------------
+5.1 Fichiers
+  APK : /system/system/priv-app/MiuiCamera/MiuiCamera.apk  (165 828 925 o)
+        13 dex : classes.dex … classes13.dex
+        lib/arm64 : libcom.xiaomi.camera.requestutil.so, libcom.xiaomi.camera.mianodejni.so,
+        libCameraEffectJNI.so, libDocumentProcess_qcom.so, libDollyZoom.so,
+        libcamera_ambilight_*.so, libcamera_mialgo_ambilight_qcom.so, libfenshen_snpe.so,
+        libffmpeg.so, libjni_jpegutil_xiaomi.so, libmimoji_*.so, librecord_video.so, …
+  Config : /system/system/cameradata/camera-feature.xml  (16 153 o)
+  Port   : /system/system/etc/init/miuicamera-ids.rc
+           /system/system/etc/permissions/privapp-permissions-miuicamera.xml
+           /system/system/etc/default-permissions/default-permissions-miuicamera.xml
+  (les 3 derniers portent le commentaire "[port] MiuiCamera (camera-install.sh)" → ROM portée)
+
+5.2 /system/system/cameradata/camera-feature.xml — clés qui pilotent la logique lentille
+    <!-- Multi-camera features -->
+    <local name="BACK_WIDE_CAMERA_ID"      value="2"/>
+    <local name="BACK_MACRO_CAMERA_ID"     value="54"/>
+    <local name="FRONT_CROP_FOV_CAMERA_ID" value="3"/>
+    <!-- Zoom -->
+    <local name="DEFAULT_MAX_ZOOM_VALUE"     value="1000"/>
+    <local name="SUPPORT_DIGITAL_TELE_ZOOM"  value="true"/>
+    <local name="SUPPORT_SENSOR_CROP"        value="true"/>
+    <local name="SUPPORT_SEAMLESS_LENS_CHANGE_VI" value="true"/>
+    <local name="TRANSITION_SCALE_FACTOR_WIDE_TO_NORMAL" value="1.9f"/>
+    <local name="TRANSITION_NORMAL_TO_WIDE_ANIMATION_DURATION" value="600"/>
+    <local name="TRANSITION_WIDE_TO_NORMAL_ANIMATION_DURATION" value="600"/>
+    <local name="SUPPORT_MACRO_NUDGE"        value="true"/>
+    <local name="SUPPORT_NIGHT_MODE_ZOOM"    value="true"/>
+    Modes de prise de vue déclarés : FUN, LIVE_FOCUS, PHOTO, VIDEO, PRO, PRO_VIDEO,
+    NIGHT, FOOD, PANORAMA, MACRO, SUPER_SLOW_MOTION, SLOW_MOTION, HYPER_LAPSE,
+    SINGLE_TAKE_VIDEO, QR  (ordre/actif dans <local name="SHOOTING_MODE_*">)
+    Résolutions déclarées (extraits) :
+      BACK_CAMERA_RESOLUTION_SUPER_RESOLUTION        12000×9000 (108 MP)
+      BACK_CAMERA_RESOLUTION_HIGH_RESOLUTION_16BY9   12000×6752
+      BACK_CAMERA_RESOLUTION_HIGH_RESOLUTION_4BY3    12000×5400
+      BACK_CAMERA_RESOLUTION_SUPER_RESOLUTION 1:1    8992×8992
+      BACK_MACRO_CAMERA_RESOLUTION_4BY3              2576×1932   ← incohérent avec tucana (2 MP) → config de port
+      FRONT_CAMERA_RESOLUTION_4BY3_LARGE             4000×3000   ← idem (front tucana = 3280×2464)
+      FRONT_CAMERA_SENSOR_CROP_RESOLUTION_4BY3_LARGE  3264×2448
+    ⚠ Ces IDs "MIUI" (2, 54, 3) ne sont PAS les IDs framework (0..14) : ils passent
+      par la couche de remap de l'app (cf 5.4). Et certaines résolutions ne collent
+      pas au matériel tucana → config de ROM portée, à ajuster pour une app maison.
+
+5.3 Chaînes extraites des dex (strings des 13 dex, 258 257 lignes uniques) :
+    Props lues par l'app :
+      "vendor.camera.remapid"
+      "persist.vendor.camera.rearMain.vendorID" (+ "persist.camera.rearMain.vendorID")
+      ("com.xiaomi.cameraid.role.cameraId" et "...role.cameraIds" = clés vendor tag)
+    Constantes de rôles/IDs présentes dans le bytecode :
+      FRONT_CAMERA_ID, FRONT_CLOUD_CAMERA_ID, REMOTE_CAMERA_ID,
+      TELE_CAMERA_ID, ULTRA_TELE_CAMERA_ID, ULTRA_WIDE_CAMERA_ID,
+      ULTRA_WIDE_BOKEH_CAMERA_ID, STANDALONE_MACRO_CAMERA_ID,
+      STANDALONE_SAT_CAMERA_ID, TRIPLE_SAT_CAMERA_ID,
+      SAT_FUSION_ACTUAL_CAMERA_ID, SAT_MASTER_PHYSICAL_CAMERA_ID, SAT_MATER_CAMERA_ID,
+      VALUE_SAT_MATER_CAMERA_ID_WIDE / _ULTRA_WIDE / _TELE,
+      SUPPORT_PHYSIC_CAMERA_ID, KEY_CAMERA_ID, CAMERA_ID_UNKNOWN,
+      INVALID_CAMERA_ID, BOGUS_CAMERA_ID_BACK / _FRONT, CAMERA_ID_VIRTUAL_PARALLEL
+    ⇒ MiuiCamera raisonne en rôles : WIDE (=ultra-wide), NORMAL (main), TELE,
+      ULTRA_TELE, MACRO, SAT (fusion), FRONT, VIRTUAL_PARALLEL. Il lit les tags
+      vendor pour savoir quel camera ID joue quel rôle, puis applique sa config
+      camera-feature.xml.
+
+5.4 /system/system/etc/init/miuicamera-ids.rc (contient la clé du remap) :
+      # [port] MiuiCamera (camera-install.sh): IDs de cámara de Xiaomi, ver camera-ids.sh
+      on post-fs-data
+          setprop vendor.camera.remapid "0 1 20 21 22 23 60 61 62 63 100 101 102 120 180"
+      on property:ro.boot.hwc=GLOBAL
+          setprop ro.product.mod_device tucana_global
+      on property:ro.boot.hwc=CN
+          setprop ro.product.mod_device tucana
+    · La liste remapid = exactement la liste TRIÉE des 15 valeurs
+      com.xiaomi.cameraid.role.cameraId du HAL : 0 1 20 21 22 23 60 61 62 63
+      100 101 102 120 180.
+    · Sur le device live, vendor.camera.remapid est vide (non défini) → l'app
+      tombe alors sur son chemin standard (tags vendor role).
+    · HYPOTHÈSE (à confirmer en ETAPE2 via jadx) : MiuiCamera portée lit cette
+      prop pour renuméroter/valider les camera IDs rôle Xiaomi, car les IDs
+      framework (0..14) ne correspondent pas aux IDs rôle (0,1,20,...).
+      L'algorithme exact d'utilisation (ordre, index→valeur ou simple set)
+      reste UNVERIFIED.
+
+5.5 Mapping rôle Xiaomi → IDs framework sur CE device (récapitulatif) :
+      Rôle Xiaomi 0   (main)      → framework ID 0   (standalone)
+      Rôle Xiaomi 1   (front)     → framework ID 1   (standalone)
+      Rôle Xiaomi 20  (télé 2x)   → framework ID 2   (standalone)
+      Rôle Xiaomi 21  (ultra)     → framework ID 3   (standalone)
+      Rôle Xiaomi 22  (macro)     → framework ID 4   (standalone)
+      Rôle Xiaomi 23  (télé 5x)   → framework ID 5   (standalone)
+      Rôles 60,61,62,63,100,101,102,120,180 → framework IDs 6..14 (logiques)
+      (le pairage exact logical → combinaison : 6=60, 7=61, 8=62, 9=63,
+       10=120, 11=180, 12=100, 13=101, 14=102)
+
+5.6 Ce que ça implique pour une app maison :
+    - Ne pas compter sur "camera ID 2 = ultra-wide" : ici l'ID 2 = télé 2x.
+    - Lire le vendor tag role.cameraId quand présent (Xiaomi/Qualcomm), sinon
+      classifier par FOV/capteur (4.3).
+    - Pour du zoom fluide, viser les devices logiques (IDs 6..14) qui portent
+      le zoom 1..50 et la fusion SAT ; pour du "choix de lentille" explicite,
+      viser les 6 standalone (IDs 0..5).
+    - Le mode 108 MP n'est pas exposé en standard : il exige le remosaic QCFA
+      (vendor tag quadra_cfa + config HAL) — voir ETAPE2.
+
+--------------------------------------------------------------------------------
+6. FICHIERS DU DUMP UTILES POUR LA SUITE (chemins complets)
+--------------------------------------------------------------------------------
+  /data/local/UnpackerSystem/erofs/system/system/cameradata/camera-feature.xml
+  /data/local/UnpackerSystem/erofs/system/system/etc/init/miuicamera-ids.rc
+  /data/local/UnpackerSystem/erofs/system/system/etc/permissions/privapp-permissions-miuicamera.xml
+  /data/local/UnpackerSystem/erofs/system/system/etc/default-permissions/default-permissions-miuicamera.xml
+  /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/MiuiCamera.apk
+  /data/local/UnpackerSystem/erofs/system/system/priv-app/MiuiCamera/lib/arm64/*.so
+  /data/local/UnpackerSystem/erofs/system/system/etc/init/cameraserver.rc
+  /data/local/UnpackerSystem/erofs/vendor/etc/vintf/manifest.xml
+  /data/local/UnpackerSystem/erofs/vendor/etc/init/android.hardware.camera.provider@2.4-service_64.rc
+  /data/local/UnpackerSystem/erofs/vendor/etc/camera/camxoverridesettings.txt
+  /data/local/UnpackerSystem/erofs/vendor/etc/camera/eisoverridesettings.txt
+  /data/local/UnpackerSystem/erofs/vendor/bin/hw/android.hardware.camera.provider@2.4-service_64
+  /data/local/UnpackerSystem/erofs/vendor/lib64/hw/camera.qcom.so
+  /data/local/UnpackerSystem/erofs/vendor/lib64/hw/android.hardware.camera.provider@2.4-impl.so
+  /data/local/UnpackerSystem/erofs/vendor/lib64/camera/            (drivers capteurs, sensormodules, tuning)
+  /data/local/UnpackerSystem/erofs/vendor/lib64/camera/components/ (≈60 modules CamX)
+  /data/local/UnpackerSystem/erofs/vendor/lib64/libarcmulticamsat.so
+  /data/local/UnpackerSystem/erofs/vendor/lib64/libarcsoft_dualcam_optical_zoom_control.so
+  /data/local/UnpackerSystem/erofs/system/system/etc/permissions/android.hardware.camera.*.xml (via vendor)
+
+--------------------------------------------------------------------------------
+7. REPRODUIRE LES PREUVES (lecture seule, reproductible)
+--------------------------------------------------------------------------------
+  su -c 'dumpsys media.camera > /data/local/tmp/dumpsys_cam.txt'
+  su -c 'getprop | grep -i camera'
+  su -c 'grep -n "Camera HAL device" /data/local/tmp/dumpsys_cam.txt | head'
+  su -c 'grep -n -A1 "com.xiaomi.cameraid.role.cameraId" /data/local/tmp/dumpsys_cam.txt'
+  su -c 'grep -n -A1 "logicalCameraType" /data/local/tmp/dumpsys_cam.txt'
+  su -c 'grep -n -A2 "android.lens.info.availableFocalLengths\|android.sensor.info.physicalSize\|android.control.zoomRatioRange" /data/local/tmp/dumpsys_cam.txt'
+
+  Parser awk utilisé (fichier déjà créé) :
+    /data/user/0/com.tirex.coder/files/home/parse_cam.awk
+    su -c '/data/user/0/com.tirex.coder/files/usr/bin/awk -f /data/user/0/com.tirex.coder/files/home/parse_cam.awk /data/local/tmp/dumpsys_cam.txt'
+
+  Extraction dex MiuiCamera (déjà faite) :
+    /data/local/tmp/micam/classes*.dex
+    /data/local/tmp/micam/allstr.txt   (strings des 13 dex, 258 257 lignes)
+  Commandes :
+    unzip -o -q MiuiCamera.apk 'classes*.dex' -d /data/local/tmp/micam
+    cat classes*.dex | strings -n 6 > allstr.txt
+    grep -n 'vendor.camera.remapid' allstr.txt
+    grep -n 'com.xiaomi.cameraid.role.cameraId' allstr.txt
+    grep -n -E 'TELE_CAMERA_ID|ULTRA_WIDE_CAMERA_ID|SAT_' allstr.txt
+
+  Mesures FOV (awk) :
+    diag=sqrt(w*w+h*h); fov=2*atan2(diag/2,f)*180/pi; equiv=f*43.2666/diag
+    (valeurs §1.3 déjà calculées)
+
+--------------------------------------------------------------------------------
+8. CHECKLIST / PIÈGES POUR L'APP À VENIR
+--------------------------------------------------------------------------------
+[ ] getCameraIdList() renvoie 15 IDs sur ce device : ne pas afficher 15 boutons.
+[ ] Dédupliquer les 9 caméras logiques (mêmes focale/capteur que les standalone).
+[ ] Ne pas se fier à REQUEST_AVAILABLE_CAPABILITIES pour LOGICAL_MULTI_CAMERA :
+    absent du HAL ici → utiliser les vendor tags + heuristique FOV.
+[ ] Ne pas se fier à getPhysicalCameraIds() : clé logicalMultiCamera non exportée.
+[ ] Ne pas se fier uniquement à minFocus (valeurs HAL incohérentes UW/macro).
+[ ] L'ordre des IDs n'est pas stable entre ROMs/vendors → classifier à l'exécution.
+[ ] Dans Camera2, un changement de lentille = nouvelle session (ou logical devices).
+[ ] 108 MP = remosaic/QCFA (vendor tag quadra_cfa, override HAL) ; pixelArray = 27 MP.
+[ ] camera-feature.xml de MiuiCamera = config portée (résolutions pas toujours
+    celles de tucana) : ne pas la recopier aveuglément.
+[ ] Les vendor tags se lisent via CameraCharacteristics.Key("...", type) (nom exact) ;
+    prévoir try/catch + fallback heuristique.
+[ ] Profiter des logical IDs (6..14) pour le zoom 1→50× et le "seamless" interne.
+[ ] Tools/format : le HAL est HIDL provider@2.4 + device@3.5 (CamX3) — solutions
+    modernes (CameraX) passent par le framework, pas directement par le HAL.
+
+--------------------------------------------------------------------------------
+9. LIMITES DE CET ETAPE1 (ce qui reste à faire en ETAPE2)
+--------------------------------------------------------------------------------
+1) Décompiler MiuiCamera (jadx) pour localiser la classe qui lit
+   "vendor.camera.remapid", la table de mapping role→ID interne, et les
+   constantes (STANDALONE_MACRO_CAMERA_ID, SAT_*, ULTRA_TELE_CAMERA_ID...).
+2) Écrire une mini-app Camera2 qui dump les 15 CameraCharacteristics + vendor
+   tags et vérifie getPhysicalCameraIds() / les clés réellement accessibles
+   dans le SDK cible.
+3) Vérifier les stream configurations de chaque physical camera (RAW, reprocess,
+   tailles max) et le 108 MP QCFA (ISO/remosaic) via les clés vendor.
+4) Décoder la sémantique exacte de logicalCameraType (1/2/6) et des rôles
+   60..180 (60/61/62/63, 100/101/102, 120, 180) : nécessite decompile CamX
+   ou docs Qualcomm/Xiaomi.
+5) Vérifier le lien entre les IDs "MIUI" de camera-feature.xml (2, 3, 54) et les
+   role IDs du HAL (0,1,20,21,22,23,60..180) — probablement via le remap.
+6) Confirmer que la partie "parallèle" (VIRTUAL_PARALLEL) correspond aux
+   logicalType=6 (IDs 12,13,14 / rôles 100,101,102) et les SAT à logicalType=1/2.
+
+--------------------------------------------------------------------------------
+10. TABLE DE SYNTHÈSE FINALE (lentille → IDs → matériel)
+--------------------------------------------------------------------------------
+Lentille        Framework ID  Rôle Xiaomi  logicalType  Capteur        Résolution exposée  Focale   f/N    OIS  Zoom
+Principal wide  0             0            0            Samsung S5KHMX 6016×4512 (27 MP)   6.74 mm  1.69   oui  1–10
+Avant           1             1            0            Samsung S5KGD1 3280×2464 (8 MP)    3.85 mm  2.00   non  1–10
+Télé 2x         2             20           0            Samsung S5K2L7 4032×3024 (12 MP)   8.16 mm  2.00   non  1–10
+Ultra-wide      3             21           0            Sony IMX350    5184×3880 (20 MP)   2.35 mm  2.20   non  1–10
+Macro           4             22           0            OV OV02A10     1600×1200 (2 MP)    1.94 mm  2.40   non  1–10
+Télé "5x"       5             23           0            OV OV08A10     3264×2448 (8 MP)    8.74 mm  2.00   oui  1–10
+Logiques        6..14         60,61,62,63, 1/2/6        (bases above)  (identiques base)   (idem)   (idem)           1–50
+                              100,101,102,
+                              120,180
+
+Fin ETAPE1.
+================================================================================

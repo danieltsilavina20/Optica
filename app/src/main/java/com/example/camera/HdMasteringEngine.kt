@@ -26,6 +26,18 @@ data class NormalizedFaceRect(
 )
 
 /**
+ * Lightweight legacy placeholder kept only for API compatibility (live bokeh removed).
+ */
+data class LivePortraitMaskFrame(
+    val width: Int = 0,
+    val height: Int = 0,
+    val rgbaBytes: ByteArray = ByteArray(0),
+    val presenceAlpha: Float = 0f,
+    val detectedEyeFocusNorm: Pair<Float, Float>? = null,
+    val detectedSubjectBox: com.example.camera.model.SubjectBoxNorm? = null,
+)
+
+/**
  * Hybrid DSLR micro-texture + Google Pixel local-contrast HD mastering engine.
  *
  * Uses `liboptica_hd.so` (C++20 ARM64 NEON) at runtime on device and provides an identical
@@ -324,16 +336,7 @@ object LiveMaskTracker {
             return RigidMaskShift(0f, 0f, 0f)
         }
 
-        val nativeOut = FloatArray(3)
-        if (OpticaNativeEngine.estimateRigidMaskShift(prevLuma, curLuma, width, height, maxShiftPx, nativeOut)) {
-            return RigidMaskShift(
-                dxNorm = nativeOut[0].coerceIn(-0.18f, 0.18f),
-                dyNorm = nativeOut[1].coerceIn(-0.18f, 0.18f),
-                confidence = nativeOut[2].coerceIn(0f, 1f),
-            )
-        }
-
-        // Pure Kotlin fallback matching optica_tracker.cpp algorithm exactly
+        // Pure Kotlin implementation (optica_tracker native library removed with live bokeh)
         val maxS = maxShiftPx.coerceIn(2, min(width, height) / 6)
         var lSum = 0.0
         var lSq = 0.0

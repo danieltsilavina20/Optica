@@ -1,0 +1,335 @@
+ETAPE 5 — SYNTHESE FINALE ET PLAN DE L'APP CAMERA RIVALE (tucana / Mi CC9 Pro)
+Date : 2026-12-31
+Source : ETAPE1..ETAPE4 (aucune nouvelle analyse ici ; synthese + plan)
+Fichiers de reference : ETAPE1.txt, ETAPE2.txt (+annexe vendor tags +camera-feature.xml),
+  ETAPE3.txt (+3 annexes), ETAPE4.txt (+5 annexes) dans /storage/emulated/0/Download/
+
+------------------------------------------------------------------------
+0. OBJET DE CETTE ETAPE
+------------------------------------------------------------------------
+- Rassembler en un seul document ce qui est etabli sur le telephone, sur MiuiCamera
+  et sur la chaine camera, avec les corrections apportees en cours de route.
+- Proposer un plan concret pour une app camera tierce qui exploite le materiel de
+  tucana (6 objectifs physiques, 15 devices HAL) sans mentir sur ce qui est faisable.
+- Les preuves (commandes, sorties, bytecode, fichiers) restent dans ETAPE1..4 et
+  leurs annexes ; ce document ne les duplique pas.
+
+------------------------------------------------------------------------
+1. SYNTHESE DES 4 ETAPES
+------------------------------------------------------------------------
+ETAPE1 - Detection des lentilles (dumpsys live + dump EROFS)
+  * 6 capteurs physiques : main S5KHMX 108 MP (expose 27 MP binne, 6016x4512),
+    tele 2x S5K2L7 12 MP (4032x3024), UW IMX350 20 MP (5184x3880), macro OV02A10
+    2 MP (1600x1200), tele 5x OV08A10 8 MP (3264x2448), front S5KGD1 32 MP
+    (expose 8 MP binne, 3280x2464).
+  * Le HAL CamX expose 15 IDs (0..14) : 6 standalone (logicalType=0) + 9 logiques
+    (logicalType 1, 2, 6) ; pas de capability LOGICAL_MULTI_CAMERA, pas de cles
+    physicalIds -> getPhysicalCameraIds() inutilisable.
+  * Vendor tags decisifs : com.xiaomi.cameraid.role.cameraId(s) (roles 0/1/20..23,
+    60..63, 100..102, 120, 180) et org.codeaurora.qcamera3.logicalCameraType.
+  * Recette de classification par caracteristiques publiques (focale, capteur,
+    FOV, resolution, focus) + tableau role<->ID.
+  * CamX : camxoverridesettings.txt (multiCameraEnable, enableNCSService,
+    advanceFeatureMask 0x7E7, support superportrait/beauty/3rdLightWeight,
+    QCFA, OIS, moon offset, etc.), EIS overrides.
+
+ETAPE2 - Mecanismes proprietaires de MiuiCamera (bytecode, 17 780 classes)
+  * Pipeline : Camera2CompatAdapter/CameraCapabilities (vendor tags) -> modules
+    (Camera2Module, RecordModule...) -> MiCamera2 -> MiCamera2Shot* -> post-traitement.
+  * Mapping role -> ID lu dans la HAL (tags role.cameraId(s)) ; remap IDs framework
+    0..14 ; SESSION_OPERATION_MODE_* (MIUI_BACK=32769, QCFA=32775, SUPER_NIGHT=32778,
+    HDR10=32804, VIDEO_SUPER_NIGHT=32817, ALGO_UP_QCFA=36865, ALGO_UP_SAT=36866,
+    ULTRA_PIXEL_SELF=36873, FOVC=61456, VIDEO_HDR=61442, etc.).
+  * 391 vendor tags (97 characteristics + 181 request + 113 result), lus par
+    reflexion sur les constructeurs caches Key(String, Class) ; 0 tag non resolu.
+  * 562 cles de preferences prefs_*, HybridZoomingSystem, ultra-pixel indices,
+    CameraSettings gate obfusque + hasSATCamera.
+  * Correction importante vs ETAPE1 : vendor.camera.remapid ("0 1 20 21 ...") ne
+    sert a rien (role ids absents de getCameraIdList() -> ignores) ; la liste
+    retournee = getCameraIdList() triee numeriquement.
+
+ETAPE3 - Couche native (app, assets, vendor HAL)
+  * 24 .so app = 144 404 032 o (137,7 MiB), 640 symboles Java_*, 5 libs a
+    JNI_OnLoad (DollyZoom, inception_video, mimoji_jni, mimoji_video2gif, record_video).
+  * AUCUN algorithme photo majeur (SAT, QCFA, MFNR, super-res, beauty, bokeh)
+    dans l'app : tout est cote HAL vendor.
+  * LoadLibrary (~78 noms) : 11 libs presentes dans /system/system/lib64, le reste
+    absent (beauty/jni arcsoft, deflicker, mace/QNN, fensa/FaceUnity, st_mobile,
+    etc.) -> l'app de ce port ne peut pas tout charger, mais demarre (les JNI
+    sont appeles a la demande).
+  * mianodejni -> dlopen vendor libVDClearShot.so (Visidon ClearShot, present) ;
+    libVDDualCameraClearShot.so absente ; configs Visidon presentes.
+  * Vendor /vendor/lib64/camera/components : 61 .so (17 038 129 o) : 38 QTI
+    (dont watermark 11,1 Mo), 23 tiers (almalence super-res, altek, ArcSoft x12,
+    Visidon, Vidhance EIS, Xiaomi bokeh/fragment/segment, node.aiasd...).
+  * /vendor/etc/camera : model.dat 33,3 Mo, LDC tables 48,1/34,2 Mo, configs
+    almalence par lentille (wide/tele/tele4x/moon/27M/108M), beauty/bodyslim/hdr UI9,
+    morpho lowlight, bokeh 712, sceneDetection.xml, etc.
+  * camxoverridesettings : flags HAL qui activent tout le pipeline avance.
+  * public.libraries.txt vendor : 38 entrees, 28 presentes (libarcsoft_beautyshot
+    43,3 Mo, libarcsoft_dualcam_refocus* 30,6 Mo, libmibokeh_712 51,5 Mo,
+    libVDClearShot, libSNPE, etc.), 10 annoncees absentes.
+  * camera-feature.xml : aucun lecteur dans l'image -> vestige non lu ici
+    (correction vs ETAPE1/ETAPE2 qui le croyaient utilise).
+
+ETAPE4 - Manifeste, permissions, dependances, reseau
+  * Manifest : com.android.camera v4.3 (SDK 29), utilise 30 permissions android
+    + ~14 custom ; composants nombreux (Camera, VideoCamera, VoiceCamera,
+    SnapService, RemoteControlService ":remote", VideoCast*, Qigsaw split install,
+    FileProvider, SplashProvider, MiviInfoProvider, ParallelProcessProvider,
+    CameraSettingsBackupService...).
+  * ROM : privapp-permissions-miuicamera.xml (18 perms : SYSTEM_CAMERA,
+    INJECT_EVENTS, WRITE_SECURE_SETTINGS, DEVICE_POWER, CONTROL_DISPLAY_BRIGHTNESS,
+    INTERACT_ACROSS_USERS(_FULL), START_ACTIVITIES_FROM_BACKGROUND,
+    PACKAGE_USAGE_STATS, WRITE_MEDIA_STORAGE, LOG/READ_COMPAT_CHANGE, etc.) et
+    miuicamera-hiddenapi.xml (whitelist API cachees pour com.android.camera).
+  * 1453 classes externes seulement (hors 17 780 classes app) : framework android/java
+    + 8 classes com.android.internal + 8 classes miui.cloud.backup (fournies par
+    /system/framework/miuicamera-res.apk, stub du port) ; tout le reste est embarque
+    (RxJava, OkHttp, Glide, Lottie, miuix/folme, Qigsaw, VESDK ByteDance, ArcSoft
+    avatar2, FaceUnity, zxing, protobuf, gson, XMP...).
+  * API cachees utilisees : ServiceManager, SystemProperties, IWindowManager,
+    camera2.impl.* (CameraDeviceImpl, CameraCaptureSessionImpl, CameraMetadataNative,
+    CaptureResultExtras, PhysicalCaptureResultInfo...), PackageManagerService,
+    PhoneWindow.
+  * miui.apk (com.miui.core, 1 649 classes) : SDK folme/autoinstall/net.http, sans
+    classes miui.cloud.*, non reference directement par l'app (elle embarque sa copie
+    de com.miui.internal) ; composants autoinstall/telocation desactives par
+    miuicamera-miuicore.xml.
+  * Endpoints : Xiaomi (tracking.miui.com, data.mistat.xiaomi.com, i.mi.com gallery
+    resource, file.market.xiaomi.com, control.preload.xiaomi.com, CDN mimoji),
+    TingMall (sapi.tingmall.com, statist.tingmall.com), iFlytek (xfyun.cn/v2/ist),
+    ByteDance/VESDK (effect.snssdk.com, *.pstatp.com, mon.*, amemv).
+
+------------------------------------------------------------------------
+2. LE TELEPHONE EN UN TABLEAU
+------------------------------------------------------------------------
+ID  Role  LT  Face   Focale  f/N   Capteur (mm)     Pixel array  Zoom  Role reel
+0   0     0   BACK   6.74    1.69  9.6256x7.2192    6016x4512    1..10 MAIN S5KHMX (27MP binne)
+1   1     0   FRONT  3.85    2.00  5.2480x3.9424    3280x2464    1..10 FRONT S5KGD1
+2   20    0   BACK   8.16    2.00  5.6448x4.2336    4032x3024    1..10 TELE 2x S5K2L7
+3   21    0   BACK   2.35    2.20  5.1840x3.8800    5184x3880    1..10 ULTRA-WIDE IMX350
+4   22    0   BACK   1.94    2.40  1.7920x1.3440    1600x1200    1..10 MACRO OV02A10
+5   23    0   BACK   8.74    2.00  3.2901x2.4676    3264x2448    1..10 TELE 5x OV08A10
+6   60    2   BACK   = main (base)                  6016x4512    1..50 PHOTO_SAT (logique)
+7   61    1   BACK   = tele2x                      4032x3024    1..10 BOKEH (logique)
+8   62    2   BACK   = main                        6016x4512    1..50 VIDEO_SAT (logique)
+9   63    1   BACK   = main                        6016x4512    1..10 UW_BOKEH (logique)
+10  120   2   BACK   = main                        6016x4512    1..50 TRIPLE_SAT (logique)
+11  180   2   BACK   = main                        6016x4512    1..50 STANDALONE_SAT (logique)
+12  100   6   BACK   = main                        6016x4512    1..50 VIRTUAL_BACK (logique)
+13  101   6   FRONT  = front                       3280x2464    1..50 VIRTUAL_FRONT (logique)
+14  102   6   BACK   = main                        6016x4512    1..50 PARALLEL_VIRTUAL (logique)
+(LT = logicalType du dumpsys : 0 standalone, 1/2/6 logiques ; zoom = plage du HAL.)
+- Tous les devices se lisent via CameraManager.getCameraIdList() (15 entrees).
+- Le modele Samsung du framework et le vendor tucana cohabitent (ROM de portage) ;
+  commentaires [port] espagnols dans les XML camera ; MiuiCamera v4.3 installee en
+  priv-app avec ses permissions + whitelist hiddenapi.
+
+------------------------------------------------------------------------
+3. OU VIT REELLEMENT L'INTELLIGENCE DE MiuiCamera
+------------------------------------------------------------------------
+- App (dex) : orchestration, UI, preferences, zoom hybride (choix du role et
+  bascule de surface), creation des sessions, lecture/ecriture des 391 vendor tags,
+  decisions d'algorithmes (ex. activer QCFA/SAT via mode de session + tags), pipe
+  post-traitement (watermark, XMP, partage, cloud, backup, stats, Qigsaw).
+- .so app (137,7 MiB) : JNI utilitaires (JPEG util, document/OCR, DollyZoom,
+  ambilight, fenshen/SNPE, wakeup ASR, video inception/record, mimoji) et dlopen
+  de libs vendor (ClearShot/SuperPhoto via VD).
+- HAL vendor : tout le calcul photo (fusion SAT multi-capteurs, remosaic QCFA
+  108MP, MFNR/supernight, bokeh/portrait, super-res Almalence, distorsion Altek,
+  beauté/bodyslim, EIS Vidhance, segmentation Xiaomi, modèles AI) regle par
+  camxoverridesettings.txt, les configs /vendor/etc/camera et les libs ALTEK /
+  ArcSoft / almalence / Visidon / Vidhance / Xiaomi.
+=> Conclusion : une app tierce ne peut PAS re-implementer ces algos depuis l'APK
+   (ils n'y sont pas) ; elle peut seulement les declencher si le HAL les accepte
+   et si elle obtient les leviers necessaires (vendor tags, session types).
+
+------------------------------------------------------------------------
+4. CORRECTIONS / RAFFINEMENTS APPORTES EN COURS DE ROUTE
+------------------------------------------------------------------------
+1) vendor.camera.remapid n'ajoute rien : role ids 20..180 ignores par le code
+   (ETAPE2) -> ne pas s'en servir pour mapper les cameras.
+2) camera-feature.xml n'est lu par aucun code de l'image (ETAPE3/4) -> vestige.
+3) Pas de framework MIUI ni de FeatureParser : toutes les features viennent du
+   HAL vendor + des vendor tags, pas de ce fichier.
+4) MiuiCamera n'a pas besoin de com.miui.core ni de framework MIUI : elle embarque
+   miuix/folme/com.miui.internal ; seule lib externe = miui.cloud.backup (stub
+   miuicamera-res.apk, 8 classes).
+5) La liste getLibraryNames (78) ne veut pas dire que tout est charge : 11 libs
+   presentes dans /system/lib64, le reste dlopen a la demande (et echoue sans
+   conséquence si non utilise).
+6) zxing.jar (uses-library) est introuvable dans le dump : l'app embarque zxing.
+
+------------------------------------------------------------------------
+5. MATRICE DE FAISABILITE POUR UNE APP RIVALE (sur ce telephone)
+------------------------------------------------------------------------
+Fonction                              | Levier technique                    | Privilège | Faisable ?
+--------------------------------------|-------------------------------------|-----------|-----------
+Lister les 15 devices HAL            | CameraManager.getCameraIdList()     | public    | OUI
+Lire caracteristiques standard        | CameraCharacteristics (clés publiques)| public   | OUI
+Classer les 6 lentilles              | heuristique E1 4.3 (focale/capteur/ FOV/résolution) | public | OUI
+                                      | fallback table IDs fixes (0 wide,1 front,2 tele2x,3 UW,4 macro,5 tele5x) | public | OUI
+Lire role/l logicalType via vendor tags| reflexion Key(String,Class) -> names| hiddenapi whitelist (ou root/priv) | OUI avec privilège ; sinon fallback |
+Ouvrir une camera, preview, photo JPEG| CameraDevice.createCaptureSession + ImageReader | public | OUI (des 15 devices, y compris logiques : leur comportement dépend du HAL) |
+RAW/DNG                               | ImageReader RAW_SENSOR + DngCreator  | public (si capability RAW) | OUI (à tester device par device) |
+Video 4K                              | MediaRecorder/MediaCodec             | public    | OUI (selon sizes HAL)
+Ralenti HFR                           | createConstrainedHighSpeedCaptureSession | public | OUI si RANGE HFR expose
+Zoom basique (digital)                | SCALER_CROP_REGION                   | public    | OUI
+Zoom multi-lentilles (hybride)        | choisir camera selon le ratio (UW<=6x, wide, tele, ultra-tele>=~3.7x) et/ou device SAT | public (re-selection camera) | OUI pour le zoom optique par bascule ; la fusion fine se fait côté HAL |
+Modes speciaux MIUI (SAT fusion, QCFA 108MP, SUPER_NIGHT, VIDEO_HDR, FOVC, MIMOJI...) | SessionConfiguration(sessionType=32769..61456) + vendor tags request/result | privilégié/root + acceptation HAL | A TESTER (le framework ou le HAL peut refuser le sessionType hors app whitelistée) |
+Vendor tags request/result (com.xiaomi.*, org.codeaurora.*) | CaptureRequest.Key / CaptureResult.Key par reflexion | hiddenapi whitelist | OUI avec privilège ; sinon impossible par les noms
+SYSTEM_CAMERA, INJECT_EVENTS, WRITE_SECURE_SETTINGS, DEVICE_POWER, INTERACT_ACROSS_USERS, PACKAGE_USAGE_STATS, START_ACTIVITIES_FROM_BACKGROUND | permissions manifest + privapp xml | signature/privapp + xml | NON en app normale ; OUI en priv-app sur ROM roote (Magisk)
+API cachees camera2.impl.*             | whitelist hiddenapi                | hiddenapi | OUI en priv-app + whitelist
+Services MIUI (gallery, mi_connect, cloud, powerkeeper, scanner, securitycenter, SystemUI, fingerprint) | intents/permissions custom | optionnel | OK avec fallback silencieux si absents/refuses
+Composants/cloud backup (miui.cloud.backup) | stub miuicamera-res.apk           | lib fournie par la ROM | REPRODUCTIBLE : un stub APK equivalent suffit (8 classes)
+Algos photo avancés (super-res Almalence, supernight ArcSoft/Visidon, beauté, bokeh GPU, EIS Vidhance 8K...) | libs vendor + configs /vendor/etc/camera + flags CamX | hors app | NON depuis l'app : dépend du HAL et des flags chargés dans /vendor |
+Reseau/telechargement (stickers, musique TingMall, sous-titres iFlytek, VESDK ByteDance) | HTTP + SDK embarqués/classes | public | OUI mais hors petit scope (API partenaires, licences)
+Backup cloud Xiaomi (i.mi.com)        | endpoint i.mi.com/gallery/public/resource | compte MIUI | optionnel, non critique
+
+------------------------------------------------------------------------
+6. PLAN PROPOSE POUR L'APP RIVALE
+------------------------------------------------------------------------
+Hypothese de travail : app personnelle sur ce tucana (ROM roote, Magisk) ;
+cible 1 = APK normal qui marche partout ; cible 2 = version privilégiée optionnelle
+via module Magisk pour egaler une partie des capacites de MiuiCamera.
+
+Phase 0 - Cadrage (1 page) :
+  - Perimetre MVP : photo + video, 6 lentilles physiques, zoom hybride par
+    bascule, pro mode basique, HDR/RAW si expose.
+  - Hors scope initial : Mimoji, Vlog/VESDK, cloud Xiaomi, backup, Qigsaw.
+  - Choix : Kotlin + camera2 (pas CameraX, qui masque le multi-camera et les
+    controlés pro). minSdk 29 (comme MiuiCamera), targetSdk >= 34 a terme.
+
+Phase 1 - Socle 100 % public (APK normal, sans root) :
+  1. CameraInventory : getCameraIdList() (15), lire LENS_FACING,
+     LENS_INFO_AVAILABLE_FOCAL_LENGTHS, LENS_INFO_AVAILABLE_APERTURES,
+     SENSOR_INFO_PHYSICAL_SIZE, SENSOR_INFO_PIXEL_ARRAY_SIZE,
+     SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, CONTROL_ZOOM_RATIO_RANGE,
+     LENS_INFO_MINIMUM_FOCUS_DISTANCE, LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
+     CONTROL_AF_AVAILABLE_MODES, REQUEST_AVAILABLE_CAPABILITIES,
+     SCALER_STREAM_CONFIGURATION_MAP. Classer via E1 4.3 (FOV, taille capteur,
+     resolution, focus) ; fallback table IDs {0,1,2,3,4,5} -> {wide,front,tele2x,UW,macro,tele5x}.
+  2. Modele UI : selecteur [0.6x UW | 1x MAIN | 2x TELE | 5x TELE | MACRO | FRONT]
+     + zoom numerique dans la plage de la camera active ; bascule automatique
+     aux seuils (UW -> main ~1.x, main -> tele 2x, tele 2x -> tele 5x vers ~3.7x
+     d'apres HybridZoomingSystem d'ETAPE2 ; a re-mesurer sur l'appareil).
+  3. Pipeline preview : CameraDevice -> Session (SurfaceView/Texture + ImageReader
+     JPEG/YUV) ; capture JPEG ; enregistrement video MediaRecorder/MediaCodec.
+  4. Permissions runtime : CAMERA, RECORD_AUDIO, ACCESS_FINE_LOCATION (optionnel),
+     READ/WRITE media via MediaStore ; rien de privilegie.
+  5. Stockage : MediaStore (Pictures/Movies) ; FileProvider pour partage.
+  6. Tests terrain : 27MP main, tele 2x, UW, macro, tele 5x, front ; verifier
+     quel device logique (6..14) accepte une session normale et ce qu'il delivre.
+
+Phase 2 - Fonctions photo avancees en public :
+  - Pro : CONTROL_AE_MODE OFF + SENSOR_SENSITIVITY, SENSOR_EXPOSURE_TIME,
+    CONTROL_AWB_MODE OFF + COLOR_CORRECTION_GAINS, CONTROL_AF_MODE + LENS_FOCUS_DISTANCE,
+    CONTROL_AE_COMPENSATION.
+  - RAW/DNG : ImageReader RAW_SENSOR + DngCreator (si capability RAW).
+  - HDR logiciel : bracketing AE (CONTROL_AE_MODE / AE_EXPOSURE_COMPENSATION) +
+    fusion maison (ou expo simple).
+  - Watermark : overlay Canvas + metadonnees XMP (adobe/xap, ns.xiaomi.com/photos/
+    1.0/camera) dans le JPEG.
+  - Video : resolutions exposees (4K/1080p), 60/120/240 via high-speed si dispo.
+  - Focus peaking / grille / niveaux : UI.
+
+Phase 3 - Version privilégiée optionnelle (module Magisk, device roote) :
+  1. Installer l'APK en priv-app via module Magisk :
+     /data/adb/modules/<id>/system/priv-app/RivalCam/RivalCam.apk + module.prop.
+  2. Ajouter system/etc/permissions/privapp-permissions-rivalcam.xml avec les 18
+     perms copiees de privapp-permissions-miuicamera.xml (mêmes noms, package de
+     votre app) ; + system/etc/sysconfig/rivalcam-hiddenapi.xml :
+     <config><hidden-api-whitelisted-app package="votre.package"/></config>.
+  3. Rebooter, verifier via dumpsys package / logcat que les perms sont bien
+     accordees et que hiddenapi ne bloque plus les constructeurs Key.
+  4. Implémenter VendorTagHelper (reflexion sur CameraCharacteristics$Key,
+     CaptureRequest$Key, CaptureResult$Key ; constructeur (String, Class)) et
+     lire les tags E2 (role.cameraId(s), logical_camera_type, is_qcfa_sensor,
+     TeleOisSupported, superportraitSupported, parallelCameraDevice...).
+     Utiliser les noms exacts de ETAPE2_annexe_vendor_tags.txt.
+  5. Session modes : passer sessionType = MIUI_BACK (32769) / QCFA (32775) /
+     SUPER_NIGHT (32778) / ALGO_UP_SAT (36866) etc. dans
+     SessionConfiguration(int sessionType, List<OutputConfiguration>, Executor,
+     StateCallback) (chemin miui : V28Utils.createCaptureSessionWithSessionConfiguration
+     -> CompatibilityUtils -> CameraDevice.createCaptureSession(SessionConfiguration)).
+     Tester d'abord avec logcat + events HAL ; si le framework refuse le sessionType
+     (IllegalArgumentException) ou si la HAL ignore, documenter et arreter.
+  6. Lire/ecrire les vendor tags request (ex. xiaomi.bokeh.enabled,
+     xiaomi.MacroMode.enabled, CustomTag etc.) via CaptureRequest.Builder.set(key,val)
+     (l'app doit creer les cles par reflexion).
+  7. Optionnel : dupliquer le modele "miui.cloud.backup" en fournissant votre
+     propre stub si vous voulez reutiliser ce code.
+
+Phase 4 - Si vous voulez vraiment les algos HAL (recherche, long) :
+  - Les libs sont deja dans /vendor/lib64 et public.libraries (arcsoft_beautyshot,
+    mibokeh_712, VDClearShot, VDSuperPhotoAPI, almalence...) : on peut tenter un
+    dlopen + JNI a partir de votre APK (chemin public.libraries) mais les interfaces
+    ne sont pas documentees ; il faut reverser les symboles d'export. C'est un
+    projet en soi et souvent verrouille par licences (ArcSoft/Visidon/Almalence) ;
+    hors perimetre d'un simple rival photo.
+  - Plus realiste : declarer les configs /vendor/etc/camera (almalence par lentille,
+    model.dat, LDC) comme reference pour votre propre traitement d'image.
+
+Phase 5 - Validation :
+  - Checklist : 15 IDs lus ; 6 lentilles classees correctes ; bascule UW/main/tele2x/
+    tele5x/macro/front ; photo 27MP ; RAW ; video 4K ; session modes (si Phase 3) ;
+    app stable apres rotation, multi-fenetre, changement de lentille en video,
+    permissions refusees/acceptees.
+  - Mesures : temps d'ouverture, latence de capture, taille JPEG, EXIF/XMP.
+
+------------------------------------------------------------------------
+7. PIEGES ET DECISIONS D'ARCHITECTURE A RETENIR
+------------------------------------------------------------------------
+- getCameraIdList() = 15, pas 6 : ne jamais afficher les 15 icônes ; mapper les
+  roles et garder les 6 standalone (0..5) comme "lentilles".
+- LOGICAL_MULTI_CAMERA absent et getPhysicalCameraIds() vide/inutilisable : ne pas
+  baser la classification dessus ; utiliser les caracteristiques + (si dispo) les
+  vendor tags role/logicalType.
+- Les roles Xiaomi sont des constantes (0,1,20,21,22,23,60..63,100..102,120,180) et
+  NE correspondent pas aux IDs HAL (0..14) : le mapping vient des tags role.
+- Ne pas se fier a vendor.camera.remapid (sans effet) ni a camera-feature.xml.
+- Needs hiddenapi whitelist pour les clés vendor par reflexion (constructeur cache
+  CameraCharacteristics$Key) : sans privilège, fallback heuristique E1.
+- SessionConfiguration(sessionType) : la valeur est un int libre côté API publique,
+  mais le framework (CameraDeviceImpl) et/ou la HAL peut valider/filtrer les types
+  hors plage [0..2] : a tester avant de bâtir des modes dessus.
+- Ne pas dependre des services MIUI (gallery/mi_connect/cloud/powerkeeper/scanner/
+  securitycenter/SystemUI/fingerprint) : permissions custom absentes ou refusees
+  hors ROM MIUI -> toujours un fallback.
+- Permissions runtime modernes (Android 16) : READ_MEDIA_IMAGES/VIDEO, pas
+  WRITE_EXTERNAL_STORAGE pour cibles recentes ; RECORD_AUDIO pour video avec son.
+- Si targetSdk monte : BLUETOOTH -> BLUETOOTH_SCAN/CONNECT, etc. (le manifest de
+  MiuiCamera est resté en SDK 29).
+- Le port ROM utilise des commentaires [port] et des stubs (miuicamera-res.apk) :
+  votre app ne doit pas supposer que ces stubs existent sur une autre ROM.
+- Les endpoints Xiaomi/ByteDance/TingMall/iFlytek sont des services partenaires :
+  ne pas les appeler sans compte/cle (et hors sujet pour une app perso).
+
+------------------------------------------------------------------------
+8. CE QUI RESTE OUVERT (pistes si une ETAPE6 est un jour demandee)
+------------------------------------------------------------------------
+- Tester empiriquement SessionConfiguration(sessionType=32769/32775/32778/36866)
+  sur ce tucana : accepte ? observable dans logcat / HAL ? (necessite une app test
+  privilégiée + Magisk module).
+- Verifier que les devices logiques 6..14 s'ouvrent en mode normal et ce qu'ils
+  delivrent (fusion ou simple relais du main) — non teste jusqu'ici (pas d'app
+  installee, pas de log runtime).
+- Reverser les .so vendor (almalence, arcsoft, visidon, vidhance) : interfaces et
+  parametres (model.dat, LDC tables, configs) — gros chantier.
+- Decompiler le bytecode des classes MiuiCamera liees aux modes (MiCamera2Shot*,
+  CaptureResultParser, AlgoMetaDataTransformer) pour la liste exacte des tags
+  request/result utilises par mode (au-dela de la cartographie deja faite).
+- Comprendre le mapping exact logicalType 1/2/6 -> comportement HAL (dumpsys +
+  logs caméra).
+
+------------------------------------------------------------------------
+9. FICHIERS DE REFERENCE (dans /storage/emulated/0/Download/)
+------------------------------------------------------------------------
+- ETAPE1.txt
+- ETAPE2.txt, ETAPE2_annexe_vendor_tags.txt, ETAPE2_annexe_camera-feature.xml
+- ETAPE3.txt, ETAPE3_annexe_libs_app.txt, ETAPE3_annexe_jni.txt,
+  ETAPE3_annexe_vendor_hal.txt
+- ETAPE4.txt, ETAPE4_annexe_manifest.txt, ETAPE4_annexe_ext_refs.txt,
+  ETAPE4_annexe_urls.txt, ETAPE4_annexe_miui_core.txt, ETAPE4_annexe_app_pkgs.txt
+- (ce document) ETAPE5.txt

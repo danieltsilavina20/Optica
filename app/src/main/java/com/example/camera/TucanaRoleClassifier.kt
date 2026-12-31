@@ -125,12 +125,12 @@ object TucanaRoleClassifier {
             id == "4" || (focal in 1.5f..2.14f && (minFocusDistance >= 10f || activeWidth <= 2000)) -> RoleClassification(
                 shortBadge = "Macro",
                 displayName = "Macro 2MP",
-                tucanaHint = "ov02a10_tucana • 1.94mm AF proche",
+                tucanaHint = "ov02a10_tucana • 1.94mm f/2.4 RAW",
             )
             id == "5" || (focal >= 8.45f && (hasOis || activeWidth in 3000..3600)) -> RoleClassification(
                 shortBadge = "5x",
                 displayName = "Téléobjectif 5x OIS",
-                tucanaHint = "ov08a10_tucana • 8MP OIS 8.74mm",
+                tucanaHint = "ov08a10_tucana • 8MP OIS 8.74mm (~3.8x réel)",
             )
             else -> RoleClassification(
                 shortBadge = "ID $id",
@@ -161,6 +161,29 @@ object TucanaRoleClassifier {
             if (numericId != null && numericId >= 6) return false
         }
         return true
+    }
+
+    /**
+     * Pure-math normalized focus distance [0=far, 1=close] and soft DoF gain [0.85..1.35].
+     * Ignores bogus HAL minFocusDistance reported on UW (ID 3: 66.67) and Macro (ID 4: 50.0).
+     */
+    fun computeFocusDofResponse(
+        focusDiopters: Float?,
+        minFocusDistance: Float,
+        afFocused: Boolean,
+        lensId: String? = null,
+    ): Pair<Float, Float> {
+        val isBogusAfSensor = lensId == "3" || lensId == "4"
+        if (isBogusAfSensor || minFocusDistance <= 0.05f || focusDiopters == null || !focusDiopters.isFinite()) {
+            return 0f to 1.0f
+        }
+        val norm = (focusDiopters / minFocusDistance.coerceAtLeast(1.0f)).coerceIn(0f, 1f)
+        val effectiveGain = if (afFocused) {
+            (0.85f + norm * 0.50f).coerceIn(0.85f, 1.35f)
+        } else {
+            1.0f
+        }
+        return norm to effectiveGain
     }
 
     /**

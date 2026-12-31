@@ -1,4 +1,4 @@
-name: Build Optica System ROM APK, Native Libs & MIO Kitchen Overlay
+name: Build Lightweight Standalone Optica APK
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Build Optica APK (14 ARM64 NEON Libs) & MIO Kitchen Kit
+    name: Build Optica Standalone APK (10 ARM64 NEON Libs)
     runs-on: ubuntu-latest
 
     steps:
@@ -71,8 +71,6 @@ jobs:
           fi
 
           echo "SDK_DIR=$SDK_DIR"
-          echo "NDK dirs:" && ls -la "$SDK_DIR/ndk"
-          echo "CMake dirs:" && ls -la "$SDK_DIR/cmake"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -106,16 +104,6 @@ jobs:
       - name: Run Unit Tests
         run: |
           set -euo pipefail
-          ROBO_VER="16-robolectric-13921718-i7"
-          ROBO_DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$ROBO_VER"
-          ROBO_BASE="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$ROBO_VER/android-all-instrumented-$ROBO_VER"
-          if [ ! -s "$ROBO_DIR/android-all-instrumented-$ROBO_VER.jar" ]; then
-            mkdir -p "$ROBO_DIR"
-            for ext in pom pom.sha512 jar jar.sha512; do
-              curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
-                "$ROBO_BASE.$ext" -o "$ROBO_DIR/android-all-instrumented-$ROBO_VER.$ext" || true
-            done
-          fi
           chmod +x ./gradlew
           if ! ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace; then
             echo "Retrying unit tests once in case of transient Robolectric Maven fetch error..."
@@ -123,96 +111,27 @@ jobs:
             ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
           fi
 
-      - name: Cache Offline 3D Depth AI Model (Depth Anything V2 Small INT8)
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/depth_anything_v2_vits_int8.onnx
-          key: optica-depth-v2-small-int8-v1
-
-      - name: Fetch Offline 3D Depth AI Model if Absent
+      - name: Build Standalone APK (org.lineageos.aperture) & Verify Contents
         run: |
           set -euo pipefail
-          MODEL_PATH="app/src/main/assets/depth_anything_v2_vits_int8.onnx"
-          MODEL_URL="https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx"
-          mkdir -p app/src/main/assets
-          MIN_BYTES=15000000
-          ACTUAL_BYTES=0
-          if [ -f "$MODEL_PATH" ]; then
-            ACTUAL_BYTES=$(wc -c < "$MODEL_PATH" | tr -d ' ')
-          fi
-          if [ "$ACTUAL_BYTES" -lt "$MIN_BYTES" ]; then
-            echo "Downloading 100% offline Depth Anything V2 Small INT8 ONNX (~26 MB)..."
-            curl -fSL --retry 5 --retry-all-errors --retry-delay 3 \
-              "$MODEL_URL" -o "${MODEL_PATH}.tmp"
-            mv "${MODEL_PATH}.tmp" "$MODEL_PATH"
-          fi
-          FINAL_BYTES=$(wc -c < "$MODEL_PATH" | tr -d ' ')
-          if [ "$FINAL_BYTES" -lt "$MIN_BYTES" ]; then
-            echo "ERROR: Depth model download too small ($FINAL_BYTES bytes)" >&2
-            exit 1
-          fi
-          echo "Depth Anything V2 Small INT8 ready: $(du -h "$MODEL_PATH" | cut -f1) ($FINAL_BYTES bytes)"
-
-      - name: Cache Offline AI Super-Resolution Model (Real-ESRGAN general-x4v3)
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/realesr-general-x4v3.onnx
-          key: optica-realesr-general-x4v3-v1
-
-      - name: Fetch Offline AI Super-Resolution Model if Absent
-        run: |
-          set -euo pipefail
-          SR_PATH="app/src/main/assets/realesr-general-x4v3.onnx"
-          SR_URL="https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx"
-          mkdir -p app/src/main/assets
-          MIN_BYTES=3000000
-          ACTUAL_BYTES=0
-          if [ -f "$SR_PATH" ]; then
-            ACTUAL_BYTES=$(wc -c < "$SR_PATH" | tr -d ' ')
-          fi
-          if [ "$ACTUAL_BYTES" -lt "$MIN_BYTES" ]; then
-            echo "Downloading 100% offline Real-ESRGAN general-x4v3 ONNX (~4.9 MB)..."
-            curl -fSL --retry 5 --retry-all-errors --retry-delay 3 \
-              "$SR_URL" -o "${SR_PATH}.tmp"
-            mv "${SR_PATH}.tmp" "$SR_PATH"
-          fi
-          FINAL_BYTES=$(wc -c < "$SR_PATH" | tr -d ' ')
-          if [ "$FINAL_BYTES" -lt "$MIN_BYTES" ]; then
-            echo "ERROR: Super-Resolution model download too small ($FINAL_BYTES bytes)" >&2
-            exit 1
-          fi
-          echo "Real-ESRGAN general-x4v3 ready: $(du -h "$SR_PATH" | cut -f1) ($FINAL_BYTES bytes)"
-
-      - name: Build System ROM APK (org.lineageos.aperture) & Assemble MIO Kitchen Overlay
-        run: |
-          set -euo pipefail
-          SYSTEM_PKG="org.lineageos.aperture"
+          APP_PKG="org.lineageos.aperture"
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           META_PATH="app/build/outputs/apk/debug/output-metadata.json"
+          OUT_APK="dist/Optica-Standalone-Lite.apk"
 
           ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
           test -s "$APK_PATH"
           test -s "$META_PATH"
 
           ACTUAL_PKG=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["applicationId"])' "$META_PATH")
-          if [ "$ACTUAL_PKG" != "$SYSTEM_PKG" ]; then
-            echo "ERROR: Expected system package '$SYSTEM_PKG' in output-metadata.json, got '$ACTUAL_PKG'" >&2
+          if [ "$ACTUAL_PKG" != "$APP_PKG" ]; then
+            echo "ERROR: Expected package '$APP_PKG' in output-metadata.json, got '$ACTUAL_PKG'" >&2
             exit 1
-          fi
-
-          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
-            BADGING_PKG=$("$AAPT2" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
-            if [ "$BADGING_PKG" != "$SYSTEM_PKG" ]; then
-              echo "ERROR: Expected system package '$SYSTEM_PKG' in APK manifest, got '$BADGING_PKG'" >&2
-              exit 1
-            fi
           fi
 
           EXPECTED_LIBS=(
             "liboptica_core.so"
             "liboptica_detail.so"
-            "liboptica_bokeh.so"
             "liboptica_mfsr.so"
             "liboptica_night.so"
             "liboptica_flow.so"
@@ -220,45 +139,23 @@ jobs:
             "liboptica_lut3d.so"
             "liboptica_hdr.so"
             "liboptica_denoise.so"
-            "liboptica_matte.so"
-            "liboptica_psf.so"
             "liboptica_hd.so"
-            "liboptica_tracker.so"
           )
 
-          STAGE_DIR="dist/Optica-MIO-Kitchen-Overlay"
-          LIB_OUT="$STAGE_DIR/system_ext/priv-app/OpticaCamera/lib/arm64"
-          rm -rf "$STAGE_DIR" dist/Optica-MIO-Kitchen-Overlay.zip
-          mkdir -p "$LIB_OUT"
-
-          # Copy XML metadata, Ubuntu GUI injector, fs_config, file_contexts and guide
-          cp -r app/system_ext_overlay/* "$STAGE_DIR/"
-          cp app/README_SYSTEM_ROM.md "$STAGE_DIR/README_SYSTEM_ROM.md"
-          rm -f "$STAGE_DIR/system_ext/priv-app/OpticaCamera/README_PLACE_APK_HERE.txt"
-          chmod 0755 "$STAGE_DIR/optica_injector.py" \
-            "$STAGE_DIR/Lancer_Optica_Injector.sh" \
-            "$STAGE_DIR/Optica-Injector.desktop"
-
-          # Copy System ROM APK as OpticaCamera.apk
-          cp "$APK_PATH" "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
-
-          # Extract and verify all 10 ARM64 native libraries + tucana profiles from System ROM APK
           TMP_UNZIP="$(mktemp -d)"
           trap 'rm -rf "$TMP_UNZIP"' EXIT
-          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" "assets/realesr-general-x4v3.onnx" -d "$TMP_UNZIP"
-
+          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" -d "$TMP_UNZIP"
           test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
-          test -s "$TMP_UNZIP/assets/depth_anything_v2_vits_int8.onnx"
-          test -s "$TMP_UNZIP/assets/realesr-general-x4v3.onnx"
 
           MISSING=0
           {
-            echo "## Optica Halcyon 2.0 — Build Summary"
+            echo "## Optica Standalone Lite — Build Summary"
             echo ""
-            echo "- **Package système (ZIP MIO Kitchen)** : \`$SYSTEM_PKG\` (\`SYSTEM_CAMERA\`) — $(du -h "$APK_PATH" | cut -f1)"
-            echo "- **Sortie médias** : \`DCIM/OPTICA\`"
+            echo "- **Package** : \`$APP_PKG\`"
+            echo "- **Taille APK** : $(du -h "$APK_PATH" | cut -f1)"
+            echo "- **Modèles IA embarqués** : Aucun (0 Mo)"
             echo ""
-            echo "### Bibliothèques natives C++20/ARM64 NEON vérifiées (ZIP Système)"
+            echo "### Bibliothèques natives C++20/ARM64 NEON vérifiées (10)"
             echo ""
             echo "| Bibliothèque | Taille |"
             echo "|---|---|"
@@ -267,122 +164,25 @@ jobs:
           for lib in "${EXPECTED_LIBS[@]}"; do
             SRC_SO="$TMP_UNZIP/lib/arm64-v8a/$lib"
             if [ ! -s "$SRC_SO" ]; then
-              echo "ERROR: Missing native library inside system APK: lib/arm64-v8a/$lib" >&2
+              echo "ERROR: Missing native library inside APK: lib/arm64-v8a/$lib" >&2
               MISSING=1
             else
-              cp "$SRC_SO" "$LIB_OUT/$lib"
-              chmod 0644 "$LIB_OUT/$lib"
-              echo "| \`$lib\` | $(du -h "$LIB_OUT/$lib" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| \`$lib\` | $(du -h "$SRC_SO" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
 
           if [ "$MISSING" -ne 0 ]; then
-            echo "Available .so files in system APK:" >&2
-            ls -la "$TMP_UNZIP/lib/arm64-v8a" || true
-            exit 1
-          fi
-
-          chmod 0644 "$STAGE_DIR/system_ext/priv-app/OpticaCamera/OpticaCamera.apk"
-          (cd dist && zip -qry Optica-MIO-Kitchen-Overlay.zip Optica-MIO-Kitchen-Overlay)
-
-      - name: Build Standalone Dev APK (org.lineageos.aperture.dev) & Verify Contents
-        run: |
-          set -euo pipefail
-          DEV_PKG="org.lineageos.aperture.dev"
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          META_PATH="app/build/outputs/apk/debug/output-metadata.json"
-          DEV_OUT="dist/Optica-Standalone-Dev.apk"
-
-          ./gradlew assembleDebug -PopticaApplicationId="$DEV_PKG" --no-daemon --no-configuration-cache --stacktrace
-          test -s "$APK_PATH"
-          test -s "$META_PATH"
-
-          ACTUAL_PKG=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["applicationId"])' "$META_PATH")
-          if [ "$ACTUAL_PKG" != "$DEV_PKG" ]; then
-            echo "ERROR: Expected dev package '$DEV_PKG' in output-metadata.json, got '$ACTUAL_PKG'" >&2
-            exit 1
-          fi
-
-          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
-            BADGING_PKG=$("$AAPT2" dump badging "$APK_PATH" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
-            if [ "$BADGING_PKG" != "$DEV_PKG" ]; then
-              echo "ERROR: Expected dev package '$DEV_PKG' in APK manifest, got '$BADGING_PKG'" >&2
-              exit 1
-            fi
-          fi
-
-          EXPECTED_LIBS=(
-            "liboptica_core.so"
-            "liboptica_detail.so"
-            "liboptica_bokeh.so"
-            "liboptica_mfsr.so"
-            "liboptica_night.so"
-            "liboptica_flow.so"
-            "liboptica_isp.so"
-            "liboptica_lut3d.so"
-            "liboptica_hdr.so"
-            "liboptica_denoise.so"
-            "liboptica_matte.so"
-            "liboptica_psf.so"
-            "liboptica_hd.so"
-            "liboptica_tracker.so"
-          )
-
-          TMP_UNZIP="$(mktemp -d)"
-          trap 'rm -rf "$TMP_UNZIP"' EXIT
-          unzip -q "$APK_PATH" "lib/arm64-v8a/*.so" "assets/optica_tucana_profiles.json" "assets/depth_anything_v2_vits_int8.onnx" "assets/realesr-general-x4v3.onnx" -d "$TMP_UNZIP"
-          test -s "$TMP_UNZIP/assets/optica_tucana_profiles.json"
-          test -s "$TMP_UNZIP/assets/depth_anything_v2_vits_int8.onnx"
-          test -s "$TMP_UNZIP/assets/realesr-general-x4v3.onnx"
-
-          MISSING=0
-          for lib in "${EXPECTED_LIBS[@]}"; do
-            if [ ! -s "$TMP_UNZIP/lib/arm64-v8a/$lib" ]; then
-              echo "ERROR: Missing native library inside dev APK: lib/arm64-v8a/$lib" >&2
-              MISSING=1
-            fi
-          done
-
-          if [ "$MISSING" -ne 0 ]; then
-            echo "Available .so files in dev APK:" >&2
+            echo "Available .so files in APK:" >&2
             ls -la "$TMP_UNZIP/lib/arm64-v8a" || true
             exit 1
           fi
 
           mkdir -p dist
-          cp "$APK_PATH" "$DEV_OUT"
+          cp "$APK_PATH" "$OUT_APK"
 
-          {
-            echo ""
-            echo "### Artefacts publiés"
-            echo "- **Optica-MIO-Kitchen-Overlay** (\`org.lineageos.aperture\`) : ZIP complet pour injection ROM avec **l'injecteur graphique Ubuntu** (\`Lancer_Optica_Injector.sh\` / \`Optica-Injector.desktop\`), \`OpticaCamera.apk\`, les 10 \`.so\`, les XML, \`fs_config_optica.txt\`, \`file_contexts_optica.txt\` et \`README_SYSTEM_ROM.md\`"
-            echo "- **Optica-Standalone-APK** (\`$DEV_PKG\`) : \`Optica-Standalone-Dev.apk\` ($(du -h "$DEV_OUT" | cut -f1)) — build de test complet avec les 10 \`.so\` et les profils \`tucana\`"
-            echo "- **Optica-Guide-Reproduction-PDF** : \`OPTICA_GUIDE_REPRODUCTION.pdf\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Generate Reproduction Guide PDF
-        run: |
-          python3 scripts/generate_guide_pdf.py
-          test -s docs/OPTICA_GUIDE_REPRODUCTION.pdf
-
-      - name: Upload MIO Kitchen System ROM Overlay
+      - name: Upload Standalone Lite APK
         uses: actions/upload-artifact@v4
         with:
-          name: Optica-MIO-Kitchen-Overlay
-          path: dist/Optica-MIO-Kitchen-Overlay.zip
-          if-no-files-found: error
-
-      - name: Upload Standalone APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Optica-Standalone-APK
-          path: dist/Optica-Standalone-Dev.apk
-          if-no-files-found: error
-
-      - name: Upload Reproduction Guide PDF
-        uses: actions/upload-artifact@v4
-        with:
-          name: Optica-Guide-Reproduction-PDF
-          path: docs/OPTICA_GUIDE_REPRODUCTION.pdf
+          name: Optica-Standalone-Lite-APK
+          path: dist/Optica-Standalone-Lite.apk
           if-no-files-found: error

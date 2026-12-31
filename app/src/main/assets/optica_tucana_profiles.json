@@ -4,11 +4,13 @@
   "soc": "Qualcomm Snapdragon 730G (SM7150-AB / Adreno 618)",
   "outputFolder": "DCIM/OPTICA",
   "systemPackage": "org.lineageos.aperture",
-  "version": "2.0-halcyon",
+  "version": "2.1-lite",
   "sensors": {
     "0": {
       "label": "Wide 108MP (Samsung S5KHMX)",
-      "focalEquivMm": 25,
+      "focalEquivMm": 24,
+      "hasOis": true,
+      "supportsRaw": true,
       "shadowLift": 0.14,
       "highlightRecover": 0.18,
       "denoiseLuma": 0.30,
@@ -21,6 +23,8 @@
     "1": {
       "label": "Front 32MP (Samsung S5KGD1)",
       "focalEquivMm": 24,
+      "hasOis": false,
+      "supportsRaw": true,
       "shadowLift": 0.16,
       "highlightRecover": 0.16,
       "denoiseLuma": 0.38,
@@ -33,6 +37,8 @@
     "2": {
       "label": "Tele 2x 12MP (Samsung S5K2L7)",
       "focalEquivMm": 50,
+      "hasOis": false,
+      "supportsRaw": false,
       "shadowLift": 0.13,
       "highlightRecover": 0.16,
       "denoiseLuma": 0.32,
@@ -45,6 +51,9 @@
     "3": {
       "label": "UltraWide 20MP (Sony IMX350)",
       "focalEquivMm": 16,
+      "hasOis": false,
+      "supportsRaw": true,
+      "supportsHfr": true,
       "shadowLift": 0.15,
       "highlightRecover": 0.19,
       "denoiseLuma": 0.36,
@@ -55,8 +64,10 @@
       "bokehGain": 0.80
     },
     "4": {
-      "label": "Macro 2MP (GC02M1)",
+      "label": "Macro 2MP (OmniVision OV02A10)",
       "focalEquivMm": 28,
+      "hasOis": false,
+      "supportsRaw": true,
       "shadowLift": 0.18,
       "highlightRecover": 0.14,
       "denoiseLuma": 0.42,
@@ -67,8 +78,11 @@
       "bokehGain": 1.05
     },
     "5": {
-      "label": "Tele 5x 5MP OIS (OV08A10)",
-      "focalEquivMm": 94,
+      "label": "Tele 5x 8MP OIS (OmniVision OV08A10, ~3.8x réel)",
+      "focalEquivMm": 92,
+      "opticalZoomRatio": 3.80,
+      "hasOis": true,
+      "supportsRaw": false,
       "shadowLift": 0.14,
       "highlightRecover": 0.17,
       "denoiseLuma": 0.38,
@@ -88,7 +102,6 @@
       "com.xiaomi",
       "xiaomi.ai",
       "xiaomi.smoothTransition",
-      "xiaomi.bokeh",
       "xiaomi.hdr",
       "xiaomi.supernight"
     ]

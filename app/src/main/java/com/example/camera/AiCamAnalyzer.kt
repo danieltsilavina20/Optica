@@ -5,23 +5,7 @@ import com.example.camera.model.AiCamDetectionState
 import com.example.camera.model.AiCamScene
 import com.example.camera.model.AiCamStrategy
 import com.example.camera.model.SubjectBoxNorm
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.Face
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceDetector
-import com.google.mlkit.vision.face.FaceDetectorOptions
-import com.google.mlkit.vision.face.FaceLandmark
-import com.google.mlkit.vision.label.ImageLabeler
-import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import com.google.mlkit.vision.segmentation.Segmentation
-import com.google.mlkit.vision.segmentation.SegmentationMask
-import com.google.mlkit.vision.segmentation.Segmenter
-import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 data class AiScenePixelMetrics(
@@ -36,74 +20,17 @@ data class AiScenePixelMetrics(
 )
 
 /**
- * 100% Offline Pro-Grade AI Cam Scene Analyzer.
+ * Zero-MB Offline Scene Analyzer (no bundled ML models, no ML Kit / ONNX / MediaPipe).
  *
- * Combines bundled ML Kit Selfie Segmentation + Face/Eye Detection + Image Labeling
- * with real-time Camera2 AE/AF telemetry (ISO, exposure time, focus distance, active lens)
- * and temporal hysteresis to select the optimal computational photography pipeline.
- *
- * Human presence (via FaceDetector OR SelfieSegmenter silhouette) always takes strict
- * priority over noisy generic labels, classifying cleanly into pure photographic scenes
- * without pet/animal guesswork.
+ * Uses fast pixel/color/edge metrics (C++ NEON when loaded, Kotlin fallback otherwise)
+ * combined with real-time Camera2 AE/AF telemetry (ISO, exposure time, focus distance,
+ * active lens, and hardware STATISTICS_FACES count) plus temporal hysteresis.
  */
 class AiCamAnalyzer {
-
-    @Volatile private var labelerInstance: ImageLabeler? = null
-    @Volatile private var faceDetectorInstance: FaceDetector? = null
-    @Volatile private var segmenterInstance: Segmenter? = null
-
-    @Volatile private var labelerDisabled: Boolean = false
-    @Volatile private var faceDisabled: Boolean = false
-    @Volatile private var segDisabled: Boolean = false
 
     private var currentStable = AiCamDetectionState()
     private var candidateScene: AiCamScene? = null
     private var candidateStreak: Int = 0
-
-    private fun getLabeler(): ImageLabeler? {
-        if (labelerDisabled) return null
-        labelerInstance?.let { return it }
-        return try {
-            val options = ImageLabelerOptions.Builder()
-                .setConfidenceThreshold(0.45f)
-                .build()
-            ImageLabeling.getClient(options).also { labelerInstance = it }
-        } catch (_: Throwable) {
-            labelerDisabled = true
-            null
-        }
-    }
-
-    private fun getFaceDetector(): FaceDetector? {
-        if (faceDisabled) return null
-        faceDetectorInstance?.let { return it }
-        return try {
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setMinFaceSize(0.05f)
-                .build()
-            FaceDetection.getClient(options).also { faceDetectorInstance = it }
-        } catch (_: Throwable) {
-            faceDisabled = true
-            null
-        }
-    }
-
-    private fun getSegmenter(): Segmenter? {
-        if (segDisabled) return null
-        segmenterInstance?.let { return it }
-        return try {
-            val options = SelfieSegmenterOptions.Builder()
-                .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
-                .enableRawSizeMask()
-                .build()
-            Segmentation.getClient(options).also { segmenterInstance = it }
-        } catch (_: Throwable) {
-            segDisabled = true
-            null
-        }
-    }
 
     suspend fun analyzeFrame(
         bitmap: Bitmap,
@@ -112,89 +39,22 @@ class AiCamAnalyzer {
         focusDiopters: Float?,
         minFocusDistance: Float,
         activeLensId: String?,
+        hardwareFaceCount: Int = 0,
+        hardwareEyeFocusNorm: Pair<Float, Float>? = null,
     ): AiCamDetectionState {
         if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return currentStable
         val raw = try {
-            // Fast pixel metrics first (no ML Kit overhead)
             val metrics = try {
                 computePixelMetrics(bitmap)
             } catch (_: Throwable) {
                 null
             }
-
-            // Build InputImage only if at least one ML Kit client is active
-            val hasAnyMl = !faceDisabled || !segDisabled || !labelerDisabled
-            val image = if (hasAnyMl) {
-                try {
-                    InputImage.fromBitmap(bitmap, 0)
-                } catch (_: Throwable) {
-                    null
-                }
-            } else {
-                null
-            }
-
-            // Execute sequentially so ML Kit / TFLite never races on the same Bitmap or spikes native RAM on 730G
-            val faces = if (image != null) {
-                val client = getFaceDetector()
-                if (client != null) {
-                    try {
-                        awaitFaces(client, image)
-                    } catch (_: Throwable) {
-                        faceDisabled = true
-                        emptyList()
-                    }
-                } else {
-                    emptyList()
-                }
-            } else {
-                emptyList()
-            }
-
-            val segMask = if (image != null && faces.isEmpty()) {
-                val client = getSegmenter()
-                if (client != null) {
-                    try {
-                        awaitSegmentation(client, image)
-                    } catch (_: Throwable) {
-                        segDisabled = true
-                        null
-                    }
-                } else {
-                    null
-                }
-            } else {
-                null
-            }
-
-            val labels = if (image != null && faces.isEmpty()) {
-                val client = getLabeler()
-                if (client != null) {
-                    try {
-                        awaitLabels(client, image)
-                    } catch (_: Throwable) {
-                        labelerDisabled = true
-                        emptyList()
-                    }
-                } else {
-                    emptyList()
-                }
-            } else {
-                emptyList()
-            }
-
-            val (hasSilhouette, silhouetteConf) = try {
-                segMask?.let { validateHumanSilhouette(it) } ?: (false to 0f)
-            } catch (_: Throwable) {
-                false to 0f
-            }
-            val eyeNorm = extractEyeFocusNorm(faces, bitmap.width, bitmap.height)
             classifyDetection(
-                labels = labels,
-                faceCount = faces.size,
-                eyeFocusNorm = eyeNorm,
-                hasHumanSilhouette = hasSilhouette,
-                silhouetteConfidence = silhouetteConf,
+                labels = emptyList(),
+                faceCount = hardwareFaceCount,
+                eyeFocusNorm = hardwareEyeFocusNorm,
+                hasHumanSilhouette = false,
+                silhouetteConfidence = 0f,
                 iso = iso,
                 exposureTimeNs = exposureTimeNs,
                 focusDiopters = focusDiopters,
@@ -209,33 +69,11 @@ class AiCamAnalyzer {
     }
 
     /**
-     * Lightweight ML Kit multi-face fallback returning ALL detected faces (no count cap)
-     * in normalized upright coordinates [0..1] when hardware STATISTICS_FACES is unavailable.
+     * Retained as a zero-overhead no-op: face boxes come exclusively from Camera2 HAL
+     * `CaptureResult.STATISTICS_FACES` without bundling ML Kit.
      */
-    suspend fun detectAllFaceBoxes(bitmap: Bitmap): List<SubjectBoxNorm> {
-        if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return emptyList()
-        val detector = getFaceDetector() ?: return emptyList()
-        return try {
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val faces = awaitFaces(detector, image)
-            val w = bitmap.width.toFloat().coerceAtLeast(1f)
-            val h = bitmap.height.toFloat().coerceAtLeast(1f)
-            faces.mapNotNull { face ->
-                val b = face.boundingBox
-                val l = (b.left / w).coerceIn(0f, 1f)
-                val t = (b.top / h).coerceIn(0f, 1f)
-                val r = (b.right / w).coerceIn(0f, 1f)
-                val bot = (b.bottom / h).coerceIn(0f, 1f)
-                if (r - l >= 0.025f && bot - t >= 0.025f) {
-                    SubjectBoxNorm(left = l, top = t, right = r, bottom = bot, isFace = true)
-                } else {
-                    null
-                }
-            }
-        } catch (_: Throwable) {
-            emptyList()
-        }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun detectAllFaceBoxes(bitmap: Bitmap): List<SubjectBoxNorm> = emptyList()
 
     private fun computePixelMetrics(bitmap: Bitmap): AiScenePixelMetrics {
         if (OpticaNativeEngine.isDetailLoaded) {
@@ -301,88 +139,7 @@ class AiCamAnalyzer {
     }
 
     fun close() {
-        runCatching { labelerInstance?.close() }
-        runCatching { faceDetectorInstance?.close() }
-        runCatching { segmenterInstance?.close() }
-        labelerInstance = null
-        faceDetectorInstance = null
-        segmenterInstance = null
         reset()
-    }
-
-    private suspend fun awaitLabels(client: ImageLabeler, image: InputImage): List<Pair<String, Float>> =
-        suspendCancellableCoroutine { cont ->
-            client.process(image)
-                .addOnSuccessListener { list ->
-                    if (cont.isActive) {
-                        cont.resume(list.map { it.text to it.confidence })
-                    }
-                }
-                .addOnFailureListener { ex ->
-                    if (cont.isActive) cont.resumeWithException(ex)
-                }
-        }
-
-    private suspend fun awaitFaces(client: FaceDetector, image: InputImage): List<Face> =
-        suspendCancellableCoroutine { cont ->
-            client.process(image)
-                .addOnSuccessListener { faces ->
-                    if (cont.isActive) cont.resume(faces)
-                }
-                .addOnFailureListener { ex ->
-                    if (cont.isActive) cont.resumeWithException(ex)
-                }
-        }
-
-    private suspend fun awaitSegmentation(client: Segmenter, image: InputImage): SegmentationMask =
-        suspendCancellableCoroutine { cont ->
-            client.process(image)
-                .addOnSuccessListener { mask ->
-                    if (cont.isActive) cont.resume(mask)
-                }
-                .addOnFailureListener { ex ->
-                    if (cont.isActive) cont.resumeWithException(ex)
-                }
-        }
-
-    private fun validateHumanSilhouette(mask: SegmentationMask): Pair<Boolean, Float> {
-        val buf = mask.buffer
-        buf.rewind()
-        val n = (mask.width * mask.height).coerceAtLeast(1)
-        var fgHits = 0
-        var strongCore = 0
-        for (i in 0 until n) {
-            val v = if (buf.hasRemaining()) buf.float else 0f
-            if (v >= 0.54f) fgHits++
-            if (v >= 0.86f) strongCore++
-        }
-        val coverage = fgHits.toFloat() / n
-        val core = strongCore.toFloat() / n
-        val purity = strongCore.toFloat() / fgHits.coerceAtLeast(1)
-        val valid = coverage in 0.05f..0.85f && core >= 0.03f && purity >= 0.38f
-        val conf = if (valid) (0.74f + purity * 0.22f).coerceIn(0.75f, 0.96f) else 0f
-        return valid to conf
-    }
-
-    private fun extractEyeFocusNorm(
-        faces: List<Face>,
-        imgW: Int,
-        imgH: Int,
-    ): Pair<Float, Float>? {
-        val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
-        val leftEye = primary.getLandmark(FaceLandmark.LEFT_EYE)?.position
-        val rightEye = primary.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        val (fx, fy) = when {
-            leftEye != null && rightEye != null -> ((leftEye.x + rightEye.x) * 0.5f) to ((leftEye.y + rightEye.y) * 0.5f)
-            leftEye != null -> leftEye.x to leftEye.y
-            rightEye != null -> rightEye.x to rightEye.y
-            else -> {
-                val b = primary.boundingBox
-                b.exactCenterX() to (b.top + b.height() * 0.36f)
-            }
-        }
-        return (fx / imgW.coerceAtLeast(1)).coerceIn(0.08f, 0.92f) to
-            (fy / imgH.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
     }
 
     companion object {
@@ -536,11 +293,11 @@ class AiCamAnalyzer {
         }
 
         /**
-         * Pure deterministic classifier combining offline ML Kit outputs, pixel scene telemetry,
-         * and Camera2 AE/AF hardware telemetry.
+         * Pure deterministic classifier combining pixel scene telemetry and Camera2 AE/AF hardware telemetry.
+         * Optional `labels` parameter is preserved for deterministic unit testing.
          */
         fun classifyDetection(
-            labels: List<Pair<String, Float>>,
+            labels: List<Pair<String, Float>> = emptyList(),
             faceCount: Int,
             eyeFocusNorm: Pair<Float, Float>?,
             hasHumanSilhouette: Boolean = false,
@@ -576,7 +333,9 @@ class AiCamAnalyzer {
             val pixelDarkBoost = pixelMetrics != null && pixelMetrics.lowLightScore >= 0.62f && isoVal >= 750
             val isLowLight = (isoVal >= 1000 && expMs >= 33L) || isoVal >= 1650 || nightLabelConf >= 0.58f || pixelDarkBoost
             val isExtremeNight = (isoVal >= 2200 && expMs >= 50L) || nightLabelConf >= 0.72f
-            val isCloseFocus = minFocusDistance >= 3.5f && focusDiopters != null && focusDiopters >= 3.2f
+            // ETAPE1..5 truth: minFocusDistance is bogus on UW (ID 3: 66.67) and Macro (ID 4: 50.0)
+            val hasReliableAfFocus = activeLensId != "3" && activeLensId != "4"
+            val isCloseFocus = hasReliableAfFocus && minFocusDistance >= 3.5f && focusDiopters != null && focusDiopters >= 3.2f
             val isCloseMacro = activeLensId == "4" || isCloseFocus
             val hasHumanPresence = faceCount > 0 || hasHumanSilhouette || personConf >= 0.65f
 
@@ -585,7 +344,7 @@ class AiCamAnalyzer {
                 (sunsetConf >= 0.30f || landscapeConf >= 0.45f || pixelMetrics.warmSunsetScore >= 0.60f)
             val pixelDocumentDetected = pixelMetrics != null &&
                 pixelMetrics.highContrastTextScore >= 0.52f &&
-                (focusDiopters == null || focusDiopters >= 1.1f || isCloseFocus) &&
+                (focusDiopters == null || !hasReliableAfFocus || focusDiopters >= 1.1f || isCloseFocus) &&
                 (documentConf >= 0.30f || pixelMetrics.highContrastTextScore >= 0.66f)
             val pixelLandscapeDetected = pixelMetrics != null &&
                 ((pixelMetrics.skyBlueRatio >= 0.24f || pixelMetrics.greenFoliageRatio >= 0.28f) && landscapeConf >= 0.35f ||

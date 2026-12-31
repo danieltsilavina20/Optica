@@ -1,0 +1,274 @@
+ETAPE 4 — MiuiCamera (tucana) : composants Android, dependances, paquets externes et reseau
+Source : dump EROFS /data/local/UnpackerSystem/erofs (lecture seule) + dexdump sur /data/local/tmp
+Date : 2026-12-31
+Annexes : ETAPE4_annexe_manifest.txt, ETAPE4_annexe_ext_refs.txt, ETAPE4_annexe_urls.txt,
+          ETAPE4_annexe_miui_core.txt, ETAPE4_annexe_app_pkgs.txt
+
+------------------------------------------------------------------------
+1. MANIFESTE DE MiuiCamera (package com.android.camera)
+------------------------------------------------------------------------
+- package="com.android.camera", original-package identique.
+- versionName="4.3", versionCode="11" (ordre des chaines du pool ; UNVERIFIED pour le
+  couplage exact attribut/valeur, mais 4.3 est bien la version lue).
+- compileSdk / minSdk / targetSdk : 29 (une seule valeur "29" dans uses-sdk).
+- application : com.android.camera.CameraAppImpl
+  backupAgent : com.android.camera.backup.CameraBackupAgent
+  appComponentFactory : androidx.core.app.CoreComponentFactory
+  meta-data : required_permissions (android.max_aspect=2.3), aia-compat-api-min-version.
+- uses-library : zxing.jar, cloud-common.jar (et probablement org.apache.http.legacy,
+  chaine accolee au bloc qigsaw) ; zxing.jar est INTROUVABLE dans le dump (aucun fichier
+  ni declaration de library) -> l'app embarque sa propre copie de com.google.zxing (261
+  classes), la ligne uses-library zxing.jar est un vestige.
+- cloud-common.jar est fourni par /system/framework/miuicamera-res.apk (voir 3.2).
+
+Permissions demandees (30 android.* + ~14 custom/vendor) :
+  android.* : CAMERA, RECORD_AUDIO, ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION,
+    INTERACT_ACROSS_USERS_FULL, WAKE_LOCK, WRITE_EXTERNAL_STORAGE, WRITE_MEDIA_STORAGE,
+    MODIFY_AUDIO_SETTINGS, WRITE_SECURE_SETTINGS, PACKAGE_USAGE_STATS, FOREGROUND_SERVICE,
+    INTERACT_ACROSS_USERS, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_STATE,
+    INTERNET, VIBRATE, WRITE_SETTINGS, DEVICE_POWER, RECEIVE_BOOT_COMPLETED,
+    CONTROL_DISPLAY_BRIGHTNESS, LOG_COMPAT_CHANGE, READ_COMPAT_CHANGE_CONFIG, BLUETOOTH,
+    BLUETOOTH_ADMIN, CHANGE_NETWORK_STATE, INJECT_EVENTS,
+    START_ACTIVITIES_FROM_BACKGROUND, SYSTEM_CAMERA.
+  custom/vendor : com.android.settings.permission.CLOUD_SETTINGS_PROVIDER,
+    com.fingerprints.service.ACCESS_FINGERPRINT_MANAGER, com.miui.gallery.permission.BIND_SERVICE,
+    com.android.SystemUI.permission.TIGGER_TOGGLE, com.xiaomi.permission.CLOUD_MANAGER,
+    com.xiaomi.scanner.receiver.RECEIVER, com.miui.powerkeeper.permission.KILL_CAMERA,
+    com.miui.securitycenter.permission.PERM_USE_INFO, mediatek.permission.ACCESS_APU_SYS,
+    miui.permission.BUGREPORT, miui.permission.DUMP_CACHED_LOG,
+    com.xiaomi.mi_connect_service.permission.RECEIVE_ENDPOINT, com.xiaomi.camera.AUX_CONTROL ;
+    permissions propres declarees : com.android.camera.permission.RESET_PREF, SPLASH,
+    CAMERA_STATUS.
+- uses-feature : android.hardware.camera, android.hardware.camera.autofocus.
+
+Composants declares (extrait du manifeste) :
+  Activities / alias :
+    com.android.camera.Camera (MAIN/LAUNCHER, IMAGE_CAPTURE, STILL_IMAGE_CAMERA_SECURE,
+      IMAGE_CAPTURE_SECURE, com.android.camera.action.IDPHOTO, com.xiaomi.camera.action.VIDEO_CAST)
+    alias com.android.camera.VideoCamera (VIDEO_CAPTURE, VIDEO_CAMERA)
+    alias com.android.camera.VoiceCamera (VOICE_COMMAND)
+    alias com.android.camera.AssistantCamera (STILL_IMAGE_CAMERA)
+    CameraPreferenceActivity (miui.intent.action.APP_SETTINGS, android.intent.action.SEARCH)
+    WatermarkActivity, SmartGuideSettingActivity, SoundSettingActivity,
+    ProfessionalDisplayActivity, VideoDenoiseActivity, PhotoAssistanceTipsActivity,
+    customization.CustomizationActivity, customization.ActivityCustomSound,
+    customization.CustomTintActivity, ModeEditorActivity, MoreModeActivity,
+    fragment.music.LiveMusicActivity, WebViewActivity,
+    videocast.AuthoriseActivity, videocast.WaitingActivity
+  Services :
+    snap.SnapService ; statistic.SettingUploadJobService (BIND_JOB_SERVICE) ;
+    backup.CameraSettingsBackupService (miui.action.CLOUD_BACKUP_SETTINGS / CLOUD_RESTORE_SETTINGS) ;
+    LocalParallelService ; com.xiaomi.camera.rcs.service.RemoteControlService
+    (com.xiaomi.camera.REMOTE_CONTROL_SERVICE_BIND, process ":remote") ;
+    videocast.VideoCastService ; videocast.VideoCastTileService (BIND_QUICK_SETTINGS_TILE,
+    android.service.quicksettings.action.QS_TILE) ;
+    qigsaw SplitInstallService (com.iqiyi.android.play.core.splitinstall.BIND_SPLIT_INSTALL_SERVICE),
+    SplitCleanService, SplitUpdateService
+  Receivers :
+    snap.SnapKeyReceiver (miui.intent.action.CAMERA_KEY_BUTTON) ;
+    CameraButtonIntentReceiver (android.intent.action.CAMERA_BUTTON) ;
+    PreloadReceiver (BOOT_COMPLETED, miui.intent.action.POPUP_UPDOWN_FAILED) ;
+    storage.PriorityStorageBroadcastReceiver (miui.intent.action.PRIORITY_STORAGE, extras) ;
+    preferences.ResetPreferenceBroadcastReceiver (miui.intent.action.RESET_CAMERA_PREF)
+  Providers / authorities :
+    settings.CameraSettingsSearchProvider (miui.intent.action.SETTINGS_SEARCH_PROVIDER) ;
+    provider.SplashProvider (com.android.camera.splashProvider) ;
+    external.mivi.MiviInfoContentProvider (com.android.camera.miviInfoProvider) ;
+    androidx.core.content.FileProvider (com.android.camera.fileProvider) ;
+    com.xiaomi.camera.parallelservice.provider.ParallelProcessProvider
+
+------------------------------------------------------------------------
+2. PERMISSIONS PRIVILEGIEES ACCORDEES PAR LA ROM
+------------------------------------------------------------------------
+/system/system/etc/permissions/privapp-permissions-miuicamera.xml : 18 permissions
+pour com.android.camera (dont SYSTEM_CAMERA, INJECT_EVENTS, WRITE_SECURE_SETTINGS,
+DEVICE_POWER, CONTROL_DISPLAY_BRIGHTNESS, INTERACT_ACROSS_USERS(_FULL),
+START_ACTIVITIES_FROM_BACKGROUND, PACKAGE_USAGE_STATS, WRITE_MEDIA_STORAGE,
+LOG_COMPAT_CHANGE, READ_COMPAT_CHANGE_CONFIG, MODIFY_AUDIO_SETTINGS,
+CHANGE_WIFI_STATE, CHANGE_NETWORK_STATE, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE,
+WRITE_SETTINGS).
+- Toutes les permissions "privileged-only" demandees par le manifeste sont couvertes.
+- hiddenapi : /system/system/etc/sysconfig/miuicamera-hiddenapi.xml declare
+  <hidden-api-whitelisted-app package="com.android.camera"/> -> l'app a le droit
+  d'utiliser les API cachees (commentaire du port : "usa API ocultas (como en MIUI)").
+- Ce que ca implique pour une app rivale : sans etre signee plateforme / installee en
+  priv-app + whitelist, l'app ne pourra pas obtenir SYSTEM_CAMERA, INJECT_EVENTS,
+  WRITE_SECURE_SETTINGS, INTERACT_ACROSS_USERS(_FULL), PACKAGE_USAGE_STATS,
+  START_ACTIVITIES_FROM_BACKGROUND, DEVICE_POWER, CONTROL_DISPLAY_BRIGHTNESS ni les
+  API cachees camera2.impl -> il faudra remplacer ces leviers par des API publiques
+  (CameraX / camera2 public, MediaStore, etc.).
+
+------------------------------------------------------------------------
+3. PAQUETS EXTERNES UTILISES ET LIBRAIRIES
+------------------------------------------------------------------------
+3.1 References de classes externes (hors 17 780 classes app des 13 dex)
+- Total : 1453 classes externes distinctes (detail complet : annexe ext_refs).
+- Repartition : java/util 148, android/view 144, android/graphics 106, java/lang 100,
+  android/media 95, android/widget 83, android/app 83, android/content 67,
+  android/hardware 62, android/os 59, java/io 49, android/text 49, java/security 47,
+  java/net 30, android/util 26, android/net 17, android/opengl 15, android/webkit 15,
+  android/provider 14, android/print 14, android/preference 14, android/location 12.
+- Hors android/java, l'app ne depend que de :
+  * miui/cloud/backup/* : 8 classes (CloudBackupServiceBase, ICloudBackup,
+    SettingsBackupHelper, data/DataPackage, data/SettingItem, data/KeyStringSettingItem,
+    data/PrefsBackupHelper, data/PrefsBackupHelper$PrefEntry) -> fournies par
+    miuicamera-res.apk (voir 3.2).
+  * com/android/internal 8 : R$array/bool/integer, app/AlertController(+$AlertParams),
+    policy/PhoneWindow, util/CollectionUtils, server/pm/PackageManagerService (ref !).
+  * org/xml 3, org/json 3, org/jacoco 2, sun/misc 1, libcore/io 1.
+- Aucune reference externe a com.miui.*, com.xiaomi.*, okhttp3, androidx, etc. : tout
+  est embarque dans l'APK (classes obfusquees LOooO... + packages complets, cf. 4).
+- API cachees utilisees (via reflection/direct) : android.os.ServiceManager,
+  android.os.SystemProperties, android.view.IWindowManager(+$Stub), android.os.UserHandle,
+  android.os.storage.StorageVolume, android.hardware.HardwareBuffer,
+  android.hardware.camera2.impl.CameraDeviceImpl / CameraCaptureSessionImpl /
+  CameraConstrainedHighSpeedCaptureSessionImpl / CameraMetadataNative /
+  CaptureResultExtras / PhysicalCaptureResultInfo, android.hardware.camera2.marshal.MarshalQueryable,
+  com.android.internal.policy.PhoneWindow, com.android.internal.server.pm.PackageManagerService
+  (probablement uniquement via reflection pour les flags/permissions).
+  (La presence de ces refs confirme pourquoi miuicamera-hiddenapi.xml existe.)
+
+3.2 cloud-common.jar -> /system/framework/miuicamera-res.apk
+- Declaration : /system/system/etc/permissions/miuicamera-cloud-common.xml
+  (commentaire "[port] MiuiCamera: <uses-library android:name="cloud-common.jar"/>").
+  <library name="cloud-common.jar" file="/system/framework/miuicamera-res.apk"/>
+- L'apk fait 29 304 925 o / 2432 fichiers (assets 741 fichiers 25 762 441 o = sceaux
+  de licence webp, resources.arsc 1 911 480, res 1688 fichiers 1 613 420,
+  AndroidManifest 12 616, META-INF 586 745) et un classes.dex de 4968 o.
+- dexdump de ce classes.dex : 8 classes, exactement miui/cloud/backup/* (les 8 classes
+  externes referencees par MiuiCamera). C'est un STUB : le port a remplace la librairie
+  cloud backup MIUI (non presente dans la ROM) par cet apk minimal.
+- Sans cette librairie, l'app ne demarre pas (uses-library obligatoire) ; le stub
+  actuel ne fait probablement rien (a verifier par de JAVA decompile plus pousse).
+
+3.3 com.miui.core = /system/system/app/miui/miui.apk
+- package com.miui.core, versionName 1.20.0.0 (strings), 1 seul classes.dex (1 735 520 o).
+- 1649 classes definies (liste complete : annexe miui_core) :
+    com/miui/internal 743, miui/util/async 46, miui/autoinstall/config 46,
+    miui/animation/property 37, miui/view/animation 31, miui/animation/physics 25,
+    miui/animation/utils 20, miui/net/http 19, miui/animation/controller 18,
+    miui/animation/listener 17, miui/app/transition 14, miui/hybrid/feature 13,
+    miui/animation/internal 12, miui/telephony/phonenumber 10, etc.
+  -> SDK MIUI "folme" (animations), mini-framework com.miui.internal, autoinstall config,
+     miui.net.http, hybrid feature.
+- Aucune classe miui.cloud.* dans miui.apk (c'est le stub 3.2 qui fournit le backup).
+- Composants : AnalyticsService, MiuiApplication, CoreJobService, CoreService, Receiver,
+  TelocationUpdateReceiver/Service ; authorities com.miui.core.autoinstall.config,
+  com.miui.core.restore.app.status, com.miui.core.telocation ; action
+  com.miui.internal.action.BIND_SERVICE.
+- /system/system/etc/sysconfig/miuicamera-miuicore.xml desactive 3 composants de
+  com.miui.core (Receiver, TelocationUpdateReceiver, autoinstall SystemBootBroadCastReceiver)
+  avec le commentaire "[port] com.miui.core solo como SDK de la MiuiCamera".
+- MiuiCamera n'a AUCUNE reference externe vers com.miui.* : l'APK embarque sa propre
+  copie de com.miui.internal (743 classes) + miui.* / miuix.*. com.miui.core n'est
+  donc pas appele directement par les dex ; il reste present dans la ROM pour le
+  framework MIUI (AnalyticsService/autoinstall) et la compatibilite.
+
+3.4 Autres paquets systeme en lien avec la camera (presence dans le dump)
+- Comm et camera : CameraExtensionsProxy, VTCameraSetting, VisualCloudCore, miui,
+  EnhancedAttestationAgent, GalleryWidget, KnoxPushManager, MiuiCamera, SPPPushClient...
+  (96 dirs system/app, 202 dirs priv-app ; liste complete non incluse ici).
+- Services/systemes MIUI references par le manifeste : gallery (BIND_SERVICE),
+  mi_connect_service (RECEIVE_ENDPOINT), securitycenter (PERM_USE_INFO),
+  powerkeeper (KILL_CAMERA), scanner (RECEIVER), SystemUI (TIGGER_TOGGLE),
+  fingerprint manager, CLOUD_MANAGER, CLOUD_SETTINGS_PROVIDER, mediatek APU.
+- Fichiers de permissions camera presents : miuicamera-cloud-common.xml,
+  privapp-permissions-miuicamera.xml + fichiers Samsung (scamera_*, sec_camera) du ROM
+  de base Samsung.
+
+------------------------------------------------------------------------
+4. SDK EMBARQUES DANS MiuiCamera (17 780 classes, top paquets)
+------------------------------------------------------------------------
+com/android 4678 (code de l'app) | io/reactivex 1572 (RxJava2) | com/xiaomi 1400
+(idm 357, camera 352, mi_connect_service 189, stat 108, asr 59, mi_connect_sdk 41,
+protocol 35, mediacodec 29, magicvideosky... ) | java8/util 943 (retrofit/stream) |
+com/miui 851 (internal 743, extravideo 43, filtersdk 41, blur 24) | com/google 794
+(zxing 261, protobuf 228, gson 195, android 102 [play]) | com/ss 731 (vesdk 344,
+ugc 177, ttve 109, medialib 101 = ByteDance VESDK/effect) | com/bumptech 599 (Glide) |
+androidx/core 503 | androidx/appcompat 407 | com/airbnb 288 (Lottie) |
+androidx/recyclerview 231 | miui/widget 199 | miuix/animation 195 | miui/animation 172
+(folme) | com/iqiyi 166 (Qigsaw : split install dynamique) | androidx/fragment 165 |
+androidx/lifecycle 157 | org/jcodec 140 | miui/util 137 | android/support 130 |
+okhttp3 203 | com/mi 118 (device) | androidx/preference 118 | com/arcsoft 111
+(avatar2 72, camera 25, supernight 14) | androidx/media 104 | net/majorkernelpanic 89
+(RTSP/streaming) | miuix/core 78 | org/greenrobot 75 (EventBus) | tv/danmaku 62 |
+androidx/activity 67 | com/adobe 55 (XMP) | org/apache? etc.
+FaceUnity : 214 classes (com/android/camera/features/mimojis/mimojifu/faceunity/fupta/*,
+BaseFuController, PTA) -> avatar Mimoji embarque.
+- Conséquence : l'APK est autonome cote libs (pas de libs MIUI externes sauf
+  miui.cloud.backup) ; la ROM de portage n'a pas de framework MIUI, mais MiuiCamera
+  compense en embarquant miuix/miui/folme et toutes les libs.
+
+------------------------------------------------------------------------
+5. RESEAU / ENDPOINTS (chaines des 13 dex, allstr.txt)
+------------------------------------------------------------------------
+Xiaomi / MIUI :
+- tracking.miui.com/tracks                       -> com.miui.internal.analytics.XiaomiServer
+- data.mistat.xiaomi.com/idservice/deviceid_get (aussi intl/india + test-idservice)
+                                                  -> com.xiaomi.stat.b.a/b.d/b.g, c.i, d.k
+- ns.xiaomi.com/photos/1.0/camera/ (namespace XMP)
+- file.market.xiaomi.com/download/               -> com.android.camera.CameraSettings
+- i.mi.com / i.mi.com/gallery/public/resource/{info,download}
+    -> com.android.camera.network.resource.RequestContracts$Info / $Download,
+       resource.SimpleCloudResourceListRequest, resource.conf.ConfLoadRequest,
+       com.android.camera.multi.PluginInfoRequest
+- control.preload.xiaomi.com/rom_reset/apks?     -> miui.autoinstall.config.utils.AutoInstallRequestUtil (dans miui.apk)
+- micloudweb.preview.n.xiaomi.com, mi.com/, suffixes .miui.com / .xiaomi.com / .mi.com
+- cdn.cnbj1.fds.api.mi-img.com/cloud/mimoji3.0/ (base CDN Mimoji)
+
+TingMall (musique, resources TMMusic) :
+- sapi.tingmall.com/SkymanWS/Category/Stations, /Category/Items, /Streaming/MusicURL
+- statist.tingmall.com/tango-statist/report/wmReportSongs
+  -> com.android.camera.resource.tmmusic.TMMusicCatrgoryRequest / TMMusicItemRequest /
+     TMMusicOperationPost / TMMusicStationsRequest
+
+iFlytek (sous-titres / reconnaissance vocale) :
+- xiaomi-ist-api.xfyun.cn/v2/ist -> com.android.camera.fragment.subtitle.recog.VoiceOnlineRecog
+
+ByteDance / TikTok effect SDK (VESDK) :
+- effect.snssdk.com/effect/api/v3/effects, .../devicehub/getSettings
+- sf1/sf3/sf6-hscdn-tos.pstatp.com/obj/ies.fe.effect/
+- va-effect.byteoversea.com, sg-effect.byteoversea.com .../devicehub/getSettings
+- mon.snssdk.com, mon.isnssdk.com, mon.byteoversea.com, monsetting.toutiao.com,
+  mon.toutiao.com, mon.toutiao*.com, mon.toutiaocloud.* (/monitor/appmonitor/v2/settings, /collect/)
+- third-api.amemv.com/aweme/v1/third/hot/music/
+  -> com.android.camera.network.live.TTLiveStickerResourceRequest,
+     TTLiveMusicResourceRequest, com.ss.android.vesdk.runtime.cloudconfig.PerformanceConfig
+
+Divers :
+- yoomoney.ru/to/... (donation), namespace XMP/Adobe/PURL (metadonnees image),
+  schemas.android.com, xmind? etc.
+- Le mapping complet URL -> classe est en annexe ; les URL sont souvent concatenees
+  (les suffixes .miui.com/.xiaomi.com/.mi.com sont dans les chaines).
+
+------------------------------------------------------------------------
+6. CE QUE CA IMPLIQUE POUR UNE APP RIVALE (lecture, pas une liste de taches)
+------------------------------------------------------------------------
+- L'app etant privilegiee + hiddenapi whitelist, elle s'appuie sur :
+  SYSTEM_CAMERA, INJECT_EVENTS, WRITE_SECURE_SETTINGS, DEVICE_POWER,
+  CONTROL_DISPLAY_BRIGHTNESS, INTERACT_ACROSS_USERS(_FULL), START_ACTIVITIES_FROM_BACKGROUND,
+  PACKAGE_USAGE_STATS, WRITE_MEDIA_STORAGE, et camera2.impl.* cache.
+- Une app tierce ne peut PAS obtenir ces leviers -> doivent etre remplaces par
+  des API publiques (camera2/CameraX, MediaStore, AudioManager, etc.) ; les
+  fonctions correspondantes (ecran allume/reglages systeme, capteur via
+  ServiceManager, stats d'usage, file provider) doivent etre re-implementees ou
+  abandonnees.
+- Les seules dependances externes reelles de l'app sont :
+  Android framework + java + com.android.internal (8 classes) + miui/cloud/backup
+  (8 classes via miuicamera-res.apk) ; tout le reste (miuix/folme, RxJava, Glide,
+  Lottie, OkHttp, Qigsaw, ByteDance VESDK, Qigsaw, ArcSoft avatar, FaceUnity, zxing,
+  protobuf...) est EMBARQUE.
+- Les services MIUI (gallery, mi_connect, cloud, powerkeeper, scanner, securitycenter,
+  SystemUI, fingerprint) et les actions miui.intent.* sont des points d'integration
+  optionnels ; hors ROM MIUI ils echouent silencieusement (a verifier dans le code).
+
+------------------------------------------------------------------------
+7. LIMITES / NON VERIFIE
+------------------------------------------------------------------------
+- versionCode "11" (couplage attribut/valeur exact non verifie sans parseur AXML).
+- uses-library org.apache.http.legacy : deduit d'une chaine accolee (UNVERIFIED).
+- zxing.jar absent du dump (aucun fichier) -> ligne vestigiale, UNVERIFIED sur l'effet
+  runtime (l'app embarque com.google.zxing).
+- Contenu interne du stub miuicamera-res.apk : classes vides/stubs (non decompilees ici).
+- Certaines URLs sont assemblees dynamiquement ; la liste couvre les chaines litterales.
+- Aucun log runtime (app non installee sur le device live).

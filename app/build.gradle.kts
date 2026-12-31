@@ -58,7 +58,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -77,9 +78,6 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
-  }
-  androidResources {
-    noCompress += listOf("tflite", "onnx")
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -129,12 +127,13 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
-  implementation(libs.mlkit.segmentation.selfie)
-  implementation(libs.mlkit.subject.segmentation)
-  implementation(libs.mlkit.image.labeling)
-  implementation(libs.mlkit.face.detection)
-  implementation(libs.mediapipe.tasks.vision)
-  implementation(libs.onnxruntime.android)
+  // Removed heavy AI/ML libraries for lightweight standalone APK
+  // implementation(libs.mlkit.segmentation.selfie)
+  // implementation(libs.mlkit.subject.segmentation)
+  // implementation(libs.mlkit.image.labeling)
+  // implementation(libs.mlkit.face.detection)
+  // implementation(libs.mediapipe.tasks.vision)
+  // implementation(libs.onnxruntime.android)
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)

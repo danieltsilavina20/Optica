@@ -8,12 +8,8 @@ import com.example.camera.AiScenePixelMetrics
 import com.example.camera.OpticaPhotoEffect
 import com.example.camera.OpticaPreferencesRepository
 import com.example.camera.OpticaUiState
-import com.example.camera.PortraitBokehProcessor
-import com.example.camera.PortraitMetadataHelper
-import com.example.camera.PortraitOpticalLens
-import com.example.camera.PortraitSegmentationEngine
-import com.example.camera.PortraitXmpMetadata
 import com.example.camera.SuperResZoomProcessor
+import com.example.camera.TucanaRoleClassifier
 import com.example.camera.WatermarkMetadata
 import com.example.camera.WatermarkProcessor
 import com.example.camera.model.AiCamDetectionState
@@ -38,42 +34,56 @@ import org.junit.Test
 class OpticaComputationalTest {
 
     @Test
-    fun `focus distance diopters scale optical bokeh depth gain monotonically`() {
-        val (farNorm, farGain) = PortraitBokehProcessor.computeFocusDofResponse(
+    fun `focus distance diopters scale optical dof gain monotonically and ignore bogus UW or Macro AF`() {
+        val (farNorm, farGain) = TucanaRoleClassifier.computeFocusDofResponse(
             focusDiopters = 0.25f,
             minFocusDistance = 10.0f,
             afFocused = true,
+            lensId = "0",
         )
-        val (midNorm, midGain) = PortraitBokehProcessor.computeFocusDofResponse(
+        val (midNorm, midGain) = TucanaRoleClassifier.computeFocusDofResponse(
             focusDiopters = 1.4f,
             minFocusDistance = 10.0f,
             afFocused = true,
+            lensId = "0",
         )
-        val (closeNorm, closeGain) = PortraitBokehProcessor.computeFocusDofResponse(
+        val (closeNorm, closeGain) = TucanaRoleClassifier.computeFocusDofResponse(
             focusDiopters = 5.0f,
             minFocusDistance = 10.0f,
             afFocused = true,
+            lensId = "0",
         )
 
         assertTrue(farNorm < midNorm && midNorm < closeNorm)
         assertTrue(farGain < midGain && midGain < closeGain)
-        assertTrue(closeGain <= 1.28f)
-        assertTrue(farGain >= 0.68f)
+        assertTrue(closeGain <= 1.35f)
+        assertTrue(farGain >= 0.85f)
 
-        val (_, unlockedGain) = PortraitBokehProcessor.computeFocusDofResponse(
+        val (_, unlockedGain) = TucanaRoleClassifier.computeFocusDofResponse(
             focusDiopters = 5.0f,
             minFocusDistance = 10.0f,
             afFocused = false,
+            lensId = "0",
         )
         assertTrue(unlockedGain < closeGain)
 
-        val (fixedNorm, fixedGain) = PortraitBokehProcessor.computeFocusDofResponse(
-            focusDiopters = null,
-            minFocusDistance = 0.0f,
+        val (uwNorm, uwGain) = TucanaRoleClassifier.computeFocusDofResponse(
+            focusDiopters = 5.0f,
+            minFocusDistance = 66.67f,
             afFocused = true,
+            lensId = "3",
         )
-        assertEquals(0.50f, fixedNorm, 0.001f)
-        assertTrue(fixedGain in 0.9f..1.1f)
+        assertEquals(0f, uwNorm, 0.001f)
+        assertEquals(1.0f, uwGain, 0.001f)
+
+        val (macroNorm, macroGain) = TucanaRoleClassifier.computeFocusDofResponse(
+            focusDiopters = 5.0f,
+            minFocusDistance = 50.0f,
+            afFocused = true,
+            lensId = "4",
+        )
+        assertEquals(0f, macroNorm, 0.001f)
+        assertEquals(1.0f, macroGain, 0.001f)
     }
 
     @Test
@@ -295,39 +305,6 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `geodesic object mask follows object color contours instead of radial circle`() {
-        val w = 96
-        val h = 72
-        val bgColor = (0xFF shl 24) or (215 shl 16) or (225 shl 8) or 235 // bright cool background
-        val objColor = (0xFF shl 24) or (175 shl 16) or (42 shl 8) or 65  // rich magenta/red asymmetric object
-        val pixels = IntArray(w * h) { bgColor }
-
-        // Draw an asymmetric horizontal bar shifted strictly RIGHT of the center anchor (x in 44..78, y in 28..44)
-        for (y in 28..44) {
-            for (x in 44..78) {
-                pixels[y * w + x] = objColor
-            }
-        }
-
-        val mask = PortraitBokehProcessor.buildGeodesicObjectMask(
-            pixels = pixels,
-            w = w,
-            h = h,
-            focusNormX = 0.50f,
-            focusNormY = 0.50f,
-            focusGain = 1.0f,
-        )
-
-        // Anchor (48, 36) is foreground
-        assertTrue(mask[36 * w + 48] >= 0.85f)
-        // Far right interior of the object at x=72, y=36 (24px right of anchor) stays foreground
-        val rightInsideObj = mask[36 * w + 72]
-        // Mirror point at equal radial distance LEFT of anchor (x=24, y=36) is background across color edge
-        val leftOutsideBg = mask[36 * w + 24]
-        assertTrue("Expected right object interior ($rightInsideObj) >> left background ($leftOutsideBg)", rightInsideObj > leftOutsideBg + 0.35f)
-    }
-
-    @Test
     fun `ai cam pixel metrics strengthen sunset and landscape detection without noisy labels`() {
         val w = 96
         val h = 72
@@ -376,22 +353,6 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `portrait optical lens profiles calibrate 50mm tele stronger and front selfie softer`() {
-        val main = PortraitOpticalLens.fromLensId("0")
-        val tele50 = PortraitOpticalLens.fromLensId("2")
-        val front = PortraitOpticalLens.fromLensId("1", isFront = true)
-
-        assertEquals(PortraitOpticalLens.MAIN_27MM, main)
-        assertEquals(PortraitOpticalLens.TELE_50MM, tele50)
-        assertEquals(PortraitOpticalLens.FRONT_SELFIE, front)
-
-        assertTrue(tele50.bokehScale > main.bokehScale && main.bokehScale > front.bokehScale)
-        assertTrue(tele50.bgFloor > main.bgFloor && main.bgFloor >= front.bgFloor)
-        assertTrue(front.edgeFeatherLo < main.edgeFeatherLo)
-        assertTrue(front.edgeFeatherHi > main.edgeFeatherHi)
-    }
-
-    @Test
     fun `lens switch transition snapshot waits for matching streaming sensor and two completed frames`() {
         val openingState = OpticaUiState(
             selectedCameraId = "1",
@@ -429,65 +390,6 @@ class OpticaComputationalTest {
 
         val frameThree = frameOne.copy(telemetry = LiveTelemetry(completedFrames = 3L))
         assertTrue(OpticaUiState.shouldDismissTransitionSnapshot(frameThree, minCompletedFrames = 3L, hasSnapshot = true))
-    }
-
-    @Test
-    fun `fillInteriorSubjectHoles seals enclosed torso holes without bleeding exterior background`() {
-        val w = 24
-        val h = 24
-        val mask = FloatArray(w * h) { 0.0f }
-
-        // Solid subject ring from x=6..17, y=6..17
-        for (y in 6..17) {
-            for (x in 6..17) {
-                mask[y * w + x] = 0.96f
-            }
-        }
-        // Carve an enclosed interior hole (e.g. skin/shirt false negative) at x=10..13, y=10..13
-        for (y in 10..13) {
-            for (x in 10..13) {
-                mask[y * w + x] = 0.12f
-            }
-        }
-
-        PortraitSegmentationEngine.fillInteriorSubjectHoles(mask, w, h)
-
-        // Interior hole must be filled solid while corners outside subject stay background (0.0)
-        assertTrue("Expected enclosed hole filled, got ${mask[11 * w + 11]}", mask[11 * w + 11] >= 0.92f)
-        assertEquals(0.0f, mask[1 * w + 1], 0.001f)
-        assertEquals(0.0f, mask[22 * w + 22], 0.001f)
-    }
-
-    @Test
-    fun `portrait XMP metadata injects into JPEG APP1 and round-trips cleanly`() {
-        val fakeJpeg = byteArrayOf(
-            0xFF.toByte(), 0xD8.toByte(),
-            0xFF.toByte(), 0xDA.toByte(),
-            0x00, 0x04, 0x11, 0x22,
-            0xFF.toByte(), 0xD9.toByte(),
-        )
-        val meta = PortraitXmpMetadata(
-            apertureFStop = 2.0f,
-            focusNormX = 0.42f,
-            focusNormY = 0.38f,
-            lensId = "2",
-            maskWidth = 768,
-            maskHeight = 1024,
-            editId = "abc123def456",
-        )
-        val xmpXml = PortraitMetadataHelper.buildPortraitXmpXml(meta)
-        val injected = PortraitMetadataHelper.injectXmpIntoJpeg(fakeJpeg, xmpXml)
-        val extracted = PortraitMetadataHelper.extractXmpFromJpeg(injected)
-        val parsed = PortraitMetadataHelper.parsePortraitXmpMetadata(extracted)
-
-        assertNotNull(parsed)
-        assertEquals(2.0f, parsed!!.apertureFStop, 0.01f)
-        assertEquals(0.42f, parsed.focusNormX, 0.001f)
-        assertEquals(0.38f, parsed.focusNormY, 0.001f)
-        assertEquals("2", parsed.lensId)
-        assertEquals(768, parsed.maskWidth)
-        assertEquals(1024, parsed.maskHeight)
-        assertEquals("abc123def456", parsed.editId)
     }
 
     @Test
@@ -530,49 +432,6 @@ class OpticaComputationalTest {
 
         val rearWithout2x = listOf(node("0", CameraFacingKind.BACK))
         assertEquals("0", OpticaUiState.defaultRearLensForPortrait(rearWithout2x, isFrontCameraSelected = false, currentId = "3"))
-    }
-
-    @Test
-    fun `isValidTapObjectMask rejects uniform surfaces and accepts distinct contrast objects`() {
-        val w = 32
-        val h = 32
-        val n = w * h
-
-        // Case 1: Uniform gray locker / wall surface (should be rejected -> StandbySharp)
-        val uniformPixels = IntArray(n) { 0xFF9A9A9A.toInt() }
-        val centerBlobAlpha = FloatArray(n) { i ->
-            val x = i % w
-            val y = i / w
-            if (x in 10..21 && y in 10..21) 0.95f else 0.0f
-        }
-        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, uniformPixels, w, h))
-
-        // Case 2: Gray locker with subtle lighting gradient (must still be rejected -> StandbySharp)
-        val gradientGrayLocker = IntArray(n) { i ->
-            val x = i % w
-            val y = i / w
-            if (x in 10..21 && y in 10..21) 0xFFA2A2A2.toInt() else 0xFF8C8C8C.toInt()
-        }
-        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, gradientGrayLocker, w, h))
-
-        // Case 3: Border-spilling wall/locker mask touching >42% of perimeter (must be rejected)
-        val borderSpillAlpha = FloatArray(n) { i ->
-            val y = i / w
-            if (y < 12) 0.92f else 0.0f
-        }
-        val borderSpillPixels = IntArray(n) { i ->
-            val y = i / w
-            if (y < 12) 0xFFE65100.toInt() else 0xFF1A237E.toInt()
-        }
-        assertFalse(PortraitBokehProcessor.isValidTapObjectMask(borderSpillAlpha, borderSpillPixels, w, h))
-
-        // Case 4: Clear distinct foreground object over contrasting background (should be accepted)
-        val distinctPixels = IntArray(n) { i ->
-            val x = i % w
-            val y = i / w
-            if (x in 10..21 && y in 10..21) 0xFFE65100.toInt() else 0xFF1A237E.toInt()
-        }
-        assertTrue(PortraitBokehProcessor.isValidTapObjectMask(centerBlobAlpha, distinctPixels, w, h))
     }
 
     @Test
@@ -708,34 +567,6 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `preserveConnectedExtremities lifts connected hand pixels without touching detached background`() {
-        val w = 24
-        val h = 16
-        val mask = FloatArray(w * h) { 0.0f }
-
-        // Strong torso core on left
-        for (y in 4..11) {
-            for (x in 3..8) {
-                mask[y * w + x] = 0.95f
-            }
-        }
-        // Thin outstretched arm/finger bridge connected to torso core at medium confidence
-        for (x in 9..16) {
-            mask[7 * w + x] = 0.34f
-            mask[8 * w + x] = 0.30f
-        }
-        // Detached background island with same medium confidence (must NOT be promoted!)
-        mask[2 * w + 20] = 0.34f
-        mask[2 * w + 21] = 0.32f
-
-        PortraitSegmentationEngine.preserveConnectedExtremities(mask, w, h)
-
-        assertTrue("Expected connected fingertip promoted, got ${mask[7 * w + 16]}", mask[7 * w + 16] >= 0.70f)
-        assertEquals("Detached background noise must stay untouched", 0.34f, mask[2 * w + 20], 0.001f)
-        assertEquals(0.0f, mask[14 * w + 22], 0.001f)
-    }
-
-    @Test
     fun `optical photo effects include 16 native 3D LUT looks and 7 spatial rendering styles`() {
         val effects = OpticaPhotoEffect.entries
         assertEquals(24, effects.size)
@@ -867,418 +698,10 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `bokeh tap arbitration distinguishes object tap from human tap and isolates clicked person`() {
-        val w = 32
-        val h = 24
-        val mask = FloatArray(w * h) { 0.0f }
-        // Person A on left (x=3..9, y=4..19)
-        for (y in 4..19) {
-            for (x in 3..9) mask[y * w + x] = 0.95f
-        }
-        // Person B on right (x=21..27, y=4..19)
-        for (y in 4..19) {
-            for (x in 21..27) mask[y * w + x] = 0.95f
-        }
-
-        val (offMean, offPeak) = PortraitBokehProcessor.sampleTapHumanConfidence(mask, w, h, 0.50f, 0.50f)
-        assertTrue("Tapping empty center between people must read as object/off-human", offMean < 0.1f && offPeak < 0.1f)
-
-        val (onMean, onPeak) = PortraitBokehProcessor.sampleTapHumanConfidence(mask, w, h, 0.20f, 0.50f)
-        assertTrue("Tapping Person A must read as human", onMean > 0.7f && onPeak > 0.9f)
-
-        PortraitBokehProcessor.isolateTappedHumanComponent(mask, w, h, 0.20f, 0.50f)
-        assertTrue("Tapped Person A must remain sharp", mask[10 * w + 6] >= 0.90f)
-        assertTrue("Un-tapped Person B must soften into bokeh", mask[10 * w + 24] <= 0.20f)
-    }
-
-    @Test
-    fun `geodesic object mask resists outlier highlight pixel inside tap patch`() {
-        val w = 40
-        val h = 32
-        val pixels = IntArray(w * h) { i ->
-            val x = i % w
-            val y = i / w
-            val onObject = x in 14..26 && y in 10..22
-            if (x == 20 && y == 16) {
-                // Bright specular glint right at tap center must NOT break object lock!
-                0xFFFFFFFF.toInt()
-            } else if (onObject) {
-                (0xFF shl 24) or (188 shl 16) or (66 shl 8) or 52
-            } else {
-                // Distinct cool neutral background
-                (0xFF shl 24) or (72 shl 16) or (98 shl 8) or 126
-            }
-        }
-        val out = PortraitBokehProcessor.buildGeodesicObjectMask(
-            pixels = pixels,
-            w = w,
-            h = h,
-            focusNormX = 20f / (w - 1),
-            focusNormY = 16f / (h - 1),
-            focusGain = 1.0f,
-        )
-        val objEdgeConfidence = out[14 * w + 17]
-        val bgConfidence = out[5 * w + 5]
-        assertTrue("Expected solid confidence across red object despite glint, got $objEdgeConfidence", objEdgeConfidence > 0.75f)
-        assertTrue("Expected background rejected cleanly, got $bgConfidence", bgConfidence < 0.15f)
-    }
-
-    @Test
-    fun `depth plane fusion keeps co-planar adjacent object sharp and blurs distant planes monotonically`() {
-        val w = 48
-        val h = 32
-        val seg = FloatArray(w * h)
-        val nearDepth = FloatArray(w * h)
-
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val i = y * w + x
-                when {
-                    // Subject A (focus anchor, near plane = 0.82) — segmented by 2D model
-                    x in 6..14 && y in 8..24 -> {
-                        seg[i] = 1.0f
-                        nearDepth[i] = 0.82f
-                    }
-                    // Adjacent Object/Subject B (same exact focal plane = 0.80) — MISSED by 2D mask!
-                    x in 18..26 && y in 8..24 -> {
-                        seg[i] = 0.0f
-                        nearDepth[i] = 0.80f
-                    }
-                    // Mid-distance wall behind them (0.48)
-                    x in 28..37 -> {
-                        seg[i] = 0.0f
-                        nearDepth[i] = 0.48f
-                    }
-                    // Far distant background (0.12)
-                    else -> {
-                        seg[i] = 0.0f
-                        nearDepth[i] = 0.12f
-                    }
-                }
-            }
-        }
-
-        val fusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = nearDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 10f / (w - 1),
-            focusNormY = 16f / (h - 1),
-            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
-            apertureFStop = 2.0f,
-        )
-
-        assertTrue("Scene with real 3D separation must enable bokeh", fusion.shouldApplyBokeh)
-        val subjAAlpha = fusion.refinedAlpha[16 * w + 10]
-        val adjBAlpha = fusion.refinedAlpha[16 * w + 22]
-        val adjBCoc = fusion.physicalDepthCoc[16 * w + 22]
-        val midCoc = fusion.physicalDepthCoc[16 * w + 33]
-        val farCoc = fusion.physicalDepthCoc[16 * w + 43]
-
-        assertTrue("Tapped subject A must stay sharp ($subjAAlpha)", subjAAlpha >= 0.90f)
-        assertTrue("Adjacent co-planar object B must be rescued sharp ($adjBAlpha)", adjBAlpha >= 0.85f)
-        assertTrue("Adjacent co-planar object B must have near-zero blur ($adjBCoc)", adjBCoc <= 0.08f)
-        assertTrue("Mid background must blur more than co-planar object ($midCoc > $adjBCoc)", midCoc > adjBCoc + 0.30f)
-        assertTrue("Far background must blur stronger than mid background ($farCoc >= $midCoc)", farCoc >= midCoc)
-        assertTrue("Far background must reach strong optical bokeh ($farCoc)", farCoc >= 0.80f)
-    }
-
-    @Test
-    fun `depth plane fusion aborts fake bokeh on flat documents and landscapes`() {
-        val w = 32
-        val h = 24
-        val seg = FloatArray(w * h) { 0.8f }
-        val flatDepth = FloatArray(w * h) { 0.50f }
-
-        val docRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = flatDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 0.5f,
-            focusNormY = 0.5f,
-            policy = com.example.camera.DepthScenePolicy.AI_CAM_DOCUMENT,
-        )
-        assertFalse("Documents must never receive fake bokeh", docRes.shouldApplyBokeh)
-
-        val variedDepth = FloatArray(w * h) { i -> (i % w).toFloat() / (w - 1) }
-        val landscapeRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = variedDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 0.5f,
-            focusNormY = 0.5f,
-            policy = com.example.camera.DepthScenePolicy.AI_CAM_LANDSCAPE,
-        )
-        assertFalse("Landscape policy must stay sharp across all depth planes", landscapeRes.shouldApplyBokeh)
-
-        val flatObjectRes = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = flatDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 0.5f,
-            focusNormY = 0.5f,
-            policy = com.example.camera.DepthScenePolicy.AI_CAM_FOOD,
-        )
-        assertFalse("Flat tabletop with no depth spread must abort fake bokeh", flatObjectRes.shouldApplyBokeh)
-    }
-
-    @Test
-    fun `AI Cam group policy widens focal band and releases far background leaks`() {
-        val w = 40
-        val h = 24
-        val seg = FloatArray(w * h) { i ->
-            val x = i % w
-            // Over-expanded 2D mask leaking onto a far distant wall on the right
-            if (x in 5..30) 0.90f else 0.0f
-        }
-        val nearDepth = FloatArray(w * h) { i ->
-            val x = i % w
-            when {
-                x < 18 -> 0.80f // Subject plane
-                x < 24 -> 0.68f // Slightly behind second group member
-                else -> 0.15f   // Far distant wall leaked into 2D mask!
-            }
-        }
-
-        val portraitFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = nearDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 0.25f,
-            focusNormY = 0.5f,
-            policy = com.example.camera.DepthScenePolicy.BOKEH_PORTRAIT,
-        )
-        val groupFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = nearDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 0.25f,
-            focusNormY = 0.5f,
-            policy = com.example.camera.DepthScenePolicy.AI_CAM_GROUP,
-            hasMultipleFaces = true,
-        )
-
-        assertTrue(
-            "AI Cam group band (${groupFusion.sharpBand}) must be wider than single portrait (${portraitFusion.sharpBand})",
-            groupFusion.sharpBand > portraitFusion.sharpBand,
-        )
-        assertTrue(
-            "Far wall leak inside 2D mask must be released by 3D depth (${portraitFusion.refinedAlpha[12 * w + 28]})",
-            portraitFusion.refinedAlpha[12 * w + 28] < 0.50f,
-        )
-        assertTrue(
-            "Released far wall must receive non-zero bokeh (${portraitFusion.physicalDepthCoc[12 * w + 28]})",
-            portraitFusion.physicalDepthCoc[12 * w + 28] > 0.35f,
-        )
-    }
-
-    @Test
-    fun `focal depth sampling resists single specular outlier pixel`() {
-        val w = 24
-        val h = 24
-        val depth = FloatArray(w * h) { 0.72f }
-        // Single corrupt outlier spike right under tap center
-        depth[12 * w + 12] = 0.02f
-        val sampled = com.example.camera.DepthPlaneFusionEngine.sampleFocalDepth(
-            nearDepth = depth,
-            w = w,
-            h = h,
-            focusNormX = 12f / (w - 1),
-            focusNormY = 12f / (h - 1),
-        )
-        assertEquals(0.72f, sampled, 0.02f)
-    }
-
-    @Test
-    fun `depth halo guard prevents unblurred wall rim around cutout in both live and still modes`() {
-        val w = 48
-        val h = 32
-        val seg = FloatArray(w * h)
-        val nearDepth = FloatArray(w * h)
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val i = y * w + x
-                when {
-                    // Main object (navy fabric)
-                    x in 14..26 && y in 8..24 -> {
-                        seg[i] = 1.0f
-                        nearDepth[i] = 0.80f
-                    }
-                    // Low-res depth bleed hugging 2px right outside left edge of object (beige wall!)
-                    x in 12..13 && y in 8..24 -> {
-                        seg[i] = 0.0f
-                        nearDepth[i] = 0.79f
-                    }
-                    // Separate far wall across frame
-                    else -> {
-                        seg[i] = 0.0f
-                        nearDepth[i] = 0.14f
-                    }
-                }
-            }
-        }
-
-        val stillFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = nearDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 20f / (w - 1),
-            focusNormY = 16f / (h - 1),
-            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
-            allowCoPlanarExpansion = true,
-        )
-        // Wall pixel immediately hugging left cutout edge (x=13) MUST NOT become a sharp unblurred halo!
-        assertTrue("Still halo rim must stay background (${stillFusion.refinedAlpha[16 * w + 13]})", stillFusion.refinedAlpha[16 * w + 13] < 0.15f)
-        assertTrue("Still halo rim must get non-zero blur (${stillFusion.physicalDepthCoc[16 * w + 13]})", stillFusion.physicalDepthCoc[16 * w + 13] > 0.15f)
-
-        val liveFusion = com.example.camera.DepthPlaneFusionEngine.fuseWithSegmentation(
-            segAlpha = seg,
-            maskW = w,
-            maskH = h,
-            nearDepth = nearDepth,
-            depthW = w,
-            depthH = h,
-            focusNormX = 20f / (w - 1),
-            focusNormY = 16f / (h - 1),
-            policy = com.example.camera.DepthScenePolicy.BOKEH_OBJECT,
-            allowCoPlanarExpansion = false,
-        )
-        assertEquals("Live mode must never expand contour outside subject mask", 0.0f, liveFusion.refinedAlpha[16 * w + 13], 0.01f)
-        assertTrue("Live subject interior stays razor sharp", liveFusion.refinedAlpha[16 * w + 20] >= 0.99f)
-    }
-
-    @Test
-    fun `SuperResPolicyEngine skips sharp 1x frames and triggers strong reconstruction on max zoom`() {
-        val sharp1x = com.example.camera.SuperResPolicyEngine.decide(
-            zoomRatio = 1.0f,
-            sharpnessScore = 0.65f,
-            sourceLongSide = 2048,
-            isPortrait = false,
-            isBokeh = false,
-            isAiCam = false,
-            isSuperResZoomBurst = false,
-        )
-        assertFalse("Already sharp 1x capture should skip SR", sharp1x.shouldRun)
-
-        val maxZoom = com.example.camera.SuperResPolicyEngine.decide(
-            zoomRatio = 10.0f,
-            sharpnessScore = 0.22f,
-            sourceLongSide = 1600,
-            isPortrait = false,
-            isBokeh = false,
-            isAiCam = false,
-            isSuperResZoomBurst = true,
-        )
-        assertTrue("Max-zoom burst must run SR", maxZoom.shouldRun)
-        assertTrue("Max-zoom blend must be strong (${maxZoom.detailBlendWeight})", maxZoom.detailBlendWeight >= 0.70f)
-        assertNotNull("Max-zoom crop should upscale target resolution", maxZoom.targetUpscaleLongSide)
-        assertTrue(maxZoom.targetUpscaleLongSide!! > 1600)
-
-        val portraitSoft = com.example.camera.SuperResPolicyEngine.decide(
-            zoomRatio = 2.0f,
-            sharpnessScore = 0.20f,
-            sourceLongSide = 2048,
-            isPortrait = true,
-            isBokeh = true,
-            isAiCam = false,
-            isSuperResZoomBurst = false,
-        )
-        assertTrue("Soft portrait should run skin-safe SR", portraitSoft.shouldRun)
-        assertTrue(
-            "Portrait blend (${portraitSoft.detailBlendWeight}) must stay more restrained than max zoom (${maxZoom.detailBlendWeight})",
-            portraitSoft.detailBlendWeight < maxZoom.detailBlendWeight,
-        )
-    }
-
-    @Test
-    fun `SuperResPolicyEngine sharpness scorer ranks crisp edges higher than blurred flat image`() {
-        val w = 64
-        val h = 64
-        val flat = IntArray(w * h) { 0xFF808080.toInt() }
-        val crisp = IntArray(w * h) { i ->
-            val x = i % w
-            val y = i / w
-            if (((x / 4) + (y / 4)) % 2 == 0) 0xFFE6E6E6.toInt() else 0xFF1A1A1A.toInt()
-        }
-        val flatScore = com.example.camera.SuperResPolicyEngine.measureSharpnessScore(flat, w, h)
-        val crispScore = com.example.camera.SuperResPolicyEngine.measureSharpnessScore(crisp, w, h)
-        assertTrue("Flat score should be near 0 ($flatScore)", flatScore < 0.05f)
-        assertTrue("Crisp checkerboard score ($crispScore) must greatly exceed flat ($flatScore)", crispScore > flatScore + 0.40f)
-    }
-
-    @Test
-    fun `SuperResPolicyEngine residual fusion enhances subject texture while protecting blurred bokeh background`() {
-        val w = 24
-        val h = 16
-        val alphaByte = 0xFE
-        val base = IntArray(w * h) { (alphaByte shl 24) or (120 shl 16) or (120 shl 8) or 120 }
-        // Neural SR proposes crisp +40 luma detail everywhere
-        val sr = IntArray(w * h) { (alphaByte shl 24) or (160 shl 16) or (160 shl 8) or 160 }
-        // Left half = blurred background (0.0), right half = focused subject (1.0)
-        val mask = FloatArray(w * h) { i -> if (i % w >= w / 2) 1.0f else 0.0f }
-
-        com.example.camera.SuperResPolicyEngine.fuseNeuralTextureResidual(
-            basePixels = base,
-            srPixels = sr,
-            width = w,
-            height = h,
-            blendWeight = 0.80f,
-            subjectAlphaMask = mask,
-            maskWidth = w,
-            maskHeight = h,
-            protectBokehBackground = true,
-        )
-
-        val bgPx = base[8 * w + 4]
-        val fgPx = base[8 * w + 18]
-        assertEquals(alphaByte, (bgPx ushr 24) and 0xFF)
-        assertEquals(alphaByte, (fgPx ushr 24) and 0xFF)
-        val bgLuma = (bgPx ushr 16) and 0xFF
-        val fgLuma = (fgPx ushr 16) and 0xFF
-        assertTrue("Blurred background must stay close to base ($bgLuma)", bgLuma <= 125)
-        assertTrue("Focused subject must receive strong neural texture lift ($fgLuma > $bgLuma)", fgLuma >= bgLuma + 14)
-    }
-
-    @Test
-    fun `SuperResPolicyEngine tile feather weights stay solid on outer edges and ramp in overlap`() {
-        assertEquals(1.0f, com.example.camera.SuperResPolicyEngine.tileFeatherWeight(0, 64, 16, isStartEdge = true, isEndEdge = false), 0.001f)
-        assertEquals(1.0f, com.example.camera.SuperResPolicyEngine.tileFeatherWeight(63, 64, 16, isStartEdge = false, isEndEdge = true), 0.001f)
-        val innerStart = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(0, 64, 16, isStartEdge = false, isEndEdge = false)
-        val innerMid = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(8, 64, 16, isStartEdge = false, isEndEdge = false)
-        val innerCenter = com.example.camera.SuperResPolicyEngine.tileFeatherWeight(32, 64, 16, isStartEdge = false, isEndEdge = false)
-        assertTrue("Overlap edge ($innerStart) < mid ($innerMid) < center ($innerCenter)", innerStart < innerMid && innerMid < innerCenter)
-        assertEquals(1.0f, innerCenter, 0.001f)
-    }
-
-    @Test
     fun `OpticaNativeEngine core version reports graceful fallback on JVM`() {
         assertFalse(com.example.camera.OpticaNativeEngine.isCoreLoaded)
         assertEquals(0, com.example.camera.OpticaNativeEngine.getCoreVersion())
-        assertFalse(com.example.camera.OpticaNativeEngine.isMatteLoaded)
-        assertFalse(com.example.camera.OpticaNativeEngine.isPsfLoaded)
         assertFalse(com.example.camera.OpticaNativeEngine.isHdLoaded)
-        assertFalse(com.example.camera.OpticaNativeEngine.isTrackerLoaded)
         assertTrue(com.example.camera.OpticaNativeEngine.loadedLibs.isEmpty())
     }
 
@@ -1417,11 +840,11 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `14 native libs match across CMakeLists and OpticaNativeEngine and build workflow`() {
+    fun `10 native libs match across CMakeLists and OpticaNativeEngine and build workflow`() {
         val root = java.io.File(".").let { if (java.io.File(it, "app/src/main/cpp/CMakeLists.txt").exists()) it else java.io.File(it, "..") }
         val cmake = java.io.File(root, "app/src/main/cpp/CMakeLists.txt").readText()
         val cmakeLibs = Regex("""add_library\((optica_\w+)\s+SHARED""").findAll(cmake).map { it.groupValues[1] }.toList()
-        assertEquals(14, cmakeLibs.size)
+        assertEquals(10, cmakeLibs.size)
 
         val eng = java.io.File(root, "app/src/main/java/com/example/camera/OpticaNativeEngine.kt").readText()
         val listMatch = Regex("""libraryNames\s*=\s*listOf\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).find(eng)!!
@@ -1432,7 +855,7 @@ class OpticaComputationalTest {
         if (ymlFile.exists()) {
             val yml = ymlFile.readText()
             val blocks = Regex("""EXPECTED_LIBS=\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).findAll(yml).toList()
-            assertEquals(2, blocks.size)
+            assertEquals(1, blocks.size)
             for (blk in blocks) {
                 val yLibs = Regex(""""lib(optica_\w+)\.so"""").findAll(blk.groupValues[1]).map { it.groupValues[1] }.toList()
                 assertEquals(cmakeLibs, yLibs)
@@ -1441,151 +864,10 @@ class OpticaComputationalTest {
     }
 
     @Test
-    fun `mask UV transform applies center-crop before top-down shift with exact Y sign`() {
-        // Suppose subject moved DOWN (+0.02) and RIGHT (+0.015) in top-down bitmap space.
-        // At center-bottom-ish preview UV (0.5, 0.3) with vertical crop (scaleY=0.8, offY=0.1):
-        // cropped = (0.5, 0.34), topDown = (0.5, 0.66), shifted topDown = (0.485, 0.64).
-        val (mx, my) = com.example.ui.components.PortraitPreviewGLRenderer.mapPreviewUvToMaskUv(
-            uvX = 0.50f,
-            uvY = 0.30f,
-            cropScaleX = 1.0f,
-            cropScaleY = 0.8f,
-            cropOffX = 0.0f,
-            cropOffY = 0.1f,
-            shiftTopDownX = 0.015f,
-            shiftTopDownY = 0.020f,
-        )
-        assertEquals(0.485f, mx, 0.0005f)
-        assertEquals(0.640f, my, 0.0005f)
-    }
-
-    @Test
-    fun `bounded mask shift deadzones jitter rejects low confidence and clamps large parallax`() {
-        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.05f, 0.05f, confidence = 0.45f, ageMs = 60L))
-        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.05f, 0.05f, confidence = 0.90f, ageMs = 10L))
-        assertEquals(0f to 0f, com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.001f, -0.001f, confidence = 0.90f, ageMs = 60L))
-
-        val (clampedX, clampedY) = com.example.ui.components.PortraitPreviewGLRenderer.computeBoundedMaskShift(0.18f, -0.22f, confidence = 0.95f, ageMs = 80L)
-        assertEquals(0.028f, clampedX, 0.0001f)
-        assertEquals(-0.028f, clampedY, 0.0001f)
-    }
-
-    @Test
-    fun `LiveMaskReuse guard rejects stale or focus-shifted masks`() {
-        assertTrue(
-            PortraitBokehProcessor.isLiveSnapshotReusable(
-                snapshotTimestampMs = 10_000L,
-                nowMs = 10_300L,
-                snapshotFocusX = 0.50f,
-                snapshotFocusY = 0.45f,
-                expectedFocusX = 0.52f,
-                expectedFocusY = 0.47f,
-            ),
-        )
-        // Old 3.5s ghost mask must NEVER be reused
-        assertFalse(
-            PortraitBokehProcessor.isLiveSnapshotReusable(
-                snapshotTimestampMs = 10_000L,
-                nowMs = 13_500L,
-                snapshotFocusX = 0.50f,
-                snapshotFocusY = 0.45f,
-                expectedFocusX = 0.50f,
-                expectedFocusY = 0.45f,
-            ),
-        )
-        // Fresh mask from a different focus target must NEVER be reused
-        assertFalse(
-            PortraitBokehProcessor.isLiveSnapshotReusable(
-                snapshotTimestampMs = 10_000L,
-                nowMs = 10_150L,
-                snapshotFocusX = 0.25f,
-                snapshotFocusY = 0.45f,
-                expectedFocusX = 0.65f,
-                expectedFocusY = 0.45f,
-            ),
-        )
-    }
-
-    @Test
-    fun `SuperResPolicy skips slow tiled SR on 1x Bokeh even when background blur lowers sharpness`() {
-        val bokeh1x = com.example.camera.SuperResPolicyEngine.decide(
-            zoomRatio = 1.0f,
-            sharpnessScore = 0.18f, // blurred bokeh background pulls global score down
-            sourceLongSide = 4032,
-            isPortrait = false,
-            isBokeh = true,
-            isAiCam = false,
-            isSuperResZoomBurst = false,
-        )
-        assertFalse("1x Bokeh must use fast native optica_hd instead of slow tiled Real-ESRGAN", bokeh1x.shouldRun)
-
-        val bokeh2x = com.example.camera.SuperResPolicyEngine.decide(
-            zoomRatio = 2.0f,
-            sharpnessScore = 0.18f,
-            sourceLongSide = 4032,
-            isPortrait = false,
-            isBokeh = true,
-            isAiCam = false,
-            isSuperResZoomBurst = false,
-        )
-        assertTrue("Zoomed Bokeh >= 1.8x should still run Real-ESRGAN", bokeh2x.shouldRun)
-    }
-
-    @Test
     fun `MediaStorageHelper uses millisecond-unique timestamps to prevent rapid-shot collisions`() {
         val root = java.io.File(".").let { if (java.io.File(it, "app/src/main/java/com/example/camera/MediaStorageHelper.kt").exists()) it else java.io.File(it, "..") }
         val src = java.io.File(root, "app/src/main/java/com/example/camera/MediaStorageHelper.kt").readText()
         val msCount = Regex("""SimpleDateFormat\("yyyyMMdd_HHmmss_SSS"""").findAll(src).count()
         assertTrue("Expected millisecond timestamps in JPEG/DNG/Video helpers (found $msCount)", msCount >= 3)
-    }
-
-    @Test
-    fun `still and live Bokeh shaders enforce strict foreground exclusion and Porter-Duff Over`() {
-        val root = java.io.File(".").let {
-            if (java.io.File(it, "app/src/main/java/com/example/camera/StillBokehGLRenderer.kt").exists()) it else java.io.File(it, "..")
-        }
-        val stillSrc = java.io.File(root, "app/src/main/java/com/example/camera/StillBokehGLRenderer.kt").readText()
-        val liveSrc = java.io.File(root, "app/src/main/java/com/example/ui/components/PortraitPreviewGLRenderer.kt").readText()
-
-        // 1. Strict eroded exclusion (0% foreground color enters blur pyramid)
-        assertTrue(stillSrc.contains("smoothstep(0.02, 0.22, fgMax)"))
-        assertTrue(liveSrc.contains("smoothstep(0.02, 0.22, fgMax)"))
-        assertFalse("Old leaky foreground band must be removed from still BG_ISO", stillSrc.contains("smoothstep(0.14, 0.68, fg0)"))
-        assertFalse("Old leaky foreground band must be removed from live BG_ISOLATE", liveSrc.contains("smoothstep(0.08, 0.78, fg)"))
-
-        // 2. 4-level pull-push pyramid (1/16) with no sharp leak inside halo zones
-        assertTrue(stillSrc.contains("bgDown3Fbo"))
-        assertTrue(stillSrc.contains("smoothstep(0.90, 0.99, p0.a)"))
-        assertFalse("Old leaky BG_FILL mix must be removed", stillSrc.contains("smoothstep(0.18, 0.78, p0.a)"))
-        assertTrue(liveSrc.contains("kawaseDown3Fbo"))
-
-        // 3. Exact Linear-Light Porter-Duff Over (no wide 0.06..0.96 double-edge ghost band)
-        assertTrue(stillSrc.contains("float fgMatte = smoothstep(0.24, 0.74, mask.r);"))
-        assertFalse(stillSrc.contains("1.0 - smoothstep(0.06, 0.96, mask.r)"))
-        assertTrue(liveSrc.contains("float fgMatte = smoothstep(uEdgeSoftLo, uEdgeSoftHi, maskSnap.r);"))
-    }
-
-    @Test
-    fun `optica_matte uses bilinear sampling and strict alpha decontamination gate`() {
-        val root = java.io.File(".").let {
-            if (java.io.File(it, "app/src/main/cpp/src/optica_matte.cpp").exists()) it else java.io.File(it, "..")
-        }
-        val matte = java.io.File(root, "app/src/main/cpp/src/optica_matte.cpp").readText()
-        assertTrue("Expected bilinear helper for full-res decontamination", matte.contains("sample_bilinear_f("))
-        assertTrue("Expected strict [0.35..0.82] decontamination gate", matte.contains("a < 0.35f || a > 0.82f"))
-        assertFalse("Old nearest-neighbor mask index must be gone", matte.contains("int(y * inv_sy + 0.5f)"))
-        assertFalse("Old sky-darkening 0.08 gate must be gone", matte.contains("a <= 0.08f || a >= 0.86f"))
-    }
-
-    @Test
-    fun `live Bokeh eliminates ViT CPU contention and global parallax shift`() {
-        val root = java.io.File(".").let {
-            if (java.io.File(it, "app/src/main/java/com/example/camera/PortraitBokehProcessor.kt").exists()) it else java.io.File(it, "..")
-        }
-        val proc = java.io.File(root, "app/src/main/java/com/example/camera/PortraitBokehProcessor.kt").readText()
-        val depth = java.io.File(root, "app/src/main/java/com/example/camera/OfflineDepthEstimator.kt").readText()
-        assertFalse("Live Bokeh must not stall Kryo cores with ViT depth", proc.contains("depthEstimator.requestLiveDepthRefresh("))
-        assertFalse("Live Bokeh must not apply drifting global rigid shift", proc.contains("LiveMaskTracker.computeFrameShift("))
-        assertFalse("Artificial rimFloor halo ring must be removed", depth.contains("val rimFloor ="))
     }
 }

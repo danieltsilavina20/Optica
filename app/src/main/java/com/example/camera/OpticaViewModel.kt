@@ -140,10 +140,11 @@ data class OpticaUiState(
         }
 
     val liveFocusDistanceNorm: Float
-        get() = PortraitBokehProcessor.computeFocusDofResponse(
+        get() = TucanaRoleClassifier.computeFocusDofResponse(
             focusDiopters = telemetry.focusDistanceDiopters,
             minFocusDistance = selectedCamera?.minFocusDistance ?: 0f,
             afFocused = liveAfFocused,
+            lensId = selectedCamera?.id,
         ).first
 
     val selectedCamera: CameraNodeInfo?
@@ -765,11 +766,11 @@ class OpticaViewModel(
             }
         }
 
-        // Hysteresis thresholds prevent flickering across Macro <-> 0.6x <-> 1x <-> 2x <-> 5x
+        // Real OV08A10 optical ratio on tucana is 91.9mm / 24.2mm = 3.80x (Xiaomi threshold: 3.7x)
         val macroThreshold = if (currentId == "4") 0.52f else 0.48f
         val uwThreshold = if (currentId == "3") 0.99f else 0.94f
         val mainThreshold = if (currentId == "0") 2.02f else 1.92f
-        val tele2xThreshold = if (currentId == "2") 5.05f else 4.82f
+        val tele2xThreshold = if (currentId == "5") 3.55f else 3.72f
 
         return when {
             hasMacro && targetGlobalZoom < macroThreshold ->
@@ -781,7 +782,7 @@ class OpticaViewModel(
             has2x && targetGlobalZoom < tele2xThreshold ->
                 "2" to (targetGlobalZoom / 2.0f).coerceAtLeast(1.0f)
             has5x && targetGlobalZoom >= tele2xThreshold ->
-                "5" to (targetGlobalZoom / 5.0f).coerceAtLeast(1.0f)
+                "5" to (targetGlobalZoom / 3.80f).coerceAtLeast(1.0f)
             has2x ->
                 "2" to (targetGlobalZoom / 2.0f).coerceAtLeast(1.0f)
             else ->
