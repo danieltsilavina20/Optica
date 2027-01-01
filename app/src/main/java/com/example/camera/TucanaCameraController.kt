@@ -155,6 +155,7 @@ class TucanaCameraController(
 
     @Volatile
     private var activeZoomRatio: Float = 1.0f
+    private var activeSatIsZooming: Boolean = false
 
     @Volatile
     private var pendingOpenZoomRatio: Float? = null
@@ -1527,13 +1528,28 @@ class TucanaCameraController(
     fun updateZoomRatio(sensorZoomRatio: Float) {
         val node = activeNode
         if (node == null) {
-            pendingOpenZoomRatio = sensorZoomRatio.coerceAtLeast(1.0f)
+            pendingOpenZoomRatio = sensorZoomRatio.coerceAtLeast(TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM)
             return
         }
-        val clamped = sensorZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        val minAllowed = if (TucanaRoleClassifier.isSatLogicalNode(node)) {
+            minOf(node.zoomRatioRange.first, TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM)
+        } else {
+            node.zoomRatioRange.first
+        }
+        val clamped = sensorZoomRatio.coerceIn(minAllowed, node.zoomRatioRange.second)
         pendingOpenZoomRatio = clamped
-        if (kotlin.math.abs(clamped - activeZoomRatio) < 0.005f) return
+        if (kotlin.math.abs(clamped - activeZoomRatio) < TucanaRoleClassifier.ZOOM_RATIO_TOLERANCE) return
         activeZoomRatio = clamped
+        cameraHandler.post {
+            applyLiveRepeatingSettingsLocked()
+        }
+    }
+
+    fun setSatIsZooming(zooming: Boolean) {
+        if (activeSatIsZooming == zooming) return
+        activeSatIsZooming = zooming
+        val node = activeNode ?: return
+        if (!TucanaRoleClassifier.isSatLogicalNode(node)) return
         cameraHandler.post {
             applyLiveRepeatingSettingsLocked()
         }
@@ -4525,9 +4541,23 @@ class TucanaCameraController(
         }
 
         val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-        val clampedZoom = zoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        val isSatLogical = TucanaRoleClassifier.isSatLogicalNode(node)
+        val effectiveMinZoom = if (isSatLogical) {
+            minOf(node.zoomRatioRange.first, TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM)
+        } else {
+            node.zoomRatioRange.first
+        }
+        val clampedZoom = zoomRatio.coerceIn(effectiveMinZoom, node.zoomRatioRange.second)
         val canUseZoomRatioApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             requestKeySet.contains(CaptureRequest.CONTROL_ZOOM_RATIO.name)
+        // On Xiaomi tucana logical SAT (180/120/60/62), sub-1.0x ultra-wide zoom requires
+        // unclamped negative SCALER_CROP_REGION coordinates (MiuiCamera HybridZoomingSystem.toCropRegion).
+        val useMiuiSatNegativeCrop = isSatLogical &&
+            clampedZoom < 0.999f &&
+            activeArray != null &&
+            activeArray.width() > 0 &&
+            activeArray.height() > 0 &&
+            requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
         // tucana ID 5 (OV08A10, opMode=0xF004) ignores zoom on YUV/still streams while echoing
         // requested crop/ratio in TotalCaptureResult. On reader-only / non-preview still capture,
         // force 1.0x uncropped so software cropping produces the exact requested FOV with zero
@@ -4546,6 +4576,14 @@ class TucanaCameraController(
             if (requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)) {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, activeArray.width(), activeArray.height()))
             }
+        } else if (useMiuiSatNegativeCrop && activeArray != null) {
+            if (canUseZoomRatioApi) {
+                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f)
+            }
+            builder.set(
+                CaptureRequest.SCALER_CROP_REGION,
+                TucanaRoleClassifier.computeMiuiSatCropRegion(clampedZoom, activeArray),
+            )
         } else if (canUseZoomRatioApi) {
             if (activeArray != null && activeArray.width() > 0 && activeArray.height() > 0 &&
                 requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
@@ -4561,7 +4599,12 @@ class TucanaCameraController(
         } else if (activeArray != null && activeArray.width() > 0 && activeArray.height() > 0 &&
             requestKeySet.contains(CaptureRequest.SCALER_CROP_REGION.name)
         ) {
-            if (clampedZoom <= 1.01f) {
+            if (isSatLogical) {
+                builder.set(
+                    CaptureRequest.SCALER_CROP_REGION,
+                    TucanaRoleClassifier.computeMiuiSatCropRegion(clampedZoom, activeArray),
+                )
+            } else if (clampedZoom <= 1.01f) {
                 builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(0, 0, activeArray.width(), activeArray.height()))
             } else {
                 val cropW = (activeArray.width() / clampedZoom).roundToInt().coerceIn(2, activeArray.width())
@@ -4569,6 +4612,26 @@ class TucanaCameraController(
                 val left = (activeArray.width() - cropW) / 2
                 val top = (activeArray.height() - cropH) / 2
                 builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+            }
+        }
+
+        // Verified live tucana vendor tags for smooth SAT zoom switching
+        if (isSatLogical) {
+            if (requestKeySet.contains("xiaomi.smoothTransition.enabled")) {
+                setVendorByteKey(builder, "xiaomi.smoothTransition.enabled", 1.toByte())
+            }
+            if (requestKeySet.contains("xiaomi.smoothTransition.fallback")) {
+                setVendorByteKey(builder, "xiaomi.smoothTransition.fallback", 1.toByte())
+            }
+            if (requestKeySet.contains("xiaomi.satIsZooming.satIsZooming")) {
+                setVendorByteKey(
+                    builder,
+                    "xiaomi.satIsZooming.satIsZooming",
+                    if (activeSatIsZooming) 1.toByte() else 0.toByte(),
+                )
+            }
+            if (requestKeySet.contains("xiaomi.sat.targetzoom")) {
+                setVendorFloatKey(builder, "xiaomi.sat.targetzoom", clampedZoom)
             }
         }
 
@@ -4776,6 +4839,16 @@ class TucanaCameraController(
             true
         }.getOrDefault(false)
     }
+
+    private fun setVendorFloatKey(
+        builder: CaptureRequest.Builder,
+        keyName: String,
+        value: Float,
+    ): Boolean = runCatching {
+        val key = CaptureRequest.Key(keyName, Float::class.javaObjectType)
+        builder.set(key, value)
+        true
+    }.getOrDefault(false)
 
     private fun selectSafeFpsRange(
         ranges: List<Range<Int>>,

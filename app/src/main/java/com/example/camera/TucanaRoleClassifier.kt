@@ -1,5 +1,6 @@
 package com.example.camera
 
+import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.os.Build
@@ -11,6 +12,35 @@ import com.example.camera.model.TucanaHalCapabilities
 import kotlin.math.abs
 
 object TucanaRoleClassifier {
+
+    /** Matches MiuiCamera HybridZoomingSystem.TOLERANCE_FOR_ZOOM_RATIO_CHANGED */
+    const val ZOOM_RATIO_TOLERANCE = 0.01f
+
+    /** Matches MiuiCamera HybridZoomingSystem.FLOAT_ZOOM_RATIO_ULTR */
+    const val SAT_ULTRA_WIDE_MIN_ZOOM = 0.6f
+
+    /**
+     * Exact port of MiuiCamera HybridZoomingSystem.toCropRegion(zoomRatio, activeArray).
+     * Intentionally does NOT clamp below 1.0x so negative coordinates (e.g. Rect(-2005, -1503, 8021, 6015)
+     * at 0.6x on 6016x4512) signal the Qualcomm CamX SAT HAL to switch to the ultra-wide sensor.
+     */
+    fun computeMiuiSatCropRegion(
+        zoomRatio: Float,
+        activeArray: Rect,
+    ): Rect {
+        val safeZoom = if (zoomRatio.isFinite() && zoomRatio > 0f) zoomRatio else 1.0f
+        val cx = activeArray.width() / 2
+        val cy = activeArray.height() / 2
+        val halfW = (activeArray.width().toFloat() / (2.0f * safeZoom)).toInt()
+        val halfH = (activeArray.height().toFloat() / (2.0f * safeZoom)).toInt()
+        return Rect(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+    }
+
+    fun isSatLogicalNode(node: CameraNodeInfo): Boolean {
+        val role = node.xiaomiCameraRole
+        return role in setOf(60, 62, 120, 180) ||
+            node.id in setOf("6", "8", "10", "11", "60", "62", "120", "180")
+    }
 
     data class RoleClassification(
         val shortBadge: String,

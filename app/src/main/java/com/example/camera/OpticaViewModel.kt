@@ -642,20 +642,26 @@ class OpticaViewModel(
         if (!state.hasCameraPermission || state.selectedCameraId == null) return
         if (snapshotProvider != null) lastSnapshotProvider = snapshotProvider
         val targetZoom = rawTargetZoom.coerceIn(state.minGlobalZoom, state.maxGlobalZoom)
-        if (abs(targetZoom - state.globalZoom) < 0.004f) return
+        if (abs(targetZoom - state.globalZoom) < TucanaRoleClassifier.ZOOM_RATIO_TOLERANCE) return
 
         val currentId = state.selectedCameraId
-        val activeBase = if (currentId == "4") 0.4f else OpticaUiState.baseZoomForLens(currentId)
+        val isLogicalSatActive = state.selectedCamera?.let { TucanaRoleClassifier.isSatLogicalNode(it) } == true
+        val activeBase = when {
+            isLogicalSatActive -> 1.0f
+            currentId == "4" -> 0.4f
+            else -> OpticaUiState.baseZoomForLens(currentId)
+        }
         val activeSensorMax = state.selectedCamera?.zoomRatioRange?.second ?: 10f
 
-        // Smooth 60fps digital continuity on active sensor (Macro stays at 1.0x sensor zoom until exit)
-        val immediateSensorZoom = if (currentId == "4") {
-            1.0f
-        } else {
-            (targetZoom / activeBase).coerceIn(1.0f, activeSensorMax)
+        // Smooth 60fps digital continuity on active sensor (Macro stays at 1.0x; logical SAT accepts 0.6x..50x)
+        val immediateSensorZoom = when {
+            currentId == "4" -> 1.0f
+            isLogicalSatActive -> targetZoom.coerceIn(TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM, activeSensorMax)
+            else -> (targetZoom / activeBase).coerceIn(1.0f, activeSensorMax)
         }
         pendingInitialSensorZoom = immediateSensorZoom
         _uiState.update { it.copy(globalZoom = targetZoom, isZoomActive = true) }
+        controller.setSatIsZooming(true)
         controller.updateZoomRatio(immediateSensorZoom)
         scheduleZoomIdleCollapse()
 
@@ -724,6 +730,7 @@ class OpticaViewModel(
         zoomIdleCollapseJob?.cancel()
         zoomIdleCollapseJob = viewModelScope.launch {
             delay(1500L)
+            controller.setSatIsZooming(false)
             _uiState.update { it.copy(isZoomActive = false, isZoomRulerExpanded = false) }
         }
     }

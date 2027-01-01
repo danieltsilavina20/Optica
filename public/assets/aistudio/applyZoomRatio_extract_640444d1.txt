@@ -1,0 +1,424 @@
+      name          : 'applyZoomRatio'
+      type          : '(Landroid/hardware/camera2/CaptureRequest$Builder;Lcom/android/camera2/CameraCapabilities;Lcom/android/camera2/CameraConfigs;)V'
+      access        : 0x0008 (STATIC)
+      code          -
+      registers     : 7
+      ins           : 3
+      outs          : 3
+      insns size    : 143 16-bit code units
+5e989c:                                        |[5e989c] com.android.camera2.CaptureRequestBuilder.applyZoomRatio:(Landroid/hardware/camera2/CaptureRequest$Builder;Lcom/android/camera2/CameraCapabilities;Lcom/android/camera2/CameraConfigs;)V
+5e98ac: 3904 0300                              |0000: if-nez v4, 0003 // +0003
+5e98b0: 0e00                                   |0002: return-void
+5e98b2: 7130 dd92 5406                         |0003: invoke-static {v4, v5, v6}, Lcom/android/camera2/CaptureRequestBuilder;.applyTargetZoom:(Landroid/hardware/camera2/CaptureRequest$Builder;Lcom/android/camera2/CameraCapabilities;Lcom/android/camera2/CameraConfigs;)V // method@92dd
+5e98b8: 3806 0700                              |0006: if-eqz v6, 000d // +0007
+5e98bc: 6e10 8491 0600                         |0008: invoke-virtual {v6}, Lcom/android/camera2/CameraConfigs;.getZoomRatio:()F // method@9184
+5e98c2: 0a06                                   |000b: move-result v6
+5e98c4: 2803                                   |000c: goto 000f // +0003
+5e98c6: 1506 803f                              |000d: const/high16 v6, #int 1065353216 // #3f80
+5e98ca: 6000 ac02                              |000f: sget v0, Landroid/os/Build$VERSION;.SDK_INT:I // field@02ac
+5e98ce: 1301 1e00                              |0011: const/16 v1, #int 30 // #1e
+5e98d2: 3410 3900                              |0013: if-lt v0, v1, 004c // +0039
+5e98d6: 6e10 0f91 0500                         |0015: invoke-virtual {v5}, Lcom/android/camera2/CameraCapabilities;.isZoomRatioSupported:()Z // method@910f
+5e98dc: 0a00                                   |0018: move-result v0
+5e98de: 3800 3300                              |0019: if-eqz v0, 004c // +0033
+5e98e2: 7120 f65d 6400                         |001b: invoke-static {v4, v6}, Lcom/android/camera/lib/compatibility/util/CompatibilityUtils;.applyZoomRatio:(Landroid/hardware/camera2/CaptureRequest$Builder;F)V // method@5df6
+5e98e8: 6e10 3190 0500                         |001e: invoke-virtual {v5}, Lcom/android/camera2/CameraCapabilities;.getActiveArraySize:()Landroid/graphics/Rect; // method@9031
+5e98ee: 0c00                                   |0021: move-result-object v0
+5e98f0: 7120 e21b 0600                         |0022: invoke-static {v6, v0}, Lcom/android/camera/HybridZoomingSystem;.toCropRegion:(FLandroid/graphics/Rect;)Landroid/graphics/Rect; // method@1be2
+5e98f6: 0c00                                   |0025: move-result-object v0
+5e98f8: 7120 fe7f 0400                         |0026: invoke-static {v4, v0}, Lcom/android/camera/trackfocus/TrackFocusRequestTag;.applyCropRegion:(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/graphics/Rect;)V // method@7ffe
+5e98fe: 6204 6398                              |0029: sget-object v4, Lcom/android/camera2/CaptureRequestBuilder;.TAG:Ljava/lang/String; // field@9863
+5e9902: 2200 b61c                              |002b: new-instance v0, Ljava/lang/StringBuilder; // type@1cb6
+5e9906: 7010 50f2 0000                         |002d: invoke-direct {v0}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+5e990c: 1a01 8f62                              |0030: const-string v1, "applyZoomRatio-R: cameraId: " // string@628f
+5e9910: 6e20 5af2 1000                         |0032: invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e9916: 6e10 3a90 0500                         |0035: invoke-virtual {v5}, Lcom/android/camera2/CameraCapabilities;.getCameraId:()I // method@903a
+5e991c: 0a05                                   |0038: move-result v5
+5e991e: 6e20 56f2 5000                         |0039: invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+5e9924: 1a05 7e02                              |003c: const-string v5, " zoomRatio: " // string@027e
+5e9928: 6e20 5af2 5000                         |003e: invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e992e: 6e20 55f2 6000                         |0041: invoke-virtual {v0, v6}, Ljava/lang/StringBuilder;.append:(F)Ljava/lang/StringBuilder; // method@f255
+5e9934: 6e10 63f2 0000                         |0044: invoke-virtual {v0}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+5e993a: 0c05                                   |0047: move-result-object v5
+5e993c: 7120 605e 5400                         |0048: invoke-static {v4, v5}, Lcom/android/camera/log/Log;.d:(Ljava/lang/String;Ljava/lang/String;)I // method@5e60
+5e9942: 2843                                   |004b: goto 008e // +0043
+5e9944: 6e10 3190 0500                         |004c: invoke-virtual {v5}, Lcom/android/camera2/CameraCapabilities;.getActiveArraySize:()Landroid/graphics/Rect; // method@9031
+5e994a: 0c00                                   |004f: move-result-object v0
+5e994c: 7120 e21b 0600                         |0050: invoke-static {v6, v0}, Lcom/android/camera/HybridZoomingSystem;.toCropRegion:(FLandroid/graphics/Rect;)Landroid/graphics/Rect; // method@1be2
+5e9952: 0c01                                   |0053: move-result-object v1
+5e9954: 6202 7602                              |0054: sget-object v2, Landroid/hardware/camera2/CaptureRequest;.SCALER_CROP_REGION:Landroid/hardware/camera2/CaptureRequest$Key; // field@0276
+5e9958: 6e30 9706 2401                         |0056: invoke-virtual {v4, v2, v1}, Landroid/hardware/camera2/CaptureRequest$Builder;.set:(Landroid/hardware/camera2/CaptureRequest$Key;Ljava/lang/Object;)V // method@0697
+5e995e: 7120 fe7f 1400                         |0059: invoke-static {v4, v1}, Lcom/android/camera/trackfocus/TrackFocusRequestTag;.applyCropRegion:(Landroid/hardware/camera2/CaptureRequest$Builder;Landroid/graphics/Rect;)V // method@7ffe
+5e9964: 6204 6398                              |005c: sget-object v4, Lcom/android/camera2/CaptureRequestBuilder;.TAG:Ljava/lang/String; // field@9863
+5e9968: 2202 b61c                              |005e: new-instance v2, Ljava/lang/StringBuilder; // type@1cb6
+5e996c: 7010 50f2 0200                         |0060: invoke-direct {v2}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+5e9972: 1a03 8e62                              |0063: const-string v3, "applyZoomRatio(): cameraId = " // string@628e
+5e9976: 6e20 5af2 3200                         |0065: invoke-virtual {v2, v3}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e997c: 6e10 3a90 0500                         |0068: invoke-virtual {v5}, Lcom/android/camera2/CameraCapabilities;.getCameraId:()I // method@903a
+5e9982: 0a05                                   |006b: move-result v5
+5e9984: 6e20 56f2 5200                         |006c: invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+5e998a: 1a05 5205                              |006f: const-string v5, ", zoomRatio = " // string@0552
+5e998e: 6e20 5af2 5200                         |0071: invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e9994: 6e20 55f2 6200                         |0074: invoke-virtual {v2, v6}, Ljava/lang/StringBuilder;.append:(F)Ljava/lang/StringBuilder; // method@f255
+5e999a: 1a05 6003                              |0077: const-string v5, ", activeArraySize = " // string@0360
+5e999e: 6e20 5af2 5200                         |0079: invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e99a4: 6e20 59f2 0200                         |007c: invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;.append:(Ljava/lang/Object;)Ljava/lang/StringBuilder; // method@f259
+5e99aa: 1a05 9b03                              |007f: const-string v5, ", cropRegion = " // string@039b
+5e99ae: 6e20 5af2 5200                         |0081: invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e99b4: 6e20 59f2 1200                         |0084: invoke-virtual {v2, v1}, Ljava/lang/StringBuilder;.append:(Ljava/lang/Object;)Ljava/lang/StringBuilder; // method@f259
+5e99ba: 6e10 63f2 0200                         |0087: invoke-virtual {v2}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+5e99c0: 0c05                                   |008a: move-result-object v5
+5e99c2: 7120 7b5e 5400                         |008b: invoke-static {v4, v5}, Lcom/android/camera/log/Log;.v:(Ljava/lang/String;Ljava/lang/String;)I // method@5e7b
+5e99c8: 0e00                                   |008e: return-void
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #111              : (in Lcom/android/camera2/CaptureRequestBuilder;)
+      name          : 'applyZsl'
+      type          : '(Landroid/hardware/camera2/CaptureRequest$Builder;Lcom/android/camera2/CameraConfigs;)V'
+      access        : 0x0008 (STATIC)
+      code          -
+      registers     : 5
+      ins           : 2
+      outs          : 2
+      insns size    : 33 16-bit code units
+5e99cc:                                        |[5e99cc] com.android.camera2.CaptureRequestBuilder.applyZsl:(Landroid/hardware/camera2/CaptureRequest$Builder;Lcom/android/camera2/CameraConfigs;)V
+5e99dc: 3903 0300                              |0000: if-nez v3, 0003 // +0003
+5e99e0: 0e00                                   |0002: return-void
+5e99e2: 6e10 ca91 0400                         |0003: invoke-virtual {v4}, Lcom/android/camera2/CameraConfigs;.isZslEnabled:()Z // method@91ca
+5e99e8: 0a04                                   |0006: move-result v4
+5e99ea: 6200 6398                              |0007: sget-object v0, Lcom/android/camera2/CaptureRequestBuilder;.TAG:Ljava/lang/String; // field@9863
+5e99ee: 2201 b61c                              |0009: new-instance v1, Ljava/lang/StringBuilder; // type@1cb6
+5e99f2: 7010 50f2 0100                         |000b: invoke-direct {v1}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+5e99f8: 1a02 9262                              |000e: const-string v2, "applyZsl(): " // string@6292
+5e99fc: 6e20 5af2 2100                         |0010: invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e9a02: 6e20 5bf2 4100                         |0013: invoke-virtual {v1, v4}, Ljava/lang/StringBuilder;.append:(Z)Ljava/lang/StringBuilder; // method@f25b
+5e9a08: 6e10 63f2 0100                         |0016: invoke-virtual {v1}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+5e9a0e: 0c01                                   |0019: move-result-object v1
+5e9a10: 7120 7b5e 1000                         |001a: invoke-static {v0, v1}, Lcom/android/camera/log/Log;.v:(Ljava/lang/String;Ljava/lang/String;)I // method@5e7b
+5e9a16: 7120 cd97 4300                         |001d: invoke-static {v3, v4}, Lcom/android/camera2/compat/MiCameraCompat;.applyZsl:(Landroid/hardware/camera2/CaptureRequest$Builder;Z)V // method@97cd
+5e9a1c: 0e00                                   |0020: return-void
+      catches       : (none)
+      positions     :
+      locals        :
+
+  Virtual methods   -
+  source_file_idx   : 0 ()
+
+Class #4398            -
+  Class descriptor  : 'Lcom/android/camera2/CaptureResultParser;'
+  Access flags      : 0x0001 (PUBLIC)
+  Superclass        : 'Ljava/lang/Object;'
+  Interfaces        -
+  Static fields     -
+    #0              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'AECGAIN_THRESHOLD'
+      type          : 'F'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : 2
+    #1              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'DEBUG_ENABLED'
+      type          : 'Z'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : false
+    #2              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'TAG'
+      type          : 'Ljava/lang/String;'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : "CaptureResultParser"
+  Instance fields   -
+  Direct methods    -
+    #0              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : '<clinit>'
+      type          : '()V'
+      access        : 0x10008 (STATIC CONSTRUCTOR)
+      code          -
+      registers     : 2
+      ins           : 0
+      outs          : 2
+      insns size    : 14 16-bit code units
+5e9a20:                                        |[5e9a20] com.android.camera2.CaptureResultParser.<clinit>:()V
+5e9a30: 1c00 d713                              |0000: const-class v0, Lcom/android/camera2/CaptureResultParser; // type@13d7
+5e9a34: 6e10 68f1 0000                         |0002: invoke-virtual {v0}, Ljava/lang/Class;.getSimpleName:()Ljava/lang/String; // method@f168
+5e9a3a: 0c00                                   |0005: move-result-object v0
+5e9a3c: 1231                                   |0006: const/4 v1, #int 3 // #3
+5e9a3e: 7120 0c0a 1000                         |0007: invoke-static {v0, v1}, Landroid/util/Log;.isLoggable:(Ljava/lang/String;I)Z // method@0a0c
+5e9a44: 0a00                                   |000a: move-result v0
+5e9a46: 6a00 6598                              |000b: sput-boolean v0, Lcom/android/camera2/CaptureResultParser;.DEBUG_ENABLED:Z // field@9865
+5e9a4a: 0e00                                   |000d: return-void
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #1              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : '<init>'
+      type          : '()V'
+      access        : 0x10001 (PUBLIC CONSTRUCTOR)
+      code          -
+      registers     : 1
+      ins           : 1
+      outs          : 1
+      insns size    : 4 16-bit code units
+5e9a4c:                                        |[5e9a4c] com.android.camera2.CaptureResultParser.<init>:()V
+5e9a5c: 7010 eef1 0000                         |0000: invoke-direct {v0}, Ljava/lang/Object;.<init>:()V // method@f1ee
+5e9a62: 0e00                                   |0003: return-void
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #2              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAECFrameControl'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AECFrameControl;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 9 16-bit code units
+5e9a64:                                        |[5e9a64] com.android.camera2.CaptureResultParser.getAECFrameControl:(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AECFrameControl;
+5e9a74: 6200 669b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.AEC_FRAME_CONTROL:Lcom/android/camera2/vendortag/VendorTag; // field@9b66
+5e9a78: 7120 1c9b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueSafely:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b1c
+5e9a7e: 0c01                                   |0005: move-result-object v1
+5e9a80: 1f01 b415                              |0006: check-cast v1, Lcom/android/camera2/vendortag/struct/AECFrameControl; // type@15b4
+5e9a84: 1101                                   |0008: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #3              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAFFrameControl'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AFFrameControl;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 9 16-bit code units
+5e9a88:                                        |[5e9a88] com.android.camera2.CaptureResultParser.getAFFrameControl:(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AFFrameControl;
+5e9a98: 6200 689b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.AF_FRAME_CONTROL:Lcom/android/camera2/vendortag/VendorTag; // field@9b68
+5e9a9c: 7120 1c9b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueSafely:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b1c
+5e9aa2: 0c01                                   |0005: move-result-object v1
+5e9aa4: 1f01 b815                              |0006: check-cast v1, Lcom/android/camera2/vendortag/struct/AFFrameControl; // type@15b8
+5e9aa8: 1101                                   |0008: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #4              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAWBFrameControl'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AWBFrameControl;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 9 16-bit code units
+5e9aac:                                        |[5e9aac] com.android.camera2.CaptureResultParser.getAWBFrameControl:(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/AWBFrameControl;
+5e9abc: 6200 7a9b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.AWB_FRAME_CONTROL:Lcom/android/camera2/vendortag/VendorTag; // field@9b7a
+5e9ac0: 7120 1c9b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueSafely:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b1c
+5e9ac6: 0c01                                   |0005: move-result-object v1
+5e9ac8: 1f01 bb15                              |0006: check-cast v1, Lcom/android/camera2/vendortag/struct/AWBFrameControl; // type@15bb
+5e9acc: 1101                                   |0008: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #5              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAecLux'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 17 16-bit code units
+5e9ad0:                                        |[5e9ad0] com.android.camera2.CaptureResultParser.getAecLux:(Landroid/hardware/camera2/CaptureResult;)F
+5e9ae0: 6200 679b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.AEC_LUX:Lcom/android/camera2/vendortag/VendorTag; // field@9b67
+5e9ae4: 7120 1c9b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueSafely:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b1c
+5e9aea: 0c01                                   |0005: move-result-object v1
+5e9aec: 1f01 951c                              |0006: check-cast v1, Ljava/lang/Float; // type@1c95
+5e9af0: 3901 0400                              |0008: if-nez v1, 000c // +0004
+5e9af4: 1201                                   |000a: const/4 v1, #int 0 // #0
+5e9af6: 2805                                   |000b: goto 0010 // +0005
+5e9af8: 6e10 90f1 0100                         |000c: invoke-virtual {v1}, Ljava/lang/Float;.floatValue:()F // method@f190
+5e9afe: 0a01                                   |000f: move-result v1
+5e9b00: 0f01                                   |0010: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #6              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAsdDetectedModes'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)I'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 17 16-bit code units
+5e9b04:                                        |[5e9b04] com.android.camera2.CaptureResultParser.getAsdDetectedModes:(Landroid/hardware/camera2/CaptureResult;)I
+5e9b14: 6200 6b9b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.AI_SCENE_DETECTED:Lcom/android/camera2/vendortag/VendorTag; // field@9b6b
+5e9b18: 7120 189b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueQuietly:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b18
+5e9b1e: 0c01                                   |0005: move-result-object v1
+5e9b20: 1f01 9c1c                              |0006: check-cast v1, Ljava/lang/Integer; // type@1c9c
+5e9b24: 3801 0700                              |0008: if-eqz v1, 000f // +0007
+5e9b28: 6e10 aff1 0100                         |000a: invoke-virtual {v1}, Ljava/lang/Integer;.intValue:()I // method@f1af
+5e9b2e: 0a01                                   |000d: move-result v1
+5e9b30: 0f01                                   |000e: return v1
+5e9b32: 1201                                   |000f: const/4 v1, #int 0 // #0
+5e9b34: 0f01                                   |0010: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #7              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getAwbCct'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)Ljava/lang/Integer;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 20 16-bit code units
+5e9b38:                                        |[5e9b38] com.android.camera2.CaptureResultParser.getAwbCct:(Landroid/hardware/camera2/CaptureResult;)Ljava/lang/Integer;
+5e9b48: 3901 0b00                              |0000: if-nez v1, 000b // +000b
+5e9b4c: 6201 6698                              |0002: sget-object v1, Lcom/android/camera2/CaptureResultParser;.TAG:Ljava/lang/String; // field@9866
+5e9b50: 1a00 5b81                              |0004: const-string v0, "getAwbCct, capture result is null" // string@815b
+5e9b54: 7120 5f5e 0100                         |0006: invoke-static {v1, v0}, Lcom/android/camera/log/Log;.c:(Ljava/lang/String;Ljava/lang/String;)I // method@5e5f
+5e9b5a: 1201                                   |0009: const/4 v1, #int 0 // #0
+5e9b5c: 1101                                   |000a: return-object v1
+5e9b5e: 6200 d79b                              |000b: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.USE_CUSTOM_WB:Lcom/android/camera2/vendortag/VendorTag; // field@9bd7
+5e9b62: 7120 189b 0100                         |000d: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueQuietly:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b18
+5e9b68: 0c01                                   |0010: move-result-object v1
+5e9b6a: 1f01 9c1c                              |0011: check-cast v1, Ljava/lang/Integer; // type@1c9c
+5e9b6e: 1101                                   |0013: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #8              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getBeautyBodySlimCountResult'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)I'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 17 16-bit code units
+5e9b70:                                        |[5e9b70] com.android.camera2.CaptureResultParser.getBeautyBodySlimCountResult:(Landroid/hardware/camera2/CaptureResult;)I
+5e9b80: 6200 7d9b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.BEAUTY_BODY_SLIM_COUNT:Lcom/android/camera2/vendortag/VendorTag; // field@9b7d
+5e9b84: 7120 1c9b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueSafely:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b1c
+5e9b8a: 0c01                                   |0005: move-result-object v1
+5e9b8c: 1f01 9c1c                              |0006: check-cast v1, Ljava/lang/Integer; // type@1c9c
+5e9b90: 3801 0700                              |0008: if-eqz v1, 000f // +0007
+5e9b94: 6e10 aff1 0100                         |000a: invoke-virtual {v1}, Ljava/lang/Integer;.intValue:()I // method@f1af
+5e9b9a: 0a01                                   |000d: move-result v1
+5e9b9c: 0f01                                   |000e: return v1
+5e9b9e: 1201                                   |000f: const/4 v1, #int 0 // #0
+5e9ba0: 0f01                                   |0010: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #9              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getCaptureExpTime'
+      type          : '(Lcom/android/camera2/CameraCapabilities;Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/CaptureExpTimes;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 3
+      ins           : 2
+      outs          : 2
+      insns size    : 22 16-bit code units
+5e9ba4:                                        |[5e9ba4] com.android.camera2.CaptureResultParser.getCaptureExpTime:(Lcom/android/camera2/CameraCapabilities;Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/CaptureExpTimes;
+5e9bb4: 3801 1400                              |0000: if-eqz v1, 0014 // +0014
+5e9bb8: 6200 d29b                              |0002: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.SUPER_NIGHT_SE_CAPTURE_TIME:Lcom/android/camera2/vendortag/VendorTag; // field@9bd2
+5e9bbc: 6e10 0d9b 0000                         |0004: invoke-virtual {v0}, Lcom/android/camera2/vendortag/VendorTag;.getName:()Ljava/lang/String; // method@9b0d
+5e9bc2: 0c00                                   |0007: move-result-object v0
+5e9bc4: 6e20 0791 0100                         |0008: invoke-virtual {v1, v0}, Lcom/android/camera2/CameraCapabilities;.isTagDefined:(Ljava/lang/String;)Z // method@9107
+5e9bca: 0a01                                   |000b: move-result v1
+5e9bcc: 3901 0300                              |000c: if-nez v1, 000f // +0003
+5e9bd0: 2806                                   |000e: goto 0014 // +0006
+5e9bd2: 7110 4b9f 0200                         |000f: invoke-static {v2}, Lcom/android/camera2/vendortag/struct/CaptureExpTimes;.parseCaptureExpTimes:(Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/CaptureExpTimes; // method@9f4b
+5e9bd8: 0c01                                   |0012: move-result-object v1
+5e9bda: 1101                                   |0013: return-object v1
+5e9bdc: 1201                                   |0014: const/4 v1, #int 0 // #0
+5e9bde: 1101                                   |0015: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #10              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getDxoAsdScene'
+      type          : '(Lcom/android/camera2/CameraCapabilities;Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene;'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 3
+      ins           : 2
+      outs          : 2
+      insns size    : 87 16-bit code units
+5e9be0:                                        |[5e9be0] com.android.camera2.CaptureResultParser.getDxoAsdScene:(Lcom/android/camera2/CameraCapabilities;Landroid/hardware/camera2/CaptureResult;)Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene;
+5e9bf0: 3802 4a00                              |0000: if-eqz v2, 004a // +004a
+5e9bf4: 3901 0300                              |0002: if-nez v1, 0005 // +0003
+5e9bf8: 2846                                   |0004: goto 004a // +0046
+5e9bfa: 6200 979b                              |0005: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.DXO_ASD_SCENE:Lcom/android/camera2/vendortag/VendorTag; // field@9b97
+5e9bfe: 6e10 0d9b 0000                         |0007: invoke-virtual {v0}, Lcom/android/camera2/vendortag/VendorTag;.getName:()Ljava/lang/String; // method@9b0d
+5e9c04: 0c00                                   |000a: move-result-object v0
+5e9c06: 6e20 0791 0100                         |000b: invoke-virtual {v1, v0}, Lcom/android/camera2/CameraCapabilities;.isTagDefined:(Ljava/lang/String;)Z // method@9107
+5e9c0c: 0a01                                   |000e: move-result v1
+5e9c0e: 3901 2400                              |000f: if-nez v1, 0033 // +0024
+5e9c12: 6201 6698                              |0011: sget-object v1, Lcom/android/camera2/CaptureResultParser;.TAG:Ljava/lang/String; // field@9866
+5e9c16: 2202 b61c                              |0013: new-instance v2, Ljava/lang/StringBuilder; // type@1cb6
+5e9c1a: 7010 50f2 0200                         |0015: invoke-direct {v2}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+5e9c20: 1a00 6684                              |0018: const-string v0, "getDxoAsdScene, tag not define:" // string@8466
+5e9c24: 6e20 5af2 0200                         |001a: invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e9c2a: 6200 979b                              |001d: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.DXO_ASD_SCENE:Lcom/android/camera2/vendortag/VendorTag; // field@9b97
+5e9c2e: 6e10 0d9b 0000                         |001f: invoke-virtual {v0}, Lcom/android/camera2/vendortag/VendorTag;.getName:()Ljava/lang/String; // method@9b0d
+5e9c34: 0c00                                   |0022: move-result-object v0
+5e9c36: 6e20 5af2 0200                         |0023: invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+5e9c3c: 6e10 63f2 0200                         |0026: invoke-virtual {v2}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+5e9c42: 0c02                                   |0029: move-result-object v2
+5e9c44: 7120 5f5e 2100                         |002a: invoke-static {v1, v2}, Lcom/android/camera/log/Log;.c:(Ljava/lang/String;Ljava/lang/String;)I // method@5e5f
+5e9c4a: 2201 c915                              |002d: new-instance v1, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene; // type@15c9
+5e9c4e: 7010 789f 0100                         |002f: invoke-direct {v1}, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene;.<init>:()V // method@9f78
+5e9c54: 1101                                   |0032: return-object v1
+5e9c56: 6201 979b                              |0033: sget-object v1, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.DXO_ASD_SCENE:Lcom/android/camera2/vendortag/VendorTag; // field@9b97
+5e9c5a: 7120 189b 1200                         |0035: invoke-static {v2, v1}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueQuietly:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b18
+5e9c60: 0c01                                   |0038: move-result-object v1
+5e9c62: 1f01 c915                              |0039: check-cast v1, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene; // type@15c9
+5e9c66: 3901 0e00                              |003b: if-nez v1, 0049 // +000e
+5e9c6a: 6201 6698                              |003d: sget-object v1, Lcom/android/camera2/CaptureResultParser;.TAG:Ljava/lang/String; // field@9866
+5e9c6e: 1a02 6584                              |003f: const-string v2, "getDxoAsdScene, scene is null" // string@8465
+5e9c72: 7120 5f5e 2100                         |0041: invoke-static {v1, v2}, Lcom/android/camera/log/Log;.c:(Ljava/lang/String;Ljava/lang/String;)I // method@5e5f
+5e9c78: 2201 c915                              |0044: new-instance v1, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene; // type@15c9
+5e9c7c: 7010 789f 0100                         |0046: invoke-direct {v1}, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene;.<init>:()V // method@9f78
+5e9c82: 1101                                   |0049: return-object v1
+5e9c84: 6201 6698                              |004a: sget-object v1, Lcom/android/camera2/CaptureResultParser;.TAG:Ljava/lang/String; // field@9866
+5e9c88: 1a02 6484                              |004c: const-string v2, "getDxoAsdScene, capture result is null, or capability is null." // string@8464
+5e9c8c: 7120 5f5e 2100                         |004e: invoke-static {v1, v2}, Lcom/android/camera/log/Log;.c:(Ljava/lang/String;Ljava/lang/String;)I // method@5e5f
+5e9c92: 2201 c915                              |0051: new-instance v1, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene; // type@15c9
+5e9c96: 7010 789f 0100                         |0053: invoke-direct {v1}, Lcom/android/camera2/vendortag/struct/MarshalQueryableDxoAsdScene$ASDScene;.<init>:()V // method@9f78
+5e9c9c: 1101                                   |0056: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #11              : (in Lcom/android/camera2/CaptureResultParser;)
+      name          : 'getExifValues'
+      type          : '(Landroid/hardware/camera2/CaptureResult;)[B'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 9 16-bit code units
+5e9ca0:                                        |[5e9ca0] com.android.camera2.CaptureResultParser.getExifValues:(Landroid/hardware/camera2/CaptureResult;)[B
+5e9cb0: 6200 9a9b                              |0000: sget-object v0, Lcom/android/camera2/vendortag/CaptureResultVendorTags;.EXIF_INFO_VALUES:Lcom/android/camera2/vendortag/VendorTag; // field@9b9a
+5e9cb4: 7120 189b 0100                         |0002: invoke-static {v1, v0}, Lcom/android/camera2/vendortag/VendorTagHelper;.getValueQuietly:(Landroid/hardware/camera2/CaptureResult;Lcom/android/camera2/vendortag/VendorTag;)Ljava/lang/Object; // method@9b18
+5e9cba: 0c01                                   |0005: move-result-object v1
+5e9cbc: 1f01 0d1e                              |0006: check-cast v1, [B // type@1e0d
+5e9cc0: 1101                                   |0008: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+

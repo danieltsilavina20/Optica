@@ -1,0 +1,732 @@
+================================================================================
+ZOOM CONTINU HYBRIDE (SEAMLESS) — LOGIQUE COMPLÈTE DE LA CAMÉRA ACTUELLE
+Document à donner à AI Studio pour créer une nouvelle application caméra
+qui exploite le zoom continu fluide, sans transition visible, de cette ROM.
+================================================================================
+Date d'analyse live : 2026-01-01 (appareil, pas de dump ancien)
+Appareil          : tucana (Mi CC9 Pro), Android 16, fingerprint affichée
+                    Xiaomi/raphael/raphael:11/RKQ1.200826.002 (spoof ROM)
+Caméra analysée   : com.android.camera INSTALLÉE sur l'appareil
+                    (/system/priv-app/MiuiCamera/MiuiCamera.apk, 165 828 925 o)
+Méthode (100 % live, ce boot-ci) :
+  1. `dumpsys media.camera` complet relevé en direct (15 devices).
+  2. Copie de l'APK installé + désassemblage frais des classes zoom
+     (dexdump ART) : HybridZoomingSystem, CaptureRequestBuilder,
+     CaptureRequestVendorTags, MiCameraCompat.
+  3. Lancement réel de la caméra com.android.camera/.Camera, taps sur les
+     stops de zoom (0.6 / 1 / 2 / 5 / 10 affichés à l'écran), screenshots,
+     et capture logcat complète de la séquence (7 384 à 12 543 lignes).
+  4. Lecture des réglages HAL CamX actuels : /vendor/etc/camera/
+     camxoverridesettings.txt, eisoverridesettings.txt, composants camera.
+Ce document est le SEUL livrable. Les fichiers bruts de preuve sont dans
+le sous-dossier brut/ du même projet (dumpsys, logcat, extraits dex).
+
+================================================================================
+0. RÉSUMÉ EXÉCUTIF — POURQUOI C'EST FLUIDE ET SANS TRANSITION VISIBLE
+================================================================================
+Le zoom continu de cette ROM ne repose PAS sur un changement de caméra
+visible côté app quand on franchit un seuil optique. Il repose sur 5 piliers :
+
+PILIER 1 — UNE SEULE SESSION SUR UN DEVICE LOGIQUE SAT.
+  Au démarrage du mode Photo arrière, l'app ne demande pas la caméra physique
+  « bogus 0 » (main). Son conteneur fait correspondre l'ID logique demandé
+  à l'ID réellement ouvert :
+      CAM_Camera2DataContainer: getActualOpenCameraId: mode=a3, id=0->180
+  La session preview est ouverte UNE FOIS sur le device logique 180
+  (rôle STANDALONE_SAT, logicalType=2, CONTROL_ZOOM_RATIO_RANGE [1.0, 50.0],
+  availableMaxDigitalZoom=50). Pendant toute la séquence de zoom live
+  (ratio 0.6 -> 45.77), les 134 requêtes applyZoomRatio portent TOUTES
+  cameraId = 180. Aucune réouverture, aucun flash noir, la Surface de
+  preview ne change jamais.
+
+PILIER 2 — LE CHANGEMENT DE CAPTEUR PHYSIQUE SE FAIT DANS LE HAL, PAR FRAME.
+  Le device 180 est un device logique multi-caméra du HAL CamX. Quand le
+  ratio traverse un seuil (ultra-wide -> main -> télé -> ultra-télé), c'est
+  le HAL qui change de capteur maître en interne, avec synchronisation
+  matérielle des capteurs (enableSensorHWSync=TRUE, multiCameraFrameSync=1,
+  enableSensorFpsMatch=TRUE dans camxoverridesettings.txt, vendor tag
+  com.qti.chi.multicamerasensorconfig.sensorsyncmodeconfig byte[8] présent
+  sur les devices), les frames des capteurs voisins étant déjà synchronisées
+  et prêtes avant la bascule. L'app ne voit rien : même device, même session.
+
+PILIER 3 — LE FONDU ENTRE CAPTEURS EST UN NŒUD HAL DÉDIÉ, PAS UNE ANIMATION APP.
+  Le pipeline CamX contient com.arcsoft.node.smoothtransition.so (+ tags
+  com.arcsoft.node.smoothtransition.* : SupportedFeature, CurrentMode,
+  ProcessedFrameNumber, FrameDimension, FrameDrop) et com.qti.node.stich.so
+  (fusion multi-caméra), plus libmulticam_optical_zoom_control.so,
+  libmulticam_video_optical_zoom.so, libmulticam_image_optical_zoom.so,
+  libarcsoft_dualcam_optical_zoom_control.so, libarcmulticamsat.so,
+  libswregistrationalgo.so. Pendant le franchissement, le nœud de transition
+  douce mélange les flux sortant/entrant sur plusieurs frames et publie
+  dans les métadonnées de résultat qui est le capteur maître
+  (xiaomi.smoothTransition.masterCameraId, .result, .detected) et le mode
+  de zoom optique courant (com.qti.chi.multicameraoutputmetadata.
+  OutputMetadataOpticalZoom). Résultat perçu : fondu enchaîné image par
+  image, aligné (registration) et synchronisé, sans saut de cadrage.
+
+PILIER 4 — L'APP PILOTE LE ZOOM EN CONTINU, FRAME PAR FRAME (~60 Hz).
+  Sur l'écran, le geste (pincement ou glissement sur la règle graduée)
+  produit une suite de ratios Float continus, un toutes les ~16 ms :
+  2.0964165, 2.209829, 2.3562028, 2.455139, 2.5367587... (logcat live).
+  Chaque pas reconstruit la requête preview avec le nouveau ratio,
+  recalcule le rectangle de crop centré, pose les vendor tags de zoom (§6)
+  et ré-émet la requête sur la MÊME session. La tolérance anti-spam
+  TOLERANCE_FOR_ZOOM_RATIO_CHANGED = 0.01 évite de réémettre si le ratio
+  n'a pas bougé significativement.
+
+PILIER 5 — LE RATIO EST ENCORE DUPLIQUÉ DANS DES TAGS QUE LE HAL CONSOMME.
+  En plus du crop/zoomRatio standard, l'app écrit à chaque requête :
+  targetZoom (le ratio cible Float), satIsZooming (vrai pendant le geste),
+  smoothTransition.enabled (+ fallback), ExtendedMaxZoom. Le HAL s'en sert
+  pour anticiper le changement de maître, pré-charger les flux du capteur
+  suivant et lisser la transition. Quand le geste se termine,
+  satIsZooming repasse à false (vu au logcat : applySatIsZooming:false).
+
+CONSÉQUENCE POUR LA NOUVELLE APP (la règle d'or à donner à AI Studio) :
+  Ouvrir UNE FOIS le device logique SAT (rôle 180 sur cette ROM, sinon
+  120, sinon 60) pour tout le zoom arrière continu, garder la même session
+  et la même Surface, et ne faire que mettre à jour, à chaque frame du
+  geste : CONTROL_ZOOM_RATIO + SCALER_CROP_REGION (formule §4.3, NON clampée
+  sur le device logique) + les vendor tags du §6. Ne jamais rouvrir la
+  caméra quand un seuil optique est franchi. Le repli sur les capteurs
+  physiques (§8) n'est qu'un filet de sécurité pour les ROM sans SAT.
+
+================================================================================
+1. CARTE LIVE DES 15 DEVICES (dumpsys media.camera de ce boot)
+================================================================================
+En-tête live : « Number of camera devices: 15 », provider
+« Camera Provider HAL legacy/0-41 (v2.5, remote) », HAL device@3.5.
+
+IMPORTANT, trouvé en live (diffère d'une ROM générique) : sur CET appareil,
+les camera IDs du framework SONT les rôles Xiaomi (« Device 2 maps to "20" »,
+« Device 6 maps to "60" »...). La prop vendor.camera.remapid vaut en live :
+    0 1 20 21 22 23 60 61 62 63 100 101 102 120 180
+Donc getCameraIdList() renvoie directement ces chaînes. Sur une autre ROM,
+ces mêmes devices peuvent apparaître numérotés 0..14 : TOUJOURS identifier
+par le vendor tag de rôle com.xiaomi.cameraid.role.cameraId (int32[1]),
+jamais par la position dans la liste.
+
+Table live (ordre des sections dumpsys entre parenthèses quand différent) :
+
+ ID    Rôle  logicalType  Focale(mm)  Capteur physique(mm)   Pixel array   maxDigitalZoom  zoomRatioRange
+ ----  ----  -----------  ----------  ---------------------  ------------  --------------  --------------
+ 0     0     0 (standalone) 6.74      9.6256 x 7.2192        6016x4512     10              [1.0, 10.0]    MAIN wide (S5KHMX 108MP binné 27MP)
+ 1     1     0              3.85      5.2480 x 3.9424        3280x2464     10              [1.0, 10.0]    FRONT (S5KGD1)
+ 20    20    0              8.16      5.6448 x 4.2336        4032x3024     10              [1.0, 10.0]    TÉLÉ 2x (S5K2L7)
+ 21    21    0              2.35      5.1840 x 3.8800        5184x3880     10              [1.0, 10.0]    ULTRA-WIDE (IMX350)
+ 22    22    0              1.94      1.7920 x 1.3440        1600x1200     10              [1.0, 10.0]    MACRO (OV02A10)
+ 23    23    0              8.74      3.2901 x 2.4676        3264x2448     10              [1.0, 10.0]    TÉLÉ « 5x » (OV08A10, OIS)
+ 60    60    2              6.74      = main                 6016x4512     50              [1.0, 50.0]    LOGIQUE PHOTO_SAT
+ 61    61    1              8.16      = télé 2x              4032x3024     10              [1.0, 10.0]    LOGIQUE BOKEH (pas un device zoom)
+ 62    62    2              6.74      = main                 6016x4512     50              [1.0, 50.0]    LOGIQUE VIDEO_SAT
+ 63    63    1              6.74      = main                 6016x4512     10              [1.0, 10.0]    LOGIQUE ULTRA_WIDE_BOKEH
+ 100   100   6              6.74      = main                 6016x4512     50              [1.0, 50.0]    VIRTUEL arrière
+ 101   101   6              3.85      = front                3280x2464     50              [1.0, 50.0]    VIRTUEL avant
+ 102   102   6              6.74      = main                 6016x4512     50              [1.0, 50.0]    VIRTUEL parallèle
+ 120   120   2              6.74      = main                 6016x4512     50              [1.0, 50.0]    LOGIQUE TRIPLE_SAT
+ 180   180   2              6.74      = main                 6016x4512     50              [1.0, 50.0]    LOGIQUE STANDALONE_SAT  <-- device du zoom continu
+
+Tous les devices portent xiaomi.capabilities.satAdaptiveSnapshotSizeSupported=1.
+logicalType : 0 = physique autonome ; 1/2/6 = logiques (1=bokeh-like, 2=SAT/fusion,
+6=virtuel) d'après org.codeaurora.qcamera3.logicalCameraType.logical_camera_type (byte[1]).
+FOV diagonaux calculés des focales/capteurs ci-dessus : UW 108.1°, main 83.5°,
+avant 80.9°, macro 60.0°, télé2x 46.8°, télé5x 26.5°.
+
+Props live pertinentes (getprop) :
+  vendor.camera.remapid = "0 1 20 21 22 23 60 61 62 63 100 101 102 120 180"
+  persist.vendor.camera.privapp.list = com.android.camera
+  vendor.camera.aux.packagelist = org.codeaurora.snapcam,com.android.camera,
+                                  org.lineageos.aperture,...
+  persist.vendor.camera.mi.module.info = back_camera=F4_semco_Samsung_s5khmx;
+                                         back_camera_aux=F4_semco_Samsung_s5k2l7;
+  + infoext/infoext2 (front s5kgd1, UW imx350, macro ov02a10, télé5x ov08a10)
+  camera.disable_zsl_mode = 1
+Les modules capteurs vivent dans /vendor/lib64/camera/ (drivers
+com.qti.sensor.<modele>_tucana.so, sensormodule.*.bin, tuning
+com.qti.tuned.*.bin) — fichiers du HAL, pas nécessaires à l'app.
+
+================================================================================
+2. CHAÎNE COMPLÈTE, DU DOIGT À L'IMAGE (reconstituée du live)
+================================================================================
+[ÉCRAN] ZoomRatioToggleView (vue zoom de MiuiCamera)
+  - État replié : rangée de points ; le point courant affiche le ratio
+    (ex. « 1X »). État déplié (tap long / pincement / début de glissement) :
+    rangée de bulles d'arrêts optiques + règle graduée à ticks + curseur
+    jaune + grand texte du ratio courant en haut au centre (« 0.6X », « 35.0X »).
+  - Bulles observées en live sur tucana : 0.6X, 1X, 2X, 3.7X, 10X, 50X.
+  - Chaque mouvement du doigt (slider bar, vu au logcat :
+    « zooming action = ZOOMING_BY_SLIDER_BAR ») émet un nouveau ratio cible.
+        |
+[APP] BaseModule.setZoomRatio(ratio)
+  - mémorise currentIndex/targetIndex (index de l'arrêt optique le plus
+    proche) et targetZoom ; diffuse aux observateurs.
+        |
+[APP] MiCamera2.setZoomRatio(ratio)  (moteur de session, thread caméra)
+  - recalcule le crop : HybridZoomingSystem.toCropRegion(ratio, activeArray)
+  - reconstruit la requête preview via CaptureRequestBuilder.applyZoomRatio(...)
+        |
+[APP -> HAL] CaptureRequest (même session, même device 180)
+  - applyTargetZoom d'abord (§6), puis CONTROL_ZOOM_RATIO (si supporté)
+    OU SCALER_CROP_REGION, plus le crop aussi passé au tag de suivi focus,
+    plus satIsZooming / smoothTransition.enabled / fallback / ExtendedMaxZoom.
+        |
+[HAL CamX] Device logique 180 : multi-caméra toujours actif
+  - multiCameraEnable + frame sync + HW sensor sync + FPS match :
+    les capteurs physiques afférents (UW/main/télé/ultra-télé) tournent
+    en parallèle, synchronisés par le HAL.
+  - Selon le ratio demandé et targetZoom, le contrôleur multi-caméra
+    (libmulticam_optical_zoom_control) choisit le capteur MAÎTRE courant,
+    et le nœud smoothtransition fond/enchaîne vers le maître suivant
+    quand la cible traverse un seuil ; node.stich fusionne/assemble.
+  - Le crop demandé est appliqué sur le flux du maître (pour ratio < 1,
+    un crop « plus large que l'actif » guide vers le flux UW, §4.3).
+  - Métadonnées de résultat : maître courant, mode optique, frames
+    traitées / dropped du nœud de transition (§6.3).
+        |
+[ÉCRAN] La même Surface de preview reçoit les frames en continu.
+  Aucune coupure : ni réouverture de caméra, ni recréation de session,
+  ni changement de Surface entre 0.6x et 50x.
+
+Capture photo pendant/après le geste : la même logique de ratio est
+réutilisée sur la requête de capture (même device logique, même crop,
+satAdaptiveSnapshotSize pour adapter la taille), plus le tag de fusion
+xiaomi.capturefusion.isFusionOn quand la fusion SAT photo est demandée.
+
+================================================================================
+3. LOGIQUE APP RELEVÉE DANS LE BYTECODE FRAIS (classes7.dex de l'APK installé)
+================================================================================
+3.1 HybridZoomingSystem — constantes exactes (champs statiques)
+  FLOAT_ZOOM_RATIO_MACRO        = 0
+  FLOAT_ZOOM_RATIO_ULTR         = 0 par défaut, puis <clinit> la fixe à 0.6,
+                                  ou au 1er ratio optique < 1.0 trouvé dans la
+                                  liste des ratios optiques supportés (§3.2)
+  FLOAT_ZOOM_RATIO_NONE         = 1
+  FLOAT_ZOOM_RATIO_WIDE         = 1
+  FLOAT_ZOOM_RATIO_2X           = 2
+  FLOAT_ZOOM_RATIO_3X           = 3
+  FLOAT_ZOOM_RATIO_5X           = 5
+  FLOAT_ZOOM_RATIO_6X           = 6
+  FLOAT_ZOOM_RATIO_10X          = 10
+  FLOAT_ZOOM_RATIO_30X          = 30
+  FLOAT_ULTRA_WIDE_ZOOM_MAX     = 6     (au-delà de 6x, plus d'ultra-wide)
+  FLOAT_MOON_MODE_ZOOM_MAX      = 20    (mode lune plafonné)
+  FLOAT_ZOOM_RATIO_ULTRA_TELE_THRESHHOLD = 3.7  (orthographe d'origine)
+  TOLERANCE_FOR_ZOOM_RATIO_CHANGED = 0.01
+  STRING_ZOOM_RATIO_NONE        = "1.0"
+  Booléens d'état calculés au <clinit> depuis
+  OPTICAL_ZOOM_RATIO_COMBINATION (nombre de capteurs SAT combinés) :
+  IS_2_SAT / IS_2_OR_MORE_SAT, IS_3_SAT / IS_3_OR_MORE_SAT,
+  IS_4_SAT / IS_4_OR_MORE_SAT (comparaisons ==2, >=2, ==3, >=3, ==4, >=4).
+  SUPPORT_PROGRESS_ZOOM_EFFECT (booléen, lu depuis la config du device).
+  Champs de données : SAT_ZOOM_RATIO_X / SAT_ZOOM_RATIO_Y (courbe spline
+  zoom SAT), VIDEO_SAT_ZOOM_RATIO_X / _Y (idem vidéo), ZOOM_INDEXS_DEFAULT,
+  ZOOM_RULER_DEFAULT, sZoomRatioHistory (ConcurrentHashMap).
+
+3.2 <clinit> — d'où viennent les arrêts affichés (lu dans le bytecode)
+  - DEFAULT_OPTICAL_ZOOM_RATIO_COMBINATION = "1.0:2.0" (ou "1.0").
+  - Si CameraSettings.isFakePartSAT() est faux ET le device accepte le mode
+    « fake part SAT » (helper obfusqué o000000O()) :
+        ZOOM_INDEXS_DEFAULT = "0.6:1:2:5:10"
+        ZOOM_RULER_DEFAULT  = "4:10:10:5"
+    sinon :
+        ZOOM_INDEXS_DEFAULT = "1:2:4:6:8:10"
+        ZOOM_RULER_DEFAULT  = "10:10:5:5:5"
+    (ZOOM_INDEXS_* = valeurs des stops ; ZOOM_RULER_* = pondérations des
+    segments de la règle graduée dans le slider.)
+  - SAT_ZOOM_RATIO_X/Y et VIDEO_SAT_ZOOM_RATIO_X/Y sont chargés depuis le
+    singleton de config du device (méthodes o00ooo(), oo000o(), o00000oo(),
+    o0000()) ; SUPPORT_PROGRESS_ZOOM_EFFECT est lu de même (o00oo0Oo()).
+  - FLOAT_ZOOM_RATIO_ULTR est ensuite ramené au plus petit ratio optique
+    supporté strictement < 1.0 s'il existe (boucle sur la liste lue avec la
+    clé 163), sinon il reste à 0.6.
+  - Les ratios macro sont parsés depuis MACRO_OPTICAL_ZOOM_RATIO_COMBINATION
+    (split « \s*[:,]\s* ») ; moins de 2 valeurs => IllegalStateException
+    « The supported optical zoom ratios are probably not configured correctly ».
+
+3.3 Méthodes utiles de HybridZoomingSystem (signatures relevées)
+  clamp(F,F,F)F                         borne un ratio
+  add(F,F)F / sub(F,F)F                 arithmétique arrondie du zoom
+  getSupportedOpticalZoomRatios(I)[F    ratios optiques par combinaison SAT
+  getOpticalZoomRatioAt(I,I)F           ratio à un index donné
+  getOpticalZoomRatioIndex(F,I)I        index du ratio (recherche binaire)
+  getMinimumOpticalZoomRatio(I)F / getMaximumOpticalZoomRatio(I)F
+  getMinimumMacroOpticalZoomRatio()F / getMaximumMacroOpticalZoomRatio()F
+  getDefaultOpticalZoomRatioIndex()I
+  getTeleMinZoomRatio()F                délègue à
+        CameraCapabilities.getMinZoomRatio(caméra télé) avec repli 2.0
+        (constante 2.0 lue dans la méthode)
+  getUltraTeleMinZoomRatio()F           délègue à
+        CameraCapabilities.getMinZoomRatio(caméra ultra-télé) avec repli
+        sur le seuil 3.7 (FLOAT_ZOOM_RATIO_ULTRA_TELE_THRESHHOLD) ;
+        LIVE : la bulle affichée est « 3.7X », exactement cette valeur.
+  getZoomRatioNone()F / isZoomRatioNone(F)Z / isOpticalZoomRatio(F)Z
+  toCropRegion(F, Rect)Rect             §4.3 ci-dessous
+  toMTKCropRegion(F, Rect)[I           variante MediaTek du même calcul
+  toZoomRatio(Rect, Rect)F              inverse : ratio = largeurActive /
+                                        largeurCrop (log de contrôle)
+  toString(F)String                     format « %.1fx », « macro » si ratio==0
+  toFloat(String, F)F / toDecimal(F)F   parsing/format des ratios UI
+  preload()                             log « preload » au démarrage
+  + écoute des métadonnées preview (registerPreviewMeatedata /
+    onPreviewMetadata / onPartialPreviewMetadata) — probablement pour
+    récupérer le maître courant publié par le HAL.
+
+3.4 CaptureRequestBuilder.applyZoomRatio — le double chemin (code frais)
+  Signature : applyZoomRatio(builder, capabilities, configs)
+  1. Si builder == null : return.
+  2. applyTargetZoom(builder, capabilities, configs) EN PREMIER (§6).
+  3. ratio = configs.getZoomRatio() (défaut 1.0 si configs null).
+  4a. SI SDK_INT >= 30 ET capabilities.isZoomRatioSupported() :
+        CompatibilityUtils.applyZoomRatio(builder, ratio)
+          -> pose CONTROL_ZOOM_RATIO (clé standard API 30+)
+        crop = HybridZoomingSystem.toCropRegion(ratio, capabilities.activeArraySize)
+        TrackFocusRequestTag.applyCropRegion(builder, crop)
+          -> le même crop est aussi passé au système de suivi de focus
+             (pour que l'AF/MF reste aligné pendant le zoom)
+        log v : « applyZoomRatio-R: cameraId: X zoomRatio: R »
+  4b. SINON (repli historique) :
+        crop = toCropRegion(ratio, activeArraySize)
+        builder.set(CaptureRequest.SCALER_CROP_REGION, crop)
+        TrackFocusRequestTag.applyCropRegion(builder, crop)
+        log v : « applyZoomRatio(): cameraId = X, zoomRatio = R,
+                 activeArraySize = ..., cropRegion = ... »
+  C'est le chemin 4b qui est actif dans le logcat live (le log « applyZoomRatio():
+  cameraId = 180, zoomRatio = ..., activeArraySize = Rect(0,0-6016,4512),
+  cropRegion = ... »), donc sur cette ROM isZoomRatioSupported() rend faux
+  pour ce device et l'app écrit SCALER_CROP_REGION. À reproduire : tester
+  les deux chemins, ne pas présumer que CONTROL_ZOOM_RATIO suffit.
+
+3.5 MiCameraCompat — les ponts vers les tags (appels relevés)
+  applyTargetZoom(builder, float)        si isSupportTargetZoom()
+  applySatIsZooming(builder, boolean)    logcat : « applySatIsZooming:true »
+  applySatFallback(builder, boolean)     logcat : « applySatFallback: true »
+  applySatFallbackDisable(builder, bool) logcat : tag NOT defined -> toléré
+  applySmoothTransition(builder, bool)   ST_ENABLED
+  applyExtendedMaxZoom(builder, int)
+  Chaque méthode pose le vendor tag via VendorTagHelper.setValueSafely
+  (try/catch interne) : un tag absent du HAL ne fait JAMAIS échouer la requête.
+
+================================================================================
+4. LE CROP — FORMULE EXACTE (toCropRegion) ET VALEURS LIVE
+================================================================================
+4.1 Formule (traduite du bytecode frais, opérations dans l'ordre) :
+    si ratio <= 0      -> IllegalArgumentException("Zoom ratio must be > 0.0f")
+    si active == null  -> IllegalArgumentException("activeArraySize must be non null")
+    cx       = active.width / 2            (division entière)
+    cy       = active.height / 2           (division entière)
+    halfCropW = (int)(active.width  / (2 * ratio))   (float, tronqué)
+    halfCropH = (int)(active.height / (2 * ratio))
+    crop = Rect(cx - halfCropW, cy - halfCropH, cx + halfCropW, cy + halfCropH)
+  Aucun clamp aux bornes de l'actif.
+
+4.2 Valeurs live vérifiées au logcat (device 180, actif 6016x4512) :
+    ratio 2.0964165 -> crop Rect(1574, 1180 - 4442, 3332)
+    ratio 2.209829  -> crop Rect(1647, 1236 - 4369, 3276)
+    ratio 0.6       -> crop Rect(-2005, -1503 - 8021, 6015)   <-- NÉGATIF !
+    ratio 0.6665516 -> crop Rect(-1504, -1128 - 7520, 5640)
+  Enseignement capital pour ratio < 1 : le rectangle dépasse volontairement
+  l'actif du device logique. Le HAL l'interprète comme une demande de champ
+  plus large que le main, satisfaite en basculant le maître sur l'ultra-wide
+  (dont le champ natif est plus large) et en fusionnant la transition.
+  NE PAS clamper le crop à l'actif dans la nouvelle app quand on utilise le
+  device logique SAT, sinon le 0.6x devient un 1x cropé et la bascule UW
+  ne se produit pas proprement. (Sur un device physique, clamper reste la
+  seule option : le crop ne peut pas inventer un champ plus large.)
+
+4.3 Lien ratio <-> crop : ratio = activeWidth / cropWidth (méthode
+  toZoomRatio). Pour CONTROL_ZOOM_RATIO (chemin 4a), le framework recalcule
+  lui-même le crop équivalent ; pour SCALER_CROP_REGION (chemin 4b), c'est
+  l'app qui fournit le Rect ci-dessus. Les deux chemins coexistent dans
+  l'original pour couvrir les ROM où le HAL ne déclare pas le support du
+  zoom ratio standard (cas de cette ROM pour le device 180).
+
+================================================================================
+5. PREUVE LIVE DE LA CONTINUITÉ (séquence logcat de ce boot)
+================================================================================
+Séquence reproduite en live : caméra lancée, taps/slide sur la zone de zoom,
+logcat capturé sur toute la durée. Faits mesurés :
+
+- Ouverture : « CAM_Camera2DataContainer: getActualOpenCameraId: mode=a3,
+  id=0->180 » (le bogus main 0 est servi par le logique 180).
+- « CAM_CameraSettings: isSupportSatZoomSpline: false » — la spline SAT
+  (satZoomSpeed) n'est PAS utilisée sur cette ROM : ne pas y compter.
+- « CAM_MiCameraCompat: applySatIsZooming:true » dès la 1re requête.
+- 129 événements « zooming action = ZOOMING_BY_SLIDER_BAR » ; la chaîne
+  par pas (toutes les ~16-18 ms, donc ~60 Hz) :
+    CAM_BaseModule: setZoomRatio(): <ratio>
+    CAM_ZoomRatioToggleView: [U_ACTION]: setZoomRatio(): current index = I
+                             current zoom = <ratio précédent>
+                             target index = I   target zoom = <ratio>
+    CAM_BaseModule: applyZoomRatio(): apply zoom ratio to device = <ratio>
+    CAM_MiCamera2: setZoomRatio(): <ratio>                      (thread 18817)
+    CAM_HybridZoomingSystem: toCropRegion(): zoom ratio = <ratio>, crop region = Rect(...)
+    CAM_RequestVendorTag: applyCropRegion: rect = Rect(...)
+    CAM_CaptureRequestBuilder: applyZoomRatio(): cameraId = 180,
+                               zoomRatio = <ratio>, activeArraySize = ...,
+                               cropRegion = ...
+- Comptages de la séquence : 134 applyZoomRatio, TOUS cameraId=180 ;
+  ratios parcourus de 0.6 à 45.76628 ; indices d'arrêts traversés 0..4
+  (0=0.6x, 1=1x, 2=2x, 3=3.7x, 4=10x — l'index 4 domine parce que les taps
+  ont tiré la règle vers les grands ratios) ; aucun log de réouverture
+  de caméra pendant le geste.
+- Pendant les reconstructions de requêtes de capture, on lit aussi :
+  « applySatFallback: true » et l'erreur tolérée
+  « applySatFallbackDisable: xiaomi.smoothTransition.disablefallback
+  not defined » (le tag n'existe pas dans le HAL de cette ROM ; l'app log
+  l'erreur et continue — comportement à reproduire).
+- Fin de geste : « CAM_MiCameraCompat: applySatIsZooming:false ».
+
+Interprétation fluidité : le geste ne déclenche QUE des mises à jour de
+requête sur la même session. Les changements de capteur maître et le
+fondu sont intégralement dans le HAL (multi-caméra synchrone + nœud
+smoothtransition), ce qui explique l'absence de transition visible :
+l'app n'a ni à fermer/ouvrir un device, ni à animer un fondu entre deux
+previews — elle ne fait qu'alimenter le HAL en ratios continus.
+
+================================================================================
+6. VENDOR TAGS DU ZOOM CONTINU (noms exacts résolus en live)
+================================================================================
+Types : 0=byte, 1=int32, 2=float, 3=int64 (numérotation des définitions
+dumpsys). « Défini live » = présent dans la liste des vendor tags du
+dumpsys de ce boot ; « dex » = nom résolu dans le bytecode frais de
+l'APK installé (même quand le tag n'est pas listé par dumpsys, auquel
+cas l'app tolère son absence).
+
+6.1 Requête (CaptureRequest) — pilotage par l'app :
+  xiaomi.sat.targetzoom                              float   (dex) TARGET_ZOOM
+  xiaomi.satIsZooming.satIsZooming                   byte    (live) 0x80b70000
+  xiaomi.smoothTransition.enabled                    byte    (dex) ST_ENABLED
+  xiaomi.smoothTransition.fallback                   byte    (live 0x808b0002)
+  xiaomi.smoothTransition.fastZoomIn                 byte    (live 0x808b0003)
+  xiaomi.smoothTransition.disablefallback            byte    (dex) SAT_FALLBACK_DISABLE
+                                                             NOT defined sur cette ROM
+  xiaomi.capturefusion.isFusionOn                    byte    (dex) CONTROL_SAT_FUSION_SHOT
+  xiaomi.capturefusion.imageType                     int32   (dex) CONTROL_SAT_FUSION_IMAGE_TYPE
+  xiaomi.distortion.ultraWideDistortionEnable        byte    (dex)
+  xiaomi.distortion.ultraWideDistortionLevel         byte    (live 0x80b10001)
+  org.codeaurora.qcamera3.sessionParameters.ExtendedMaxZoom
+                                                     ?       (dex) EXTENDED_MAX_ZOOM
+  org.quic.camera2.ref.cropsize.DisableZoomCrop      int32   (live 0x801f0001)
+
+6.2 Caractéristiques (CameraCharacteristics) — capacités lues au démarrage :
+  com.xiaomi.cameraid.role.cameraId                  int32   (live, par device)
+  com.xiaomi.cameraid.role.cameraIds                 int[]   (dex, multi-rôles)
+  org.codeaurora.qcamera3.logicalCameraType.logical_camera_type  byte (live)
+  xiaomi.capabilities.satAdaptiveSnapshotSizeSupported  byte =1 (live, tous devices)
+  xiaomi.capabilities.isZoomRatioSupported           (dex) pilote le chemin 4a/4b
+  xiaomi.capabilities.isPhyicalMultiCameraSupported  (dex) [orthographe d'origine]
+  com.xiaomi.camera.supportedfeatures.satPip         (dex)
+  xiaomi.capturefusion.supportCPFusion               (dex)
+  com.xiaomi.camera.satZoomSpeed.satZoomSpeed        (dex) spline — NON supportée ici
+  org.codeaurora.qcamera3.platformCapabilities.ExtendedMaxZoom (dex)
+  com.qti.chi.multicamerasensorconfig.sensorsyncmodeconfig byte[8] (live)
+  com.qti.chi.multicamerainfo.MultiCameraIdRole / MasterCamera /
+    LowPowerMode / SyncMode                         byte (live)
+  android.control.zoomRatioRange                     float[2] (live, §1)
+  android.scaler.availableMaxDigitalZoom             float (live, §1)
+
+6.3 Résultat (CaptureResult) — lecture par l'app :
+  xiaomi.smoothTransition.masterCameraId             (live section 0x808b)
+  xiaomi.smoothTransition.result / .detected         (live)
+  com.qti.chi.multicameraoutputmetadata.OutputMetadataOpticalZoom / OutputMetadataBokeh
+  com.arcsoft.node.smoothtransition.SupportedFeature(int32) / .CurrentMode(byte) /
+    .ProcessedFrameNumber(int64) / .FrameDimension(int32) / .FrameDrop(int32)
+  com.arcsoft.node.snapshot_fusion.* (même forme, pour la capture fusionnée)
+  xiaomi.sat.realSnapshotDimension                   int32 (live 0x80b80000)
+  xiaomi.sat.dbg.satDbgInfo                          byte (live)
+
+6.4 Règle d'écriture (MiCameraCompat + VendorTagHelper.setValueSafely) :
+  écrire le tag si défini, sinon ignorer silencieusement (log au plus).
+  Pour la nouvelle app : factoriser un `setVendorSafely(key, value)` unique
+  et l'appliquer à TOUS les tags ci-dessus, y compris ceux absents ici.
+
+================================================================================
+7. CÔTÉ HAL CamX LIVE (ce qui tourne sous le device logique 180)
+================================================================================
+7.1 Flags camxoverridesettings.txt (lus en live) qui arment le continu :
+    multiCameraEnable=TRUE
+    enableNCSService=TRUE
+    enableSensorHWSync=TRUE
+    multiCameraFrameSync=1
+    enableSensorFpsMatch=TRUE
+    enableInternalHALPixelStreamConfig=TRUE
+    enableICAInGrid=1
+    advanceFeatureMask=0x7E7
+    isTeleOisSupported=TRUE, disableOIS=FALSE
+    exposeFullSizeForQCFA=FALSE, useFeatureForQCFA=1
+    minReprocessInputWidth=6016, minReprocessInputHeight=4512
+    enableOISOptimization=TRUE
+    (+ moon : enableMoonOffset=1 et ses 4 coefficients paraboliques)
+  Lecture : multi-caméra + synchronisation matérielle + correspondance FPS
+  sont la condition pour que le HAL puisse basculer de maître sans rupture
+  de flux — c'est le socle du « sans transition ».
+
+7.2 Composants CamX présents en live (/vendor/lib64/camera/components/),
+    rôles zoom/transition :
+    com.qti.node.stich.so                assemblage/fusion multi-caméra (SAT)
+    com.arcsoft.node.smoothtransition.so fondu douceur entre capteurs
+    com.arcsoft.node.multicam_snapshot_fusion.so  fusion capture multi-cam
+    com.qti.node.dummysat.so             nœud SAT factice (structures)
+    com.qti.node.remosaic.so             QCFA (hors zoom, mais même device logique)
+    com.qti.node.depth.so                profondeur (bokeh)
+  Libs vendor associées (/vendor/lib64/) :
+    libmulticam_optical_zoom_control.so
+    libmulticam_video_optical_zoom.so   (device 62 VIDEO_SAT)
+    libmulticam_image_optical_zoom.so   (capture sur logique SAT)
+    libarcsoft_dualcam_optical_zoom_control.so
+    libarcmulticamsat.so
+    libswregistrationalgo.so            (alignement SW pour fusion)
+  Paramètres SuperRésolution par palier (même logique de seuils) :
+    almalence_sr_params_wide*.config, ..._tele.config,
+    almalence_sr_params_tele4x.config, ..._tele4x_moon.config,
+    ..._tele4x_zoom20x.config, ..._tele4x_zoom30x.config,
+    ..._tele4x_zoom40x.config
+  eisoverridesettings.txt : marges EIS (0.25 / 0.666, super-EIS 1.07 / 0.55).
+
+7.3 Ce que l'app n'a PAS à faire : charger ces composants (ils sont
+  instanciés par le provider camera), calculer la spline de transition
+  (désactivée ici : isSupportSatZoomSpline=false), ni aligner les flux.
+  Elle se contente d'ouvrir le logique, de poser ratio/crop/tags, et de
+  lire éventuellement les tags de résultat §6.3 pour l'info/debug.
+
+================================================================================
+8. RECETTE D'IMPLÉMENTATION POUR LA NOUVELLE APP (à donner telle quelle à AI Studio)
+================================================================================
+Objectif : zoom arrière continu fluide 0.6x -> 50x sans transition visible,
+sur cette ROM (device logique SAT présent), avec dégradation propre ailleurs.
+
+ÉTAPE A — Détecter les devices (une fois, au démarrage).
+  Pour chaque id de CameraManager.cameraIdList, lire les caractéristiques
+  standard + les tags de rôle (§6.2) en tolérant leur absence.
+  Construire : carte rôle -> id ; liste des physiques (logicalType==0) et
+  des logiques SAT (rôles 60, 62, 120, 180 ; logicalType==2) avec leurs
+  zoomRatioRange. Ne pas supposer les IDs numériques (sur cette ROM les IDs
+  valent les rôles ; ailleurs ce sont 0..14).
+
+ÉTAPE B — Choisir LE device de session pour le zoom continu arrière.
+  Ordre de préférence (celui observé : l'app ouvre 180 pour le bogus main) :
+    1. rôle 180 (STANDALONE_SAT) si présent et zoomRatioRange max >= 50
+    2. sinon rôle 120 (TRIPLE_SAT)
+    3. sinon rôle 60 (PHOTO_SAT)   [vidéo : rôle 62 VIDEO_SAT]
+    4. sinon repli physique (§9) — la continuité sera approchée, pas native.
+  Ouvrir ce device UNE fois, créer UNE session avec les Surfaces preview
+  (+ capture, + vidéo si besoin), et ne plus jamais la fermer pour un zoom.
+
+ÉTAPE C — Boucle de zoom continu (le cœur).
+  État : ratio courant (Float, init 1.0), index d'arrêt courant,
+  enZoomage (booléen). À chaque événement de geste (pincement ou slider) :
+    1. Convertir la position du doigt/curseur en ratio cible :
+       - règle graduée : mapping exponentiel sur la longueur du slider,
+         ratio = minRatio * (maxRatio/minRatio)^t  (t = fraction 0..1) —
+         c'est ce mapping qui produit les pas multiplicatifs observés au
+         logcat (2.09 -> 2.21 -> 2.36 -> 2.46..., incréments relatifs
+         décroissants à vitesse de doigt constante). minRatio = plus petit
+         arrêt (0.6 ici), maxRatio = plus grand (50 sur le logique, ou borne
+         de zoomRatioRange du device ouvert).
+         Alternative par pincement : ratio = ratioDeDébutDeGeste * scaleFactor.
+       - un tap sur une bulle d'arrêt anime le ratio jusqu'à cet arrêt
+         (progression frame par frame, même boucle, pas de saut direct).
+    2. Si |ratioCible - ratioCourant| < 0.01 (tolérance d'origine) :
+       ne rien réémettre (anti-spam). Sinon continuer.
+    3. Reconstruire la requête preview (réutiliser le template/session) :
+         applyTargetZoom(ratio)                         (§6, en premier)
+         si SDK>=30 et zoomRatioRange présent :
+            CONTROL_ZOOM_RATIO = ratio clampé à zoomRatioRange
+            (attention : min de la range = 1.0 sur le logique 180 ;
+             pour viser < 1.0, s'appuyer AUSSI sur le crop ci-dessous)
+         crop = toCropRegion(ratio, activeArraySize)    (§4.1, NON clampé)
+         SCALER_CROP_REGION = crop                      (chemin équivalent
+                                                         à l'original sur
+                                                         cette ROM)
+         satIsZooming = true                            (pendant le geste)
+         smoothTransition.enabled = true
+         smoothTransition.fallback = true
+         ExtendedMaxZoom = borne haute de la range du device (si définie)
+         isFusionOn = (capture en mode fusion)          (capture seulement)
+       Émettre via session.setRepeatingRequest (même session, même device).
+    4. index d'arrêt courant = arrêt optique le plus proche du ratio
+       (recherche binaire dans la liste des stops, §8.1) ; mettre à jour
+       la bulle bleue/blanche et le texte du ratio en direct.
+  Fin de geste (relâcher le pincement / lâcher le slider) :
+    satIsZooming = false ; réémettre une requête propre ; si un snap sur
+    arrêt est activé, animer doucement vers l'arrêt le plus proche.
+
+ÉTAPE D — Capture pendant le zoom.
+  Réutiliser la même session/device : requête de capture avec le même trio
+  (targetZoom, crop du ratio courant, tags §6) + taille JPEG adaptée par
+  satAdaptiveSnapshotSizeSupported. Ne pas rouvrir le device physique
+  correspondant au ratio pour capturer : le logique sait déjà fusionner.
+
+8.1 Arrêts optiques (bulles) à afficher — construits depuis les devices
+  détectés, jamais codés en dur :
+    - plus petit ratio optique : si l'UW est présent, son ratio relatif au
+      main (ici 0.6 = FLOAT_ZOOM_RATIO_ULTR relevé dans HybridZoomingSystem ;
+      sur tucana le champ vaut 0.6 par défaut, ou le 1er ratio < 1.0 lu dans
+      la config) ;
+    - 1.0 (main) ;
+    - minZoomRatio(télé)   : repli 2.0  -> bulle « 2X » ;
+    - minZoomRatio(ultra-télé) : repli 3.7 -> bulle « 3.7X » (vue en live) ;
+    - 10.0 ;
+    - borne haute du device logique SAT ouvert (50 ici) si > 10.
+  Entre les bulles, tous les ratios intermédiaires sont valides (continu).
+  Règle lunaire : si mode lune actif, plafonner toute cible à 20.0.
+
+8.2 Squelette Kotlin minimal (logique uniquement, à intégrer au projet —
+    noms et tags exacts ; l'UI et le reste de l'app sont hors périmètre) :
+
+    // --- tags (fabrique tolérante, cf. §6.4) ---
+    fun <T> reqKey(name: String, type: Class<T>): CaptureRequest.Key<T>? =
+        try { CaptureRequest.Key(name, type) } catch (e: Throwable) { null }
+    val TARGET_ZOOM   = reqKey("xiaomi.sat.targetzoom", Float::class.javaObjectType)
+    val SAT_IS_ZOOMING= reqKey("xiaomi.satIsZooming.satIsZooming", Byte::class.javaObjectType)
+    val ST_ENABLED    = reqKey("xiaomi.smoothTransition.enabled", Byte::class.javaObjectType)
+    val ST_FALLBACK   = reqKey("xiaomi.smoothTransition.fallback", Byte::class.javaObjectType)
+    val EXT_MAX_ZOOM  = reqKey("org.codeaurora.qcamera3.sessionParameters.ExtendedMaxZoom",
+                               Float::class.javaObjectType)
+    fun <T> CaptureRequest.Builder.setVendor(k: CaptureRequest.Key<T>?, v: T) {
+        if (k == null) return
+        try { set(k, v) } catch (e: Throwable) { /* HAL sans ce tag : ignorer */ }
+    }
+
+    // --- crop centré, formule d'origine (§4.1) ---
+    fun toCropRegion(ratio: Float, active: Rect): Rect {
+        require(ratio > 0f && active.width > 0)
+        val cx = active.width() / 2; val cy = active.height() / 2
+        val hw = (active.width()  / (2f * ratio)).toInt()
+        val hh = (active.height() / (2f * ratio)).toInt()
+        return Rect(cx - hw, cy - hh, cx + hw, cy + hh)   // volontairement non clampé
+    }
+
+    // --- sélection du device de session (une seule fois) ---
+    fun pickContinuousZoomDevice(roles: Map<Int,String>): String? =
+        roles[180] ?: roles[120] ?: roles[60] ?: roles[0]
+
+    // --- application par frame (même session, jamais de réouverture) ---
+    class ContinuousZoomer(private val session: CameraCaptureSession,
+                           private val previewTemplate: CaptureRequest.Builder?,
+                           private val activeArray: Rect, private val zoomRange: Range<Float>) {
+        private var current = 1.0f
+        fun onRatioTarget(target: Float, zooming: Boolean) {
+            if (kotlin.math.abs(target - current) < 0.01f && (target != current)) return
+            current = target
+            val b = previewTemplate ?: return
+            b.setVendor(TARGET_ZOOM, target)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                b.set(CaptureRequest.CONTROL_ZOOM_RATIO,
+                      target.coerceIn(zoomRange.lower, zoomRange.upper))
+            }
+            b.set(CaptureRequest.SCALER_CROP_REGION, toCropRegion(target, activeArray))
+            b.setVendor(SAT_IS_ZOOMING, if (zooming) 1 else 0)
+            b.setVendor(ST_ENABLED, 1); b.setVendor(ST_FALLBACK, 1)
+            zoomRange.upper?.let { b.setVendor(EXT_MAX_ZOOM, it) }
+            session.setRepeatingRequest(b.build(), null, null)
+        }
+    }
+
+  Points d'attention pour AI Studio :
+  - previewTemplate doit être un Builder recyclable de la session ouverte
+    SUR le device logique choisi ; ne pas recréer le device à chaque frame.
+  - Garder la même liste de Surfaces pendant tout le geste.
+  - satIsZooming=false uniquement en fin de geste (relâchement), avec une
+    dernière requête propre.
+  - Si CONTROL_ZOOM_RATIO est utilisé (SDK>=30), continuer à poser aussi
+    SCALER_CROP_REGION sur les ROM dont la range commence à 1.0 (cas tucana :
+    c'est le crop négatif qui déclenche la bascule UW proprement).
+
+================================================================================
+9. REPLI SANS DEVICE LOGIQUE SAT (autre ROM / autre appareil)
+================================================================================
+Si aucun rôle 60/120/180 n'existe, la continuité native est impossible :
+l'app doit changer de device physique aux seuils, ce qui réintroduit une
+courte coupure. Minimiser l'impact :
+  - Seuils de base (constantes d'origine) : ratio < 1.9 -> UW (rôle 21) ;
+    1.9 <= ratio < 3.7 -> main (rôle 0) ; ratio >= 3.7 -> ultra-télé (rôle 23,
+    secours télé rôle 20) ; ratio < 1 -> UW avec crop sur son actif.
+  - Par palier : crop digital = ratio / ratioOptiqueDeLaBase
+    (UW 0.65, main 1.0, télé 2.07, ultra-télé 3.80 sur tucana — à calculer
+    depuis les focales/capteurs détectés : ratioOptique = equiv35base/equiv35main).
+  - Idéalement pré-ouvrir la session du palier suivant en arrière-plan
+    (session parallèle) ou utiliser les logical devices s'ils existent —
+    c'est ce que fait l'original avec ses surfaces SAT simulées dans
+    MiCamera2 (mFakeSat*SurfaceIndex) quand il n'est pas sur le logique natif.
+  - En vidéo : même principe avec le rôle 62 (VIDEO_SAT) quand il existe ;
+    sinon, changement de lentille en cours d'enregistrement = rebind du
+    Recorder (coupure perceptible, à annoncer dans l'UX).
+
+================================================================================
+10. PIÈGES MESURÉS EN LIVE (à inclure dans le prompt AI Studio)
+================================================================================
+[P1] IDs framework ≠ rôles garantis. Ici IDs = rôles (remapid), ailleurs
+     0..14. Toujours mapper par tag de rôle, avec repli heuristique
+     focale/FOV (dFOV max=UW, min=télé long, 2e min=télé, plus gros
+     capteur=main, petit capteur=macro).
+[P2] Ne pas afficher 15 stops : 6 lentilles physiques à l'utilisateur ;
+     les logiques sont des devices de session, pas des boutons.
+[P3] zoomRatioRange du logique SAT = [1.0, 50.0] mais l'app demande 0.6 :
+     le <1 passe par le crop non clampé. Si tu clampes ratio OU crop,
+     le palier UW disparaît.
+[P4] isSupportSatZoomSpline = FALSE sur cette ROM (log live) : la courbe
+     satZoomSpeed existe dans le code mais n'est pas active ici. Ne pas
+     fonder la fluidité sur une spline côté app ; le fondu est dans le
+     nœud smoothtransition du HAL.
+[P5] xiaomi.smoothTransition.disablefallback est ABSENT du HAL de cette
+     ROM (erreur « not defined » tolérée par l'app à chaque capture).
+     Tout tag optionnel doit être écrit via setVendorSafely.
+[P6] isZoomRatioSupported() = faux pour le device 180 sur cette ROM :
+     le chemin réel est SCALER_CROP_REGION (+ tag crop pour le tracking
+     focus). Tester les deux chemins, ne coder que CONTROL_ZOOM_RATIO
+     nulle part suffit ici.
+[P7] L'actif à utiliser pour le crop est celui du DEVICE OUVERT (logique
+     180 : 6016x4512), pas celui du capteur physique affiché. Au ratio 0.6
+     le crop déborde donc volontairement (Rect négatif vu au logcat).
+[P8] Garder la tolérance 0.01 : sans elle, chaque micro-mouvement du doigt
+     réémet une requête et le HAL sature (l'original émet ~60/s au plus,
+     uniquement quand le ratio a bougé).
+[P9] Fin de geste : repasser satIsZooming à false et réémettre une requête
+     sans les tags de transition « en cours », sinon le HAL peut rester en
+     mode transition et refuser la capture fusionnée propre.
+[P10] Le device bokeh 61 a zoomRatioRange [1,10] et logicalType 1 : ce
+     n'est PAS un device de zoom continu. Idem 63. Ne les utiliser que
+     pour le portrait.
+
+================================================================================
+11. PROTOCOLE DE VÉRIFICATION (comment prouver que la nouvelle app est « seamless »)
+================================================================================
+1. dumpsys media.camera AVANT : relever la carte des devices (rôles, ranges) —
+   doit correspondre au §1.
+2. Lancer la nouvelle app, ouvrir le mode Photo arrière, vérifier au logcat
+   qu'un seul et même cameraId (le logique SAT) sert toutes les requêtes
+   pendant un pincement complet 0.6x -> 50x -> 0.6x : aucun open/close.
+3. Vérifier la cadence : ~60 reconstructions/s pendant le geste, crop
+   centré recalculé à chaque pas (formule §4.1), tags targetZoom présents.
+4. Vérifier visuellement les franchissements 0.6<->1 (UW/main), 2<->3.7
+   (télé/ultra-télé), 10+ (SAT) : pas de flash noir, pas de saut de cadrage,
+   fondu progressif sur quelques frames.
+5. Capturer à 0.6, 1, 2, 3.7, 10, 30 : vérifier que la capture utilise le
+   même device logique (pas de bascule visible de perspective entre preview
+   et photo) et la taille adaptée (satAdaptiveSnapshotSize).
+6. Tester la dégradation : désactiver le chemin logique (forcer le repli
+   physique) et constater que l'app ne crashe pas aux seuils et que les
+   tags absents (disablefallback etc.) sont tolérés.
+
+================================================================================
+12. ANNEXES LIVE (preuves brutes jointes au projet, dans brut/)
+================================================================================
+- dumpsys_media_camera_live.txt          dumpsys complet de ce boot (29 097 lignes)
+- zoom_values_par_device.txt             focales, tailles, ranges, rôles par device
+- vendor_tags_zoom_sat_live.txt          définitions de tags zoom/SAT du HAL live
+- vendor_tags_sat_sections_live.txt      sections xiaomi.sat / arcsoft / qti multicamera
+- props_camera_live.txt                  getprop caméra de ce boot
+- apk_live_info.txt                      APK installé + liste lib/arm64 live
+- dex_zoom_strings.txt                   chaînes zoom fraîches des 13 DEX
+- hybridzoom_class_extract*.txt          HybridZoomingSystem désassemblé (frais)
+- applyZoomRatio_extract.txt             applyZoomRatio désassemblé (frais)
+- capture_req_tags_*.txt                 CaptureRequestVendorTags frais (noms résolus)
+- logcat_zoom_live2.txt                  logcat live des taps de zoom (la preuve §5)
+- zoom_live_*.png / live2_*.png          screenshots live (bulles 0.6X..50X, règle, 35.0X)
+- camxoverridesettings_live.txt          flags HAL CamX lus en live
+
+Fin du document. Périmètre : zoom continu arrière uniquement (photo et, par
+le rôle 62, vidéo). Les thèmes macro/bokeh/beauté/nuit ne sont cités que
+lorsqu'ils partagent le même device logique ou les mêmes tags.
+================================================================================

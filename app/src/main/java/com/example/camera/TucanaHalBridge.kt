@@ -46,9 +46,10 @@ object TucanaHalBridge {
         }
         val role = node.xiaomiCameraRole
         return when {
-            role in setOf(60, 62, 120, 180) || node.id in setOf("6", "8", "10", "11") ->
+            role in setOf(60, 62, 120, 180) ||
+                node.id in setOf("6", "8", "10", "11", "60", "62", "120", "180") ->
                 LogicalHalRole.SAT_ZOOM
-            role in setOf(61, 63) || node.id in setOf("7", "9") ->
+            role in setOf(61, 63) || node.id in setOf("7", "9", "61", "63") ->
                 LogicalHalRole.DUAL_BOKEH
             node.logicalCameraType != null && node.logicalCameraType != 0 ->
                 LogicalHalRole.AUX_LOGICAL
@@ -99,12 +100,26 @@ object TucanaHalBridge {
             pair.contains("0") && (pair.contains("2") || pair.contains("3") || pair.contains("5"))
         }
 
-        val preferredSat = satIds.firstOrNull { id ->
+        // MiuiCamera opens STANDALONE_SAT (180) first, then SAT (120), then multi-cam SAT (60)
+        val satPriorityRoles = listOf(180, 120, 60, 62)
+        val prioritizedSatIds = satIds.sortedBy { id ->
+            val node = cameras.firstOrNull { it.id == id }
+            val role = node?.xiaomiCameraRole ?: id.toIntOrNull()
+            val roleIdx = satPriorityRoles.indexOf(role)
+            if (roleIdx >= 0) roleIdx else when (id) {
+                "11" -> 0
+                "10" -> 1
+                "6" -> 2
+                "8" -> 3
+                else -> 10
+            }
+        }
+        val preferredSat = prioritizedSatIds.firstOrNull { id ->
             val node = cameras.firstOrNull { it.id == id }
             node != null &&
                 node.availablePreviewSizes.isNotEmpty() &&
                 !blockedLogicalIds.contains(id)
-        } ?: satIds.firstOrNull { !blockedLogicalIds.contains(it) }
+        } ?: prioritizedSatIds.firstOrNull { !blockedLogicalIds.contains(it) }
 
         val preferredBokeh = bokehIds.firstOrNull { id ->
             val node = cameras.firstOrNull { it.id == id }

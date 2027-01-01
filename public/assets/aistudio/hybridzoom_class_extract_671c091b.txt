@@ -1,0 +1,727 @@
+  Class descriptor  : 'Lcom/android/camera/HybridZoomingSystem;'
+  Access flags      : 0x0001 (PUBLIC)
+  Superclass        : 'Ljava/lang/Object;'
+  Interfaces        -
+  Static fields     -
+    #0              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'DEFAULT_OPTICAL_ZOOM_RATIO_COMBINATION'
+      type          : 'Ljava/lang/String;'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : null
+    #1              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_MOON_MODE_ZOOM_MAX'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 20
+    #2              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ULTRA_WIDE_ZOOM_MAX'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 6
+    #3              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_10X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 10
+    #4              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_2X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 2
+    #5              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_30X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 30
+    #6              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_3X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 3
+    #7              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_5X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 5
+    #8              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_6X'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 6
+    #9              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_MACRO'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 0
+    #10              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_NONE'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 1
+    #11              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_ULTR'
+      type          : 'F'
+      access        : 0x0009 (PUBLIC STATIC)
+      value         : 0
+    #12              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_ULTRA_TELE_THRESHHOLD'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 3.7
+    #13              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'FLOAT_ZOOM_RATIO_WIDE'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 1
+    #14              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_2_OR_MORE_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #15              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_2_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #16              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_3_OR_MORE_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #17              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_3_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #18              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_4_OR_MORE_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #19              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'IS_4_SAT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #20              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'MACRO_OPTICAL_ZOOM_RATIO_COMBINATION'
+      type          : 'Ljava/lang/String;'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : null
+    #21              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'OPTICAL_ZOOM_RATIO_COMBINATION'
+      type          : 'I'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : 0
+    #22              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'SAT_ZOOM_RATIO_X'
+      type          : '[F'
+      access        : 0x0009 (PUBLIC STATIC)
+      value         : null
+    #23              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'SAT_ZOOM_RATIO_Y'
+      type          : '[F'
+      access        : 0x0009 (PUBLIC STATIC)
+      value         : null
+    #24              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'STRING_ZOOM_RATIO_NONE'
+      type          : 'Ljava/lang/String;'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : "1.0"
+    #25              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'SUPPORT_PROGRESS_ZOOM_EFFECT'
+      type          : 'Z'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : false
+    #26              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'TAG'
+      type          : 'Ljava/lang/String;'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+      value         : "HybridZoomingSystem"
+    #27              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'TOLERANCE_FOR_ZOOM_RATIO_CHANGED'
+      type          : 'F'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+      value         : 0.01
+    #28              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'VIDEO_SAT_ZOOM_RATIO_X'
+      type          : '[F'
+      access        : 0x0009 (PUBLIC STATIC)
+    #29              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'VIDEO_SAT_ZOOM_RATIO_Y'
+      type          : '[F'
+      access        : 0x0009 (PUBLIC STATIC)
+    #30              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'ZOOM_INDEXS_DEFAULT'
+      type          : 'Ljava/lang/String;'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+    #31              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'ZOOM_RULER_DEFAULT'
+      type          : 'Ljava/lang/String;'
+      access        : 0x0019 (PUBLIC STATIC FINAL)
+    #32              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'sDefaultMacroOpticalZoomRatio'
+      type          : 'F'
+      access        : 0x0009 (PUBLIC STATIC)
+    #33              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'sMacroSupportedOpticalZoomRatios'
+      type          : '[F'
+      access        : 0x000a (PRIVATE STATIC)
+    #34              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'sZoomRatioHistory'
+      type          : 'Ljava/util/Map;'
+      access        : 0x001a (PRIVATE STATIC FINAL)
+  Instance fields   -
+  Direct methods    -
+    #0              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : '<clinit>'
+      type          : '()V'
+      access        : 0x10008 (STATIC CONSTRUCTOR)
+      code          -
+      registers     : 8
+      ins           : 0
+      outs          : 2
+      insns size    : 378 16-bit code units
+38bce8:                                        |[38bce8] com.android.camera.HybridZoomingSystem.<clinit>:()V
+38bcf8: 2200 2f1d                              |0000: new-instance v0, Ljava/util/concurrent/ConcurrentHashMap; // type@1d2f
+38bcfc: 7010 81f4 0000                         |0002: invoke-direct {v0}, Ljava/util/concurrent/ConcurrentHashMap;.<init>:()V // method@f481
+38bd02: 6900 7b2e                              |0005: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.sZoomRatioHistory:Ljava/util/Map; // field@2e7b
+38bd06: 7100 0a02 0000                         |0007: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0o0;.o000000O:()Z // method@020a
+38bd0c: 0a00                                   |000a: move-result v0
+38bd0e: 3800 0500                              |000b: if-eqz v0, 0010 // +0005
+38bd12: 1a00 3906                              |000d: const-string v0, "1.0:2.0" // string@0639
+38bd16: 2803                                   |000f: goto 0012 // +0003
+38bd18: 1a00 3706                              |0010: const-string v0, "1.0" // string@0637
+38bd1c: 6900 592e                              |0012: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.DEFAULT_OPTICAL_ZOOM_RATIO_COMBINATION:Ljava/lang/String; // field@2e59
+38bd20: 7100 8200 0000                         |0014: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38bd26: 0c00                                   |0017: move-result-object v0
+38bd28: 7100 0a02 0000                         |0018: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0o0;.o000000O:()Z // method@020a
+38bd2e: 0a01                                   |001b: move-result v1
+38bd30: 1222                                   |001c: const/4 v2, #int 2 // #2
+38bd32: 1213                                   |001d: const/4 v3, #int 1 // #1
+38bd34: 3801 0400                              |001e: if-eqz v1, 0022 // +0004
+38bd38: 0121                                   |0020: move v1, v2
+38bd3a: 2802                                   |0021: goto 0023 // +0002
+38bd3c: 0131                                   |0022: move v1, v3
+38bd3e: 6e20 a901 1000                         |0023: invoke-virtual {v0, v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0O0O00:(I)I // method@01a9
+38bd44: 0a00                                   |0026: move-result v0
+38bd46: 6700 6e2e                              |0027: sput v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bd4a: 7100 8200 0000                         |0029: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38bd50: 0c00                                   |002c: move-result-object v0
+38bd52: 6201 592e                              |002d: sget-object v1, Lcom/android/camera/HybridZoomingSystem;.DEFAULT_OPTICAL_ZOOM_RATIO_COMBINATION:Ljava/lang/String; // field@2e59
+38bd56: 6e20 b901 1000                         |002f: invoke-virtual {v0, v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0ooOO0:(Ljava/lang/String;)Ljava/lang/String; // method@01b9
+38bd5c: 0c00                                   |0032: move-result-object v0
+38bd5e: 6900 6d2e                              |0033: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.MACRO_OPTICAL_ZOOM_RATIO_COMBINATION:Ljava/lang/String; // field@2e6d
+38bd62: 7100 5319 0000                         |0035: invoke-static {}, Lcom/android/camera/CameraSettings;.isFakePartSAT:()Z // method@1953
+38bd68: 0a00                                   |0038: move-result v0
+38bd6a: 3900 0b00                              |0039: if-nez v0, 0044 // +000b
+38bd6e: 7100 0a02 0000                         |003b: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0o0;.o000000O:()Z // method@020a
+38bd74: 0a00                                   |003e: move-result v0
+38bd76: 3800 0500                              |003f: if-eqz v0, 0044 // +0005
+38bd7a: 1a00 1706                              |0041: const-string v0, "0.6:1:2:5:10" // string@0617
+38bd7e: 2803                                   |0043: goto 0046 // +0003
+38bd80: 1a00 9b06                              |0044: const-string v0, "1:2:4:6:8:10" // string@069b
+38bd84: 6900 772e                              |0046: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.ZOOM_INDEXS_DEFAULT:Ljava/lang/String; // field@2e77
+38bd88: 7100 5319 0000                         |0048: invoke-static {}, Lcom/android/camera/CameraSettings;.isFakePartSAT:()Z // method@1953
+38bd8e: 0a00                                   |004b: move-result v0
+38bd90: 3900 0b00                              |004c: if-nez v0, 0057 // +000b
+38bd94: 7100 0a02 0000                         |004e: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0o0;.o000000O:()Z // method@020a
+38bd9a: 0a00                                   |0051: move-result v0
+38bd9c: 3800 0500                              |0052: if-eqz v0, 0057 // +0005
+38bda0: 1a00 0d07                              |0054: const-string v0, "4:10:10:5" // string@070d
+38bda4: 2803                                   |0056: goto 0059 // +0003
+38bda6: 1a00 6306                              |0057: const-string v0, "10:10:5:5:5" // string@0663
+38bdaa: 6900 782e                              |0059: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.ZOOM_RULER_DEFAULT:Ljava/lang/String; // field@2e78
+38bdae: 1500 803f                              |005b: const/high16 v0, #int 1065353216 // #3f80
+38bdb2: 6700 792e                              |005d: sput v0, Lcom/android/camera/HybridZoomingSystem;.sDefaultMacroOpticalZoomRatio:F // field@2e79
+38bdb6: 1401 9a99 193f                         |005f: const v1, #float 0.6 // #3f19999a
+38bdbc: 6701 642e                              |0062: sput v1, Lcom/android/camera/HybridZoomingSystem;.FLOAT_ZOOM_RATIO_ULTR:F // field@2e64
+38bdc0: 7100 8200 0000                         |0064: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38bdc6: 0c01                                   |0067: move-result-object v1
+38bdc8: 6e10 8801 0100                         |0068: invoke-virtual {v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o00ooo:()[F // method@0188
+38bdce: 0c01                                   |006b: move-result-object v1
+38bdd0: 6901 6f2e                              |006c: sput-object v1, Lcom/android/camera/HybridZoomingSystem;.SAT_ZOOM_RATIO_X:[F // field@2e6f
+38bdd4: 7100 8200 0000                         |006e: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38bdda: 0c01                                   |0071: move-result-object v1
+38bddc: 6e10 bf01 0100                         |0072: invoke-virtual {v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.oo000o:()[F // method@01bf
+38bde2: 0c01                                   |0075: move-result-object v1
+38bde4: 6901 702e                              |0076: sput-object v1, Lcom/android/camera/HybridZoomingSystem;.SAT_ZOOM_RATIO_Y:[F // field@2e70
+38bde8: 7100 8200 0000                         |0078: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38bdee: 0c01                                   |007b: move-result-object v1
+38bdf0: 6e10 8100 0100                         |007c: invoke-virtual {v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o00000oo:()[F // method@0081
+38bdf6: 0c01                                   |007f: move-result-object v1
+38bdf8: 6901 752e                              |0080: sput-object v1, Lcom/android/camera/HybridZoomingSystem;.VIDEO_SAT_ZOOM_RATIO_X:[F // field@2e75
+38bdfc: 7100 8200 0000                         |0082: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38be02: 0c01                                   |0085: move-result-object v1
+38be04: 6e10 7600 0100                         |0086: invoke-virtual {v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000:()[F // method@0076
+38be0a: 0c01                                   |0089: move-result-object v1
+38be0c: 6901 762e                              |008a: sput-object v1, Lcom/android/camera/HybridZoomingSystem;.VIDEO_SAT_ZOOM_RATIO_Y:[F // field@2e76
+38be10: 7100 8200 0000                         |008c: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38be16: 0c01                                   |008f: move-result-object v1
+38be18: 6e10 7801 0100                         |0090: invoke-virtual {v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o00oo0Oo:()Z // method@0178
+38be1e: 0a01                                   |0093: move-result v1
+38be20: 6a01 722e                              |0094: sput-boolean v1, Lcom/android/camera/HybridZoomingSystem;.SUPPORT_PROGRESS_ZOOM_EFFECT:Z // field@2e72
+38be24: 2201 fe1c                              |0096: new-instance v1, Ljava/util/ArrayList; // type@1cfe
+38be28: 7010 3bf3 0100                         |0098: invoke-direct {v1}, Ljava/util/ArrayList;.<init>:()V // method@f33b
+38be2e: 7100 8200 0000                         |009b: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38be34: 0c04                                   |009e: move-result-object v4
+38be36: 1305 a300                              |009f: const/16 v5, #int 163 // #a3
+38be3a: 6e20 7900 5400                         |00a1: invoke-virtual {v4, v5}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o000000O:(I)[F // method@0079
+38be40: 0c04                                   |00a4: move-result-object v4
+38be42: 1205                                   |00a5: const/4 v5, #int 0 // #0
+38be44: 0156                                   |00a6: move v6, v5
+38be46: 2147                                   |00a7: array-length v7, v4
+38be48: 3576 1000                              |00a8: if-ge v6, v7, 00b8 // +0010
+38be4c: 4407 0406                              |00aa: aget v7, v4, v6
+38be50: 2e07 0700                              |00ac: cmpg-float v7, v7, v0
+38be54: 3b07 0700                              |00ae: if-gez v7, 00b5 // +0007
+38be58: 4400 0406                              |00b0: aget v0, v4, v6
+38be5c: 6700 642e                              |00b2: sput v0, Lcom/android/camera/HybridZoomingSystem;.FLOAT_ZOOM_RATIO_ULTR:F // field@2e64
+38be60: 2804                                   |00b4: goto 00b8 // +0004
+38be62: d806 0601                              |00b5: add-int/lit8 v6, v6, #int 1 // #01
+38be66: 28f0                                   |00b7: goto 00a7 // -0010
+38be68: 7100 8200 0000                         |00b8: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38be6e: 0c00                                   |00bb: move-result-object v0
+38be70: 6e10 f800 0000                         |00bc: invoke-virtual {v0}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o00OO0:()Z // method@00f8
+38be76: 0a00                                   |00bf: move-result v0
+38be78: 3800 8200                              |00c0: if-eqz v0, 0142 // +0082
+38be7c: 7210 d9f3 0100                         |00c2: invoke-interface {v1}, Ljava/util/List;.clear:()V // method@f3d9
+38be82: 2200 201d                              |00c5: new-instance v0, Ljava/util/Scanner; // type@1d20
+38be86: 6204 6d2e                              |00c7: sget-object v4, Lcom/android/camera/HybridZoomingSystem;.MACRO_OPTICAL_ZOOM_RATIO_COMBINATION:Ljava/lang/String; // field@2e6d
+38be8a: 7020 2bf4 4000                         |00c9: invoke-direct {v0, v4}, Ljava/util/Scanner;.<init>:(Ljava/lang/String;)V // method@f42b
+38be90: 1a04 e859                              |00cc: const-string v4, "\\s*[:,]\\s*" // string@59e8
+38be94: 6e20 2ff4 4000                         |00ce: invoke-virtual {v0, v4}, Ljava/util/Scanner;.useDelimiter:(Ljava/lang/String;)Ljava/util/Scanner; // method@f42f
+38be9a: 12f4                                   |00d1: const/4 v4, #int -1 // #ff
+38be9c: 6e10 2df4 0000                         |00d2: invoke-virtual {v0}, Ljava/util/Scanner;.hasNext:()Z // method@f42d
+38bea2: 0a06                                   |00d5: move-result v6
+38bea4: 3806 2000                              |00d6: if-eqz v6, 00f6 // +0020
+38bea8: 6e10 2ef4 0000                         |00d8: invoke-virtual {v0}, Ljava/util/Scanner;.next:()Ljava/lang/String; // method@f42e
+38beae: 0c06                                   |00db: move-result-object v6
+38beb0: 3806 f6ff                              |00dc: if-eqz v6, 00d2 // -000a
+38beb4: 6e10 32f2 0600                         |00de: invoke-virtual {v6}, Ljava/lang/String;.length:()I // method@f232
+38beba: 0a07                                   |00e1: move-result v7
+38bebc: 3d07 f0ff                              |00e2: if-lez v7, 00d2 // -0010
+38bec0: 7220 d6f3 6100                         |00e4: invoke-interface {v1, v6}, Ljava/util/List;.add:(Ljava/lang/Object;)Z // method@f3d6
+38bec6: d804 0401                              |00e7: add-int/lit8 v4, v4, #int 1 // #01
+38beca: 3904 e9ff                              |00e9: if-nez v4, 00d2 // -0017
+38bece: 7110 98f1 0600                         |00eb: invoke-static {v6}, Ljava/lang/Float;.valueOf:(Ljava/lang/String;)Ljava/lang/Float; // method@f198
+38bed4: 0c06                                   |00ee: move-result-object v6
+38bed6: 6e10 90f1 0600                         |00ef: invoke-virtual {v6}, Ljava/lang/Float;.floatValue:()F // method@f190
+38bedc: 0a06                                   |00f2: move-result v6
+38bede: 6706 792e                              |00f3: sput v6, Lcom/android/camera/HybridZoomingSystem;.sDefaultMacroOpticalZoomRatio:F // field@2e79
+38bee2: 28dd                                   |00f5: goto 00d2 // -0023
+38bee4: 6e10 2cf4 0000                         |00f6: invoke-virtual {v0}, Ljava/util/Scanner;.close:()V // method@f42c
+38beea: 7210 e7f3 0100                         |00f9: invoke-interface {v1}, Ljava/util/List;.size:()I // method@f3e7
+38bef0: 0a00                                   |00fc: move-result v0
+38bef2: 3430 3300                              |00fd: if-lt v0, v3, 0130 // +0033
+38bef6: 7210 e7f3 0100                         |00ff: invoke-interface {v1}, Ljava/util/List;.size:()I // method@f3e7
+38befc: 0a00                                   |0102: move-result v0
+38befe: 2300 101e                              |0103: new-array v0, v0, [F // type@1e10
+38bf02: 6900 7a2e                              |0105: sput-object v0, Lcom/android/camera/HybridZoomingSystem;.sMacroSupportedOpticalZoomRatios:[F // field@2e7a
+38bf06: 7210 e1f3 0100                         |0107: invoke-interface {v1}, Ljava/util/List;.iterator:()Ljava/util/Iterator; // method@f3e1
+38bf0c: 0c00                                   |010a: move-result-object v0
+38bf0e: 0151                                   |010b: move v1, v5
+38bf10: 7210 b7f3 0000                         |010c: invoke-interface {v0}, Ljava/util/Iterator;.hasNext:()Z // method@f3b7
+38bf16: 0a04                                   |010f: move-result v4
+38bf18: 3804 1400                              |0110: if-eqz v4, 0124 // +0014
+38bf1c: 7210 b8f3 0000                         |0112: invoke-interface {v0}, Ljava/util/Iterator;.next:()Ljava/lang/Object; // method@f3b8
+38bf22: 0c04                                   |0115: move-result-object v4
+38bf24: 1f04 b41c                              |0116: check-cast v4, Ljava/lang/String; // type@1cb4
+38bf28: 6206 7a2e                              |0118: sget-object v6, Lcom/android/camera/HybridZoomingSystem;.sMacroSupportedOpticalZoomRatios:[F // field@2e7a
+38bf2c: d807 0101                              |011a: add-int/lit8 v7, v1, #int 1 // #01
+38bf30: 7110 95f1 0400                         |011c: invoke-static {v4}, Ljava/lang/Float;.parseFloat:(Ljava/lang/String;)F // method@f195
+38bf36: 0a04                                   |011f: move-result v4
+38bf38: 4b04 0601                              |0120: aput v4, v6, v1
+38bf3c: 0171                                   |0122: move v1, v7
+38bf3e: 28e9                                   |0123: goto 010c // -0017
+38bf40: 6200 7a2e                              |0124: sget-object v0, Lcom/android/camera/HybridZoomingSystem;.sMacroSupportedOpticalZoomRatios:[F // field@2e7a
+38bf44: 7110 6df3 0000                         |0126: invoke-static {v0}, Ljava/util/Arrays;.toString:([F)Ljava/lang/String; // method@f36d
+38bf4a: 0c00                                   |0129: move-result-object v0
+38bf4c: 1a01 e919                              |012a: const-string v1, "HybridZoomingSystem" // string@19e9
+38bf50: 7120 605e 0100                         |012c: invoke-static {v1, v0}, Lcom/android/camera/log/Log;.d:(Ljava/lang/String;Ljava/lang/String;)I // method@5e60
+38bf56: 2813                                   |012f: goto 0142 // +0013
+38bf58: 2200 981c                              |0130: new-instance v0, Ljava/lang/IllegalStateException; // type@1c98
+38bf5c: 1a01 ad51                              |0132: const-string v1, "The supported optical zoom ratios are probably not configured correctly" // string@51ad
+38bf60: 7020 a1f1 1000                         |0134: invoke-direct {v0, v1}, Ljava/lang/IllegalStateException;.<init>:(Ljava/lang/String;)V // method@f1a1
+38bf66: 2700                                   |0137: throw v0
+38bf68: 0d01                                   |0138: move-exception v1
+38bf6a: 6e10 2cf4 0000                         |0139: invoke-virtual {v0}, Ljava/util/Scanner;.close:()V // method@f42c
+38bf70: 2805                                   |013c: goto 0141 // +0005
+38bf72: 0d00                                   |013d: move-exception v0
+38bf74: 6e20 8df2 0100                         |013e: invoke-virtual {v1, v0}, Ljava/lang/Throwable;.addSuppressed:(Ljava/lang/Throwable;)V // method@f28d
+38bf7a: 2701                                   |0141: throw v1
+38bf7c: 6000 6e2e                              |0142: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bf80: 3320 0400                              |0144: if-ne v0, v2, 0148 // +0004
+38bf84: 0130                                   |0146: move v0, v3
+38bf86: 2802                                   |0147: goto 0149 // +0002
+38bf88: 0150                                   |0148: move v0, v5
+38bf8a: 6a00 682e                              |0149: sput-boolean v0, Lcom/android/camera/HybridZoomingSystem;.IS_2_SAT:Z // field@2e68
+38bf8e: 6000 6e2e                              |014b: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bf92: 3420 0400                              |014d: if-lt v0, v2, 0151 // +0004
+38bf96: 0130                                   |014f: move v0, v3
+38bf98: 2802                                   |0150: goto 0152 // +0002
+38bf9a: 0150                                   |0151: move v0, v5
+38bf9c: 6a00 672e                              |0152: sput-boolean v0, Lcom/android/camera/HybridZoomingSystem;.IS_2_OR_MORE_SAT:Z // field@2e67
+38bfa0: 6000 6e2e                              |0154: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bfa4: 1231                                   |0156: const/4 v1, #int 3 // #3
+38bfa6: 3310 0400                              |0157: if-ne v0, v1, 015b // +0004
+38bfaa: 0130                                   |0159: move v0, v3
+38bfac: 2802                                   |015a: goto 015c // +0002
+38bfae: 0150                                   |015b: move v0, v5
+38bfb0: 6a00 6a2e                              |015c: sput-boolean v0, Lcom/android/camera/HybridZoomingSystem;.IS_3_SAT:Z // field@2e6a
+38bfb4: 6000 6e2e                              |015e: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bfb8: 3410 0400                              |0160: if-lt v0, v1, 0164 // +0004
+38bfbc: 0130                                   |0162: move v0, v3
+38bfbe: 2802                                   |0163: goto 0165 // +0002
+38bfc0: 0150                                   |0164: move v0, v5
+38bfc2: 6a00 692e                              |0165: sput-boolean v0, Lcom/android/camera/HybridZoomingSystem;.IS_3_OR_MORE_SAT:Z // field@2e69
+38bfc6: 6000 6e2e                              |0167: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bfca: 1241                                   |0169: const/4 v1, #int 4 // #4
+38bfcc: 3310 0400                              |016a: if-ne v0, v1, 016e // +0004
+38bfd0: 0130                                   |016c: move v0, v3
+38bfd2: 2802                                   |016d: goto 016f // +0002
+38bfd4: 0150                                   |016e: move v0, v5
+38bfd6: 6a00 6c2e                              |016f: sput-boolean v0, Lcom/android/camera/HybridZoomingSystem;.IS_4_SAT:Z // field@2e6c
+38bfda: 6000 6e2e                              |0171: sget v0, Lcom/android/camera/HybridZoomingSystem;.OPTICAL_ZOOM_RATIO_COMBINATION:I // field@2e6e
+38bfde: 3410 0300                              |0173: if-lt v0, v1, 0176 // +0003
+38bfe2: 2802                                   |0175: goto 0177 // +0002
+38bfe4: 0153                                   |0176: move v3, v5
+38bfe6: 6a03 6b2e                              |0177: sput-boolean v3, Lcom/android/camera/HybridZoomingSystem;.IS_4_OR_MORE_SAT:Z // field@2e6b
+38bfea: 0e00                                   |0179: return-void
+      catches       : 2
+        0x00cc - 0x00f5
+          <any> -> 0x0138
+        0x0139 - 0x013c
+          <any> -> 0x013d
+      positions     :
+      locals        :
+
+    #1              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : '<init>'
+      type          : '()V'
+      access        : 0x10002 (PRIVATE CONSTRUCTOR)
+      code          -
+      registers     : 1
+      ins           : 1
+      outs          : 1
+      insns size    : 4 16-bit code units
+38c004:                                        |[38c004] com.android.camera.HybridZoomingSystem.<init>:()V
+38c014: 7010 eef1 0000                         |0000: invoke-direct {v0}, Ljava/lang/Object;.<init>:()V // method@f1ee
+38c01a: 0e00                                   |0003: return-void
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #2              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'add'
+      type          : '(FF)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 3
+      ins           : 2
+      outs          : 0
+      insns size    : 10 16-bit code units
+38c01c:                                        |[38c01c] com.android.camera.HybridZoomingSystem.add:(FF)F
+38c02c: 1500 2041                              |0000: const/high16 v0, #int 1092616192 // #4120
+38c030: c801                                   |0002: mul-float/2addr v1, v0
+38c032: 8711                                   |0003: float-to-int v1, v1
+38c034: c802                                   |0004: mul-float/2addr v2, v0
+38c036: 8722                                   |0005: float-to-int v2, v2
+38c038: b021                                   |0006: add-int/2addr v1, v2
+38c03a: 8211                                   |0007: int-to-float v1, v1
+38c03c: c901                                   |0008: div-float/2addr v1, v0
+38c03e: 0f01                                   |0009: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #3              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'clamp'
+      type          : '(FFF)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 4
+      ins           : 3
+      outs          : 0
+      insns size    : 11 16-bit code units
+38c040:                                        |[38c040] com.android.camera.HybridZoomingSystem.clamp:(FFF)F
+38c050: 2d00 0103                              |0000: cmpl-float v0, v1, v3
+38c054: 3d00 0300                              |0002: if-lez v0, 0005 // +0003
+38c058: 0f03                                   |0004: return v3
+38c05a: 2e03 0102                              |0005: cmpg-float v3, v1, v2
+38c05e: 3b03 0300                              |0007: if-gez v3, 000a // +0003
+38c062: 0f02                                   |0009: return v2
+38c064: 0f01                                   |000a: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #4              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getDefaultOpticalZoomRatioIndex'
+      type          : '(I)I'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 5
+      ins           : 1
+      outs          : 1
+      insns size    : 22 16-bit code units
+38c068:                                        |[38c068] com.android.camera.HybridZoomingSystem.getDefaultOpticalZoomRatioIndex:(I)I
+38c078: 7110 d91b 0400                         |0000: invoke-static {v4}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c07e: 0c04                                   |0003: move-result-object v4
+38c080: 1200                                   |0004: const/4 v0, #int 0 // #0
+38c082: 0101                                   |0005: move v1, v0
+38c084: 2142                                   |0006: array-length v2, v4
+38c086: 3521 0e00                              |0007: if-ge v1, v2, 0015 // +000e
+38c08a: 4402 0401                              |0009: aget v2, v4, v1
+38c08e: 1503 803f                              |000b: const/high16 v3, #int 1065353216 // #3f80
+38c092: 2d02 0203                              |000d: cmpl-float v2, v2, v3
+38c096: 3a02 0300                              |000f: if-ltz v2, 0012 // +0003
+38c09a: 0f01                                   |0011: return v1
+38c09c: d801 0101                              |0012: add-int/lit8 v1, v1, #int 1 // #01
+38c0a0: 28f2                                   |0014: goto 0006 // -000e
+38c0a2: 0f00                                   |0015: return v0
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #5              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getMaximumMacroOpticalZoomRatio'
+      type          : '()F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 0
+      outs          : 0
+      insns size    : 8 16-bit code units
+38c0a4:                                        |[38c0a4] com.android.camera.HybridZoomingSystem.getMaximumMacroOpticalZoomRatio:()F
+38c0b4: 6200 7a2e                              |0000: sget-object v0, Lcom/android/camera/HybridZoomingSystem;.sMacroSupportedOpticalZoomRatios:[F // field@2e7a
+38c0b8: 2101                                   |0002: array-length v1, v0
+38c0ba: d801 01ff                              |0003: add-int/lit8 v1, v1, #int -1 // #ff
+38c0be: 4400 0001                              |0005: aget v0, v0, v1
+38c0c2: 0f00                                   |0007: return v0
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #6              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getMaximumOpticalZoomRatio'
+      type          : '(I)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 1
+      insns size    : 10 16-bit code units
+38c0c4:                                        |[38c0c4] com.android.camera.HybridZoomingSystem.getMaximumOpticalZoomRatio:(I)F
+38c0d4: 7110 d91b 0100                         |0000: invoke-static {v1}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c0da: 0c01                                   |0003: move-result-object v1
+38c0dc: 2110                                   |0004: array-length v0, v1
+38c0de: d800 00ff                              |0005: add-int/lit8 v0, v0, #int -1 // #ff
+38c0e2: 4401 0100                              |0007: aget v1, v1, v0
+38c0e6: 0f01                                   |0009: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #7              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getMinimumMacroOpticalZoomRatio'
+      type          : '()F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 0
+      outs          : 0
+      insns size    : 6 16-bit code units
+38c0e8:                                        |[38c0e8] com.android.camera.HybridZoomingSystem.getMinimumMacroOpticalZoomRatio:()F
+38c0f8: 6200 7a2e                              |0000: sget-object v0, Lcom/android/camera/HybridZoomingSystem;.sMacroSupportedOpticalZoomRatios:[F // field@2e7a
+38c0fc: 1201                                   |0002: const/4 v1, #int 0 // #0
+38c0fe: 4400 0001                              |0003: aget v0, v0, v1
+38c102: 0f00                                   |0005: return v0
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #8              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getMinimumOpticalZoomRatio'
+      type          : '(I)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 1
+      insns size    : 8 16-bit code units
+38c104:                                        |[38c104] com.android.camera.HybridZoomingSystem.getMinimumOpticalZoomRatio:(I)F
+38c114: 7110 d91b 0100                         |0000: invoke-static {v1}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c11a: 0c01                                   |0003: move-result-object v1
+38c11c: 1200                                   |0004: const/4 v0, #int 0 // #0
+38c11e: 4401 0100                              |0005: aget v1, v1, v0
+38c122: 0f01                                   |0007: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #9              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getOpticalZoomRatioAt'
+      type          : '(II)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 7
+      ins           : 2
+      outs          : 2
+      insns size    : 70 16-bit code units
+38c124:                                        |[38c124] com.android.camera.HybridZoomingSystem.getOpticalZoomRatioAt:(II)F
+38c134: 7110 d91b 0500                         |0000: invoke-static {v5}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c13a: 0c05                                   |0003: move-result-object v5
+38c13c: 2150                                   |0004: array-length v0, v5
+38c13e: 1a01 3503                              |0005: const-string v1, ")   curIndex error : " // string@0335
+38c142: 1a02 a951                              |0007: const-string v2, "The given index must be in range [0, " // string@51a9
+38c146: 1a03 e919                              |0009: const-string v3, "HybridZoomingSystem" // string@19e9
+38c14a: 3b06 1c00                              |000b: if-gez v6, 0027 // +001c
+38c14e: 2204 b61c                              |000d: new-instance v4, Ljava/lang/StringBuilder; // type@1cb6
+38c152: 7010 50f2 0400                         |000f: invoke-direct {v4}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+38c158: 6e20 5af2 2400                         |0012: invoke-virtual {v4, v2}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+38c15e: 6e20 56f2 0400                         |0015: invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+38c164: 6e20 5af2 1400                         |0018: invoke-virtual {v4, v1}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+38c16a: 6e20 56f2 6400                         |001b: invoke-virtual {v4, v6}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+38c170: 6e10 63f2 0400                         |001e: invoke-virtual {v4}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+38c176: 0c06                                   |0021: move-result-object v6
+38c178: 7120 685e 6300                         |0022: invoke-static {v3, v6}, Lcom/android/camera/log/Log;.e:(Ljava/lang/String;Ljava/lang/String;)I // method@5e68
+38c17e: 1206                                   |0025: const/4 v6, #int 0 // #0
+38c180: 281d                                   |0026: goto 0043 // +001d
+38c182: 3406 1c00                              |0027: if-lt v6, v0, 0043 // +001c
+38c186: 2204 b61c                              |0029: new-instance v4, Ljava/lang/StringBuilder; // type@1cb6
+38c18a: 7010 50f2 0400                         |002b: invoke-direct {v4}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+38c190: 6e20 5af2 2400                         |002e: invoke-virtual {v4, v2}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+38c196: 6e20 56f2 0400                         |0031: invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+38c19c: 6e20 5af2 1400                         |0034: invoke-virtual {v4, v1}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+38c1a2: 6e20 56f2 6400                         |0037: invoke-virtual {v4, v6}, Ljava/lang/StringBuilder;.append:(I)Ljava/lang/StringBuilder; // method@f256
+38c1a8: 6e10 63f2 0400                         |003a: invoke-virtual {v4}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+38c1ae: 0c06                                   |003d: move-result-object v6
+38c1b0: 7120 685e 6300                         |003e: invoke-static {v3, v6}, Lcom/android/camera/log/Log;.e:(Ljava/lang/String;Ljava/lang/String;)I // method@5e68
+38c1b6: d806 00ff                              |0041: add-int/lit8 v6, v0, #int -1 // #ff
+38c1ba: 4405 0506                              |0043: aget v5, v5, v6
+38c1be: 0f05                                   |0045: return v5
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #10              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getOpticalZoomRatioIndex'
+      type          : '(IF)I'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 4
+      ins           : 2
+      outs          : 2
+      insns size    : 42 16-bit code units
+38c1c0:                                        |[38c1c0] com.android.camera.HybridZoomingSystem.getOpticalZoomRatioIndex:(IF)I
+38c1d0: 7110 d91b 0200                         |0000: invoke-static {v2}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c1d6: 0c02                                   |0003: move-result-object v2
+38c1d8: 2120                                   |0004: array-length v0, v2
+38c1da: d800 00ff                              |0005: add-int/lit8 v0, v0, #int -1 // #ff
+38c1de: 3a00 0c00                              |0007: if-ltz v0, 0013 // +000c
+38c1e2: 4401 0200                              |0009: aget v1, v2, v0
+38c1e6: 2d01 0301                              |000b: cmpl-float v1, v3, v1
+38c1ea: 3a01 0300                              |000d: if-ltz v1, 0010 // +0003
+38c1ee: 0f00                                   |000f: return v0
+38c1f0: d800 00ff                              |0010: add-int/lit8 v0, v0, #int -1 // #ff
+38c1f4: 28f5                                   |0012: goto 0007 // -000b
+38c1f6: 2202 971c                              |0013: new-instance v2, Ljava/lang/IllegalArgumentException; // type@1c97
+38c1fa: 2200 b61c                              |0015: new-instance v0, Ljava/lang/StringBuilder; // type@1cb6
+38c1fe: 7010 50f2 0000                         |0017: invoke-direct {v0}, Ljava/lang/StringBuilder;.<init>:()V // method@f250
+38c204: 1a01 981b                              |001a: const-string v1, "Illegal zoom ratio: " // string@1b98
+38c208: 6e20 5af2 1000                         |001c: invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;.append:(Ljava/lang/String;)Ljava/lang/StringBuilder; // method@f25a
+38c20e: 6e20 55f2 3000                         |001f: invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;.append:(F)Ljava/lang/StringBuilder; // method@f255
+38c214: 6e10 63f2 0000                         |0022: invoke-virtual {v0}, Ljava/lang/StringBuilder;.toString:()Ljava/lang/String; // method@f263
+38c21a: 0c03                                   |0025: move-result-object v3
+38c21c: 7020 9cf1 3200                         |0026: invoke-direct {v2, v3}, Ljava/lang/IllegalArgumentException;.<init>:(Ljava/lang/String;)V // method@f19c
+38c222: 2702                                   |0029: throw v2
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #11              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getSupportedOpticalZoomRatios'
+      type          : '(I)[F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 1
+      outs          : 2
+      insns size    : 9 16-bit code units
+38c224:                                        |[38c224] com.android.camera.HybridZoomingSystem.getSupportedOpticalZoomRatios:(I)[F
+38c234: 7100 8200 0000                         |0000: invoke-static {}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o0000O:()LOooO00o/OooO0Oo/OooO00o/OooO0Oo; // method@0082
+38c23a: 0c00                                   |0003: move-result-object v0
+38c23c: 6e20 7900 1000                         |0004: invoke-virtual {v0, v1}, LOooO00o/OooO0Oo/OooO00o/OooO0Oo;.o000000O:(I)[F // method@0079
+38c242: 0c01                                   |0007: move-result-object v1
+38c244: 1101                                   |0008: return-object v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #12              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getTeleMinZoomRatio'
+      type          : '()F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 0
+      outs          : 2
+      insns size    : 26 16-bit code units
+38c248:                                        |[38c248] com.android.camera.HybridZoomingSystem.getTeleMinZoomRatio:()F
+38c258: 7100 8f72 0000                         |0000: invoke-static {}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getInstance:()Lcom/android/camera/module/loader/camera2/Camera2DataContainer; // method@728f
+38c25e: 0c00                                   |0003: move-result-object v0
+38c260: 6e10 8472 0000                         |0004: invoke-virtual {v0}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getAuxCameraId:()I // method@7284
+38c266: 0a00                                   |0007: move-result v0
+38c268: 7100 8f72 0000                         |0008: invoke-static {}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getInstance:()Lcom/android/camera/module/loader/camera2/Camera2DataContainer; // method@728f
+38c26e: 0c01                                   |000b: move-result-object v1
+38c270: 6e20 8a72 0100                         |000c: invoke-virtual {v1, v0}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getCapabilities:(I)Lcom/android/camera2/CameraCapabilities; // method@728a
+38c276: 0c00                                   |000f: move-result-object v0
+38c278: 1501 0040                              |0010: const/high16 v1, #int 1073741824 // #4000
+38c27c: 3900 0300                              |0012: if-nez v0, 0015 // +0003
+38c280: 2805                                   |0014: goto 0019 // +0005
+38c282: 6e20 4f90 1000                         |0015: invoke-virtual {v0, v1}, Lcom/android/camera2/CameraCapabilities;.getMinZoomRatio:(F)F // method@904f
+38c288: 0a01                                   |0018: move-result v1
+38c28a: 0f01                                   |0019: return v1
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #13              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getTeleZoomRatio'
+      type          : '(I)F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 3
+      ins           : 1
+      outs          : 1
+      insns size    : 19 16-bit code units
+38c28c:                                        |[38c28c] com.android.camera.HybridZoomingSystem.getTeleZoomRatio:(I)F
+38c29c: 7110 d91b 0200                         |0000: invoke-static {v2}, Lcom/android/camera/HybridZoomingSystem;.getSupportedOpticalZoomRatios:(I)[F // method@1bd9
+38c2a2: 0c00                                   |0003: move-result-object v0
+38c2a4: 7110 d21b 0200                         |0004: invoke-static {v2}, Lcom/android/camera/HybridZoomingSystem;.getDefaultOpticalZoomRatioIndex:(I)I // method@1bd2
+38c2aa: 0a02                                   |0007: move-result v2
+38c2ac: d802 0201                              |0008: add-int/lit8 v2, v2, #int 1 // #01
+38c2b0: 2101                                   |000a: array-length v1, v0
+38c2b2: 3512 0500                              |000b: if-ge v2, v1, 0010 // +0005
+38c2b6: 4402 0002                              |000d: aget v2, v0, v2
+38c2ba: 2803                                   |000f: goto 0012 // +0003
+38c2bc: 1502 0040                              |0010: const/high16 v2, #int 1073741824 // #4000
+38c2c0: 0f02                                   |0012: return v2
+      catches       : (none)
+      positions     :
+      locals        :
+
+    #14              : (in Lcom/android/camera/HybridZoomingSystem;)
+      name          : 'getUltraTeleMinZoomRatio'
+      type          : '()F'
+      access        : 0x0009 (PUBLIC STATIC)
+      code          -
+      registers     : 2
+      ins           : 0
+      outs          : 2
+      insns size    : 26 16-bit code units
+38c2c4:                                        |[38c2c4] com.android.camera.HybridZoomingSystem.getUltraTeleMinZoomRatio:()F
+38c2d4: 7100 8f72 0000                         |0000: invoke-static {}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getInstance:()Lcom/android/camera/module/loader/camera2/Camera2DataContainer; // method@728f
+38c2da: 0c00                                   |0003: move-result-object v0
+38c2dc: 6e10 9872 0000                         |0004: invoke-virtual {v0}, Lcom/android/camera/module/loader/camera2/Camera2DataContainer;.getUltraTeleCameraId:()I // method@7298
