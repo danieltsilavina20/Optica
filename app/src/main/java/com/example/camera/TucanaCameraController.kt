@@ -339,7 +339,8 @@ class TucanaCameraController(
         val publicIds = runCatching { cameraManager.cameraIdList.toList() }
             .getOrDefault(emptyList())
 
-        val candidateIds = (publicIds + (0..15).map { it.toString() })
+        val remappedTucanaIds = listOf("20", "21", "22", "23", "60", "61", "62", "63", "120", "180")
+        val candidateIds = (publicIds + (0..15).map { it.toString() } + remappedTucanaIds)
             .distinct()
             .filterNot { alreadyDiscoveredIds.contains(it) }
             .sortedWith(compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))

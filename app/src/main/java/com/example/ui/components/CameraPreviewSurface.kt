@@ -61,7 +61,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -198,9 +197,9 @@ fun CameraPreviewSurface(
                 runCatching {
                     val tv = textureViewRef
                     if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-                        val scale = minOf(1f, 720f / maxOf(tv.width, tv.height).toFloat())
-                        val snapW = (tv.width * scale).roundToInt().coerceAtLeast(160)
-                        val snapH = (tv.height * scale).roundToInt().coerceAtLeast(160)
+                        val scale = minOf(1f, 1080f / maxOf(tv.width, tv.height).toFloat())
+                        val snapW = (tv.width * scale).roundToInt().coerceAtLeast(240)
+                        val snapH = (tv.height * scale).roundToInt().coerceAtLeast(240)
                         tv.getBitmap(snapW, snapH)
                     } else {
                         null
@@ -279,16 +278,13 @@ fun CameraPreviewSurface(
                 .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
-        // Dimension-synced rack-focus handover with LOCKED aspect ratio and ZERO stretching:
-        // outgoing frame keeps its exact aspect geometry, scales gently toward the incoming lens
-        // FOV, pulls smoothly through a soft rack-focus blur (0 -> peak -> 0), then dissolves cleanly
-        // into the sharp incoming optical stream.
+        // Crisp, zero-blur handover with LOCKED aspect ratio and ZERO stretching:
+        // outgoing frame keeps its exact native sharpness & aspect geometry, matches the
+        // incoming lens FOV smoothly, then cross-dissolves rapidly into the live stream.
         var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
-        var activeBlurredBmp by remember { mutableStateOf<Bitmap?>(null) }
         var activeSnapshotAspect by remember { mutableFloatStateOf(3f / 4f) }
         var activeAnchorZoom by remember { mutableFloatStateOf(1f) }
         val transitionAlphaAnim = remember { Animatable(0f) }
-        val blurBlendAnim = remember { Animatable(0f) }
         val snapScaleAnim = remember { Animatable(1f) }
 
         val targetHandoverScale = remember(isZoomHandoverActive, currentGlobalZoom, activeAnchorZoom, transitionAnchorZoom) {
@@ -304,7 +300,7 @@ fun CameraPreviewSurface(
             if (transitionBitmap != null) {
                 snapScaleAnim.animateTo(
                     targetValue = targetHandoverScale,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
                 )
             }
         }
@@ -320,25 +316,15 @@ fun CameraPreviewSurface(
                     activeTransitionBmp = transitionBitmap
                     activeSnapshotAspect = snapAspect
                     activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.1f)
-                    activeBlurredBmp = createFastSoftBlur(transitionBitmap)
-                    blurBlendAnim.snapTo(0f)
                     snapScaleAnim.snapTo(1f)
                 }
                 transitionAlphaAnim.snapTo(1f)
-                // Smooth focus-pull out into soft optical defocus while the incoming lens initializes
-                blurBlendAnim.animateTo(
-                    targetValue = 0.96f,
-                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                )
             } else if (activeTransitionBmp != null) {
-                // Rack focus gently back toward sharp while cross-dissolving into the live incoming feed
                 transitionAlphaAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
                 )
                 activeTransitionBmp = null
-                activeBlurredBmp = null
-                blurBlendAnim.snapTo(0f)
                 snapScaleAnim.snapTo(1f)
             }
         }
@@ -624,9 +610,7 @@ fun CameraPreviewSurface(
         // Transition snapshot overlay rendered OUTSIDE frameModifier with its own locked
         // aspect ratio so switching aspect ratios, modes, or physical lenses NEVER stretches it.
         val bmpToRender = transitionBitmap ?: activeTransitionBmp
-        val blurBmpToRender = activeBlurredBmp
         val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
-        val blurBlend = blurBlendAnim.value
         if (bmpToRender != null && currentAlpha > 0.005f) {
             val snapAspectModifier = if (abs(activeSnapshotAspect - containerAspect) < 0.005f) {
                 Modifier.fillMaxSize()
@@ -640,7 +624,6 @@ fun CameraPreviewSurface(
                     .aspectRatio(activeSnapshotAspect, matchHeightConstraintsFirst = false)
             }
             val sharpImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
-            val blurredImage = remember(blurBmpToRender) { blurBmpToRender?.asImageBitmap() }
 
             Box(
                 modifier = Modifier
@@ -664,77 +647,21 @@ fun CameraPreviewSurface(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         colorFilter = activeComposeColorFilter,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = if (blurredImage != null) (1f - blurBlend * currentAlpha).coerceIn(0f, 1f) else 1f
-                            },
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    if (blurredImage != null && blurBlend > 0.01f) {
-                        Image(
-                            bitmap = blurredImage,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            colorFilter = activeComposeColorFilter,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    alpha = (blurBlend * (0.45f + 0.55f * currentAlpha)).coerceIn(0f, 1f)
-                                },
-                        )
-                    }
-                    // Subtle neutral optical veil keeps rack-focus blur pull calm and natural
-                    if (blurBlend > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.08f * blurBlend * currentAlpha)),
-                        )
-                    }
                 }
             }
         }
     }
 }
 
-/**
- * Generates a fast, silky-smooth soft-blurred preview frame via two-pass bilinear
- * downscale/upscale. Zero RenderScript/API 31 requirement and preserves exact aspect ratio.
- */
-private fun createFastSoftBlur(src: Bitmap): Bitmap? {
-    if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
-    return runCatching {
-        val longSide = maxOf(src.width, src.height)
-        val midScale = (96f / longSide).coerceAtMost(1f)
-        val midW = (src.width * midScale).roundToInt().coerceAtLeast(8)
-        val midH = (src.height * midScale).roundToInt().coerceAtLeast(8)
-        val tinyScale = (30f / longSide).coerceAtMost(1f)
-        val tinyW = (src.width * tinyScale).roundToInt().coerceAtLeast(6)
-        val tinyH = (src.height * tinyScale).roundToInt().coerceAtLeast(6)
-
-        val mid = Bitmap.createScaledBitmap(src, midW, midH, true)
-        val tiny = Bitmap.createScaledBitmap(mid, tinyW, tinyH, true)
-        if (mid !== src && mid !== tiny) mid.recycle()
-
-        val smooth = Bitmap.createScaledBitmap(tiny, midW * 2, midH * 2, true)
-        if (tiny !== src && tiny !== smooth) tiny.recycle()
-
-        // Slight soft pass for ultra-creamy gaussian-like defocus
-        val out = Bitmap.createBitmap(smooth.width, smooth.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(smooth, 0f, 0f, paint)
-        if (smooth !== out && smooth !== src) smooth.recycle()
-        out
-    }.getOrNull()
-}
-
 private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
     if (sv == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
     if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
     return runCatching {
-        val w = (sv.width / 2).coerceIn(160, 720)
-        val h = (sv.height / 2).coerceIn(160, 1280)
+        val scale = minOf(1f, 1080f / maxOf(sv.width, sv.height).toFloat())
+        val w = (sv.width * scale).roundToInt().coerceAtLeast(240)
+        val h = (sv.height * scale).roundToInt().coerceAtLeast(240)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val latch = CountDownLatch(1)
         var ok = false

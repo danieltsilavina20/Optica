@@ -678,7 +678,7 @@ class OpticaViewModel(
             // Reset settle-debounce while sweeping fast across lenses so we land directly on target sensor
             lensSwitchDebounceJob?.cancel()
             lensSwitchDebounceJob = viewModelScope.launch {
-                delay(85L)
+                delay(55L)
                 val latest = _uiState.value
                 if (latest.sessionState is SessionVisualState.Recording) return@launch
                 val (settledLensId, settledSensorZoom) = resolveLensAndSensorZoom(
@@ -1170,7 +1170,7 @@ class OpticaViewModel(
                                 isAwaitingNewSessionFirstFrame = if (readySurfaceView) false else state.isAwaitingNewSessionFirstFrame,
                             )
                         }
-                        if (OpticaUiState.shouldDismissTransitionSnapshot(latestState, minCompletedFrames = 3L)) {
+                        if (OpticaUiState.shouldDismissTransitionSnapshot(latestState, minCompletedFrames = 2L)) {
                             scheduleClearTransitionSnapshot()
                         }
                     },
@@ -1253,7 +1253,7 @@ class OpticaViewModel(
         if (!state.isAwaitingNewSessionFirstFrame && state.transitionBitmap == null) return
 
         val updated = _uiState.updateAndGet { it.copy(isAwaitingNewSessionFirstFrame = false) }
-        if (OpticaUiState.shouldDismissTransitionSnapshot(updated, minCompletedFrames = 3L)) {
+        if (OpticaUiState.shouldDismissTransitionSnapshot(updated, minCompletedFrames = 2L)) {
             scheduleClearTransitionSnapshot()
         }
     }
@@ -1264,8 +1264,8 @@ class OpticaViewModel(
         transitionFallbackJob?.cancel()
         transitionClearJob = viewModelScope.launch {
             if (!immediate) {
-                // Allow 2 display frames for the first live sensor frames to settle underneath before cross-dissolve
-                delay(24L)
+                // Wait 1 display frame for the live sensor feed to settle before crisp cross-dissolve
+                delay(16L)
             }
             _uiState.update {
                 it.copy(
