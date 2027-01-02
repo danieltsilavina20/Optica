@@ -216,8 +216,9 @@ data class OpticaUiState(
             isFrontCameraSelected -> 1.0f
             cameraMode == OpticaCameraMode.PRO_108MP -> 1.0f
             cameraMode == OpticaCameraMode.BOKEH || cameraMode == OpticaCameraMode.PORTRAIT -> 1.0f
-            rearLenses.any { it.id == "4" } -> MACRO_ZOOM_VALUE
-            rearLenses.any { it.id == "3" } -> 0.6f
+            selectedCameraId == "4" -> MACRO_ZOOM_VALUE
+            halCapabilities.canUseLogicalSatZoom() -> TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM
+            rearLenses.any { it.id == "3" } -> TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM
             else -> 1.0f
         }
 
@@ -477,14 +478,42 @@ class OpticaViewModel(
                     logs = (state.logs + extraLogs).takeLast(350),
                 )
             }
+            val latestState = _uiState.value
+            val satId = halCaps.preferredSatId
+            val modeSupportsSat = latestState.cameraMode == OpticaCameraMode.PHOTO ||
+                latestState.cameraMode == OpticaCameraMode.NIGHT ||
+                latestState.cameraMode == OpticaCameraMode.VIDEO
+            val shouldPromoteToSat = halCaps.canUseLogicalSatZoom() &&
+                satId != null &&
+                modeSupportsSat &&
+                !latestState.isFrontCameraSelected &&
+                latestState.selectedCameraId != satId &&
+                isForegroundResumed &&
+                currentSurfaceHandle != null &&
+                currentSurfaceHandle?.key == latestState.surfaceInstanceKey
             if (targetId == null) {
-                val delayedTarget = _uiState.value.selectedCameraId
+                val delayedTarget = if (shouldPromoteToSat && satId != null) satId else _uiState.value.selectedCameraId
                 val latestHandle = currentSurfaceHandle
                 if (delayedTarget != null && isForegroundResumed && latestHandle != null &&
                     latestHandle.key == _uiState.value.surfaceInstanceKey
                 ) {
                     openCameraId(delayedTarget)
                 }
+            } else if (shouldPromoteToSat && satId != null) {
+                appendLog(
+                    SessionLogEntry(
+                        timestamp = nowTimestamp(),
+                        cameraId = satId,
+                        level = LogLevel.INFO,
+                        message = "Mode système privilégié détecté — bascule auto vers CamX SAT ID $satId.",
+                    ),
+                )
+                switchCameraInternal(
+                    cameraId = satId,
+                    initialSensorZoom = latestState.globalZoom.coerceAtLeast(TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM),
+                    transitionSnapshot = null,
+                    forceReopenSameCamera = false,
+                )
             }
             val updatedPath = withContext(Dispatchers.IO) { fileLogger.flushPending() }
             _uiState.update { it.copy(activeLogPath = updatedPath) }
@@ -755,14 +784,16 @@ class OpticaViewModel(
 
         // Hybrid CamX SAT continuous zoom (0.6x..50x) when app holds privileged system role and logical SAT is exposed
         val satId = state.halCapabilities.preferredSatId
+        val modeSupportsSat = state.cameraMode == OpticaCameraMode.PHOTO ||
+            state.cameraMode == OpticaCameraMode.NIGHT ||
+            state.cameraMode == OpticaCameraMode.VIDEO
         if (satId != null &&
             state.halCapabilities.canUseLogicalSatZoom() &&
-            state.cameraMode != OpticaCameraMode.BOKEH &&
-            state.cameraMode != OpticaCameraMode.PORTRAIT &&
+            modeSupportsSat &&
             currentId == satId &&
-            targetGlobalZoom >= (if (hasMacro) 0.52f else 0.4f)
+            targetGlobalZoom >= 0.52f
         ) {
-            return satId to targetGlobalZoom.coerceAtLeast(0.6f)
+            return satId to targetGlobalZoom.coerceAtLeast(TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM)
         }
 
         if (state.cameraMode == OpticaCameraMode.BOKEH || state.cameraMode == OpticaCameraMode.PORTRAIT) {
@@ -812,6 +843,7 @@ class OpticaViewModel(
         if (state.sessionState is SessionVisualState.Recording) return
 
         val currentId = state.selectedCameraId ?: "0"
+        val satId = state.halCapabilities.preferredSatId
         val nextId = when (effectiveMode) {
             OpticaCameraMode.PRO_108MP -> if (state.rearLenses.any { it.id == "0" }) "0" else currentId
             OpticaCameraMode.PORTRAIT -> OpticaUiState.defaultRearLensForPortrait(
@@ -819,6 +851,16 @@ class OpticaViewModel(
                 isFrontCameraSelected = state.isFrontCameraSelected,
                 currentId = currentId,
             )
+            OpticaCameraMode.PHOTO,
+            OpticaCameraMode.NIGHT,
+            OpticaCameraMode.VIDEO, -> if (!state.isFrontCameraSelected &&
+                state.halCapabilities.canUseLogicalSatZoom() &&
+                satId != null
+            ) {
+                satId
+            } else {
+                currentId
+            }
             else -> currentId
         }
         val nextZoom = when {
@@ -1303,6 +1345,24 @@ class OpticaViewModel(
                     error = "Pipeline figé (0 trame reçue en 2.4s)",
                 )
                 _uiState.update { it.copy(isPipelineStalled = true, transitionBitmap = null) }
+
+                if ((cameraId.toIntOrNull() ?: -1) >= 6) {
+                    controller.markLogicalIdBlocked(cameraId)
+                    val refreshedCaps = withContext(Dispatchers.IO) {
+                        controller.probeHalCapabilities(_uiState.value.cameras)
+                    }
+                    _uiState.update { it.copy(halCapabilities = refreshedCaps) }
+                    if (_uiState.value.cameras.any { it.id == "0" }) {
+                        showTemporaryBanner("CamX SAT indisponible · Repli capteurs physiques")
+                        switchCameraInternal(
+                            cameraId = "0",
+                            initialSensorZoom = 1.0f,
+                            transitionSnapshot = null,
+                            forceReopenSameCamera = false,
+                        )
+                        return@launch
+                    }
+                }
 
                 if (cameraId == "5" && profileForNode != null && trySilentFallbackForId5(profileForNode)) {
                     return@launch

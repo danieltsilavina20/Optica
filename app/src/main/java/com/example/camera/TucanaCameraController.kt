@@ -648,7 +648,12 @@ class TucanaCameraController(
         lastBokehTrackEmitMs = 0L
         smoothedTrackedBox = null
         lastValidTrackedBoxMs = 0L
-        val initialClampedZoom = options.initialZoomRatio.coerceIn(node.zoomRatioRange.first, node.zoomRatioRange.second)
+        val minOpenZoom = if (TucanaRoleClassifier.isSatLogicalNode(node)) {
+            minOf(node.zoomRatioRange.first, TucanaRoleClassifier.SAT_ULTRA_WIDE_MIN_ZOOM)
+        } else {
+            node.zoomRatioRange.first
+        }
+        val initialClampedZoom = options.initialZoomRatio.coerceIn(minOpenZoom, node.zoomRatioRange.second)
         activeZoomRatio = initialClampedZoom
         pendingOpenZoomRatio = initialClampedZoom
         activeFlashMode = if (node.hasFlash) options.flashMode else OpticaFlashMode.OFF
@@ -1553,6 +1558,12 @@ class TucanaCameraController(
         if (!TucanaRoleClassifier.isSatLogicalNode(node)) return
         cameraHandler.post {
             applyLiveRepeatingSettingsLocked()
+        }
+    }
+
+    fun markLogicalIdBlocked(cameraId: String) {
+        if ((cameraId.toIntOrNull() ?: -1) >= 6) {
+            blockedLogicalIds.add(cameraId)
         }
     }
 
@@ -4616,21 +4627,17 @@ class TucanaCameraController(
             }
         }
 
-        // Verified live tucana vendor tags for smooth SAT zoom switching
+        // Verified live tucana vendor tags for smooth SAT zoom switching.
+        // CamX on tucana omits vendor keys from availableCaptureRequestKeys, so emit them
+        // directly via runCatching-guarded setVendorByteKey on logical SAT sessions.
         if (isSatLogical) {
-            if (requestKeySet.contains("xiaomi.smoothTransition.enabled")) {
-                setVendorByteKey(builder, "xiaomi.smoothTransition.enabled", 1.toByte())
-            }
-            if (requestKeySet.contains("xiaomi.smoothTransition.fallback")) {
-                setVendorByteKey(builder, "xiaomi.smoothTransition.fallback", 1.toByte())
-            }
-            if (requestKeySet.contains("xiaomi.satIsZooming.satIsZooming")) {
-                setVendorByteKey(
-                    builder,
-                    "xiaomi.satIsZooming.satIsZooming",
-                    if (activeSatIsZooming) 1.toByte() else 0.toByte(),
-                )
-            }
+            setVendorByteKey(builder, "xiaomi.smoothTransition.enabled", 1.toByte())
+            setVendorByteKey(builder, "xiaomi.smoothTransition.fallback", 1.toByte())
+            setVendorByteKey(
+                builder,
+                "xiaomi.satIsZooming.satIsZooming",
+                if (activeSatIsZooming) 1.toByte() else 0.toByte(),
+            )
             if (requestKeySet.contains("xiaomi.sat.targetzoom")) {
                 setVendorFloatKey(builder, "xiaomi.sat.targetzoom", clampedZoom)
             }

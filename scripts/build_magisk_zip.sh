@@ -38,14 +38,18 @@ if [ -d "$TMP_UNZIP/lib/arm64-v8a" ]; then
 fi
 rm -rf "$TMP_UNZIP"
 
-# Verification stricte des 6 bibliotheques natives Optica
+# Verification stricte des 10 bibliotheques natives Optica actives
 REQUIRED_LIBS=(
   "liboptica_core.so"
   "liboptica_detail.so"
-  "liboptica_bokeh.so"
   "liboptica_mfsr.so"
   "liboptica_night.so"
   "liboptica_flow.so"
+  "liboptica_isp.so"
+  "liboptica_lut3d.so"
+  "liboptica_hdr.so"
+  "liboptica_denoise.so"
+  "liboptica_hd.so"
 )
 
 for lib in "${REQUIRED_LIBS[@]}"; do

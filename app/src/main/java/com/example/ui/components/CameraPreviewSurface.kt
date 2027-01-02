@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -197,7 +198,7 @@ fun CameraPreviewSurface(
                 runCatching {
                     val tv = textureViewRef
                     if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-                        val scale = minOf(1f, 1080f / maxOf(tv.width, tv.height).toFloat())
+                        val scale = minOf(1f, 960f / maxOf(tv.width, tv.height).toFloat())
                         val snapW = (tv.width * scale).roundToInt().coerceAtLeast(240)
                         val snapH = (tv.height * scale).roundToInt().coerceAtLeast(240)
                         tv.getBitmap(snapW, snapH)
@@ -237,8 +238,8 @@ fun CameraPreviewSurface(
         }
     }
 
-    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode, isAwaitingFirstFrame) {
-        if (useSurfaceView || isAwaitingFirstFrame) return@LaunchedEffect
+    LaunchedEffect(surfaceKey, useSurfaceView, previewSize, displayRotation, textureViewRef, aspectRatio, cameraMode) {
+        if (useSurfaceView) return@LaunchedEffect
         val tv = textureViewRef ?: return@LaunchedEffect
         if (tv.width > 0 && tv.height > 0 && previewSize != null) {
             configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
@@ -278,11 +279,11 @@ fun CameraPreviewSurface(
                 .aspectRatio(desiredFrameAspect, matchHeightConstraintsFirst = false)
         }
 
-        // Crisp, zero-blur handover with LOCKED aspect ratio and ZERO stretching:
-        // outgoing frame keeps its exact native sharpness & aspect geometry, matches the
-        // incoming lens FOV smoothly, then cross-dissolves rapidly into the live stream.
+        // Crisp, zero-blur, zero-blink handover inside the exact viewfinder frame:
+        // outgoing frame keeps its native un-stretched buffer aspect (zero TextureView.setTransform
+        // crop bugs in FULL_SCREEN), matches zoom-in continuity without ever shrinking below 1.0x
+        // (zero black borders), and cross-dissolves rapidly into the live stream.
         var activeTransitionBmp by remember { mutableStateOf<Bitmap?>(null) }
-        var activeSnapshotAspect by remember { mutableFloatStateOf(3f / 4f) }
         var activeAnchorZoom by remember { mutableFloatStateOf(1f) }
         val transitionAlphaAnim = remember { Animatable(0f) }
         val snapScaleAnim = remember { Animatable(1f) }
@@ -290,7 +291,7 @@ fun CameraPreviewSurface(
         val targetHandoverScale = remember(isZoomHandoverActive, currentGlobalZoom, activeAnchorZoom, transitionAnchorZoom) {
             val anchor = if (activeTransitionBmp != null) activeAnchorZoom else transitionAnchorZoom
             if (isZoomHandoverActive && anchor > 0.05f) {
-                (currentGlobalZoom / anchor).coerceIn(0.46f, 2.25f)
+                (currentGlobalZoom / anchor).coerceIn(1.0f, 1.85f)
             } else {
                 1.0f
             }
@@ -307,14 +308,8 @@ fun CameraPreviewSurface(
 
         LaunchedEffect(transitionBitmap, isZoomHandoverActive) {
             if (transitionBitmap != null) {
-                val snapAspect = if (transitionBitmap.height > 0) {
-                    (transitionBitmap.width.toFloat() / transitionBitmap.height.toFloat()).coerceIn(0.35f, 2.8f)
-                } else {
-                    desiredFrameAspect
-                }
                 if (activeTransitionBmp !== transitionBitmap) {
                     activeTransitionBmp = transitionBitmap
-                    activeSnapshotAspect = snapAspect
                     activeAnchorZoom = transitionAnchorZoom.coerceAtLeast(0.1f)
                     snapScaleAnim.snapTo(1f)
                 }
@@ -336,17 +331,15 @@ fun CameraPreviewSurface(
             .fillMaxSize()
             .graphicsLayer {
                 alpha = if (hideLiveWhileSwitching) 0f else 1f
+                val baseScale = if (macroBridgeScale > 1.001f) macroBridgeScale else 1.0f
+                scaleX = baseScale
+                scaleY = baseScale
             }
 
         Box(
             modifier = frameModifier
                 .clipToBounds()
                 .background(Color.Black)
-                .graphicsLayer {
-                    val baseScale = if (macroBridgeScale > 1.001f) macroBridgeScale else 1.0f
-                    scaleX = baseScale
-                    scaleY = baseScale
-                }
                 .pointerInput(facing, displayRotation) {
                     detectTapGestures { offset ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
@@ -377,170 +370,174 @@ fun CameraPreviewSurface(
         ) {
             Box(modifier = liveSurfaceModifier) {
                 key(surfaceKey) {
-                val viewToken = remember(surfaceKey) { surfaceTokenGenerator.incrementAndGet() }
-                if (useSurfaceView) {
-                    // Keep SurfaceView at native buffer aspect inside clipped frame to prevent stretching
+                    val viewToken = remember(surfaceKey) { surfaceTokenGenerator.incrementAndGet() }
+                    // Size both SurfaceView and TextureView to the exact native upright bufferAspect
+                    // using requiredSize so Compose clips symmetrically (true CenterCrop). This keeps
+                    // TextureView.setTransform at pure identity in portrait ROTATION_0, eliminating
+                    // Android HWUI TextureView.getBitmap() aspect distortion in FULL_SCREEN mode.
                     BoxWithConstraints(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         val frameBoxAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 0.75f
-                        val svModifier = if (frameBoxAspect > bufferAspect) {
-                            Modifier
-                                .fillMaxSize()
-                                .aspectRatio(bufferAspect, matchHeightConstraintsFirst = false)
+                        val safeBufferAspect = bufferAspect.coerceIn(0.35f, 2.8f)
+                        val cropViewModifier = if (frameBoxAspect > safeBufferAspect) {
+                            Modifier.requiredSize(width = maxWidth, height = maxWidth / safeBufferAspect)
                         } else {
-                            Modifier
-                                .fillMaxSize()
-                                .aspectRatio(bufferAspect, matchHeightConstraintsFirst = true)
+                            Modifier.requiredSize(width = maxHeight * safeBufferAspect, height = maxHeight)
                         }
-                        AndroidView(
-                            modifier = svModifier,
-                            factory = { ctx ->
-                                SurfaceView(ctx).apply {
-                                    surfaceViewRef = this
-                                    latestPreviewSize?.let { size ->
-                                        if (size.width > 0 && size.height > 0) {
-                                            holder.setFixedSize(size.width, size.height)
-                                        }
-                                    }
-                                    holder.addCallback(object : SurfaceHolder.Callback {
-                                        override fun surfaceCreated(holder: SurfaceHolder) {
-                                            latestPreviewSize?.let { size ->
-                                                if (size.width > 0 && size.height > 0) {
-                                                    holder.setFixedSize(size.width, size.height)
-                                                }
+                        if (useSurfaceView) {
+                            AndroidView(
+                                modifier = cropViewModifier,
+                                factory = { ctx ->
+                                    SurfaceView(ctx).apply {
+                                        surfaceViewRef = this
+                                        latestPreviewSize?.let { size ->
+                                            if (size.width > 0 && size.height > 0) {
+                                                holder.setFixedSize(size.width, size.height)
                                             }
                                         }
+                                        holder.addCallback(object : SurfaceHolder.Callback {
+                                            override fun surfaceCreated(holder: SurfaceHolder) {
+                                                latestPreviewSize?.let { size ->
+                                                    if (size.width > 0 && size.height > 0) {
+                                                        holder.setFixedSize(size.width, size.height)
+                                                    }
+                                                }
+                                            }
 
-                                        override fun surfaceChanged(
-                                            holder: SurfaceHolder,
-                                            format: Int,
-                                            width: Int,
-                                            height: Int,
-                                        ) {
-                                            val s = holder.surface
-                                            if (s != null && s.isValid) {
+                                            override fun surfaceChanged(
+                                                holder: SurfaceHolder,
+                                                format: Int,
+                                                width: Int,
+                                                height: Int,
+                                            ) {
+                                                val s = holder.surface
+                                                if (s != null && s.isValid) {
+                                                    latestOnAvailable(
+                                                        PreviewSurfaceHandle(
+                                                            token = viewToken,
+                                                            key = surfaceKey,
+                                                            input = PreviewSurfaceInput(
+                                                                surface = s,
+                                                                surfaceTexture = null,
+                                                                isSurfaceView = true,
+                                                                viewWidth = width,
+                                                                viewHeight = height,
+                                                            ),
+                                                        ),
+                                                    )
+                                                }
+                                            }
+
+                                            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                                latestOnDestroyed(viewToken)
+                                            }
+                                        })
+                                    }
+                                },
+                                update = { sv ->
+                                    surfaceViewRef = sv
+                                    previewSize?.let { size ->
+                                        if (size.width > 0 && size.height > 0) {
+                                            sv.holder.setFixedSize(size.width, size.height)
+                                        }
+                                    }
+                                },
+                            )
+                        } else {
+                            AndroidView(
+                                modifier = cropViewModifier,
+                                factory = { ctx ->
+                                    TextureView(ctx).apply {
+                                        textureViewRef = this
+                                        addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                                            val w = right - left
+                                            val h = bottom - top
+                                            if (w > 0 && h > 0) {
+                                                configureTextureTransform(
+                                                    v as TextureView,
+                                                    w,
+                                                    h,
+                                                    latestPreviewSize,
+                                                    latestDisplayRotation,
+                                                )
+                                            }
+                                        }
+                                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                            override fun onSurfaceTextureAvailable(
+                                                surface: SurfaceTexture,
+                                                width: Int,
+                                                height: Int,
+                                            ) {
+                                                configureTextureTransform(
+                                                    this@apply,
+                                                    width,
+                                                    height,
+                                                    latestPreviewSize,
+                                                    latestDisplayRotation,
+                                                )
                                                 latestOnAvailable(
                                                     PreviewSurfaceHandle(
                                                         token = viewToken,
                                                         key = surfaceKey,
                                                         input = PreviewSurfaceInput(
-                                                            surface = s,
-                                                            surfaceTexture = null,
-                                                            isSurfaceView = true,
+                                                            surface = null,
+                                                            surfaceTexture = surface,
+                                                            isSurfaceView = false,
                                                             viewWidth = width,
                                                             viewHeight = height,
                                                         ),
                                                     ),
                                                 )
                                             }
-                                        }
 
-                                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                            latestOnDestroyed(viewToken)
+                                            override fun onSurfaceTextureSizeChanged(
+                                                surface: SurfaceTexture,
+                                                width: Int,
+                                                height: Int,
+                                            ) {
+                                                configureTextureTransform(
+                                                    this@apply,
+                                                    width,
+                                                    height,
+                                                    latestPreviewSize,
+                                                    latestDisplayRotation,
+                                                )
+                                            }
+
+                                            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                                latestOnDestroyed(viewToken)
+                                                return true
+                                            }
+
+                                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                                if (latestIsAwaitingFirstFrame) {
+                                                    if (this@apply.width > 0 && this@apply.height > 0 && latestPreviewSize != null) {
+                                                        configureTextureTransform(
+                                                            this@apply,
+                                                            this@apply.width,
+                                                            this@apply.height,
+                                                            latestPreviewSize,
+                                                            latestDisplayRotation,
+                                                        )
+                                                    }
+                                                    latestOnFirstFrameRendered(surfaceKey)
+                                                }
+                                            }
                                         }
-                                    })
-                                }
-                            },
-                            update = { sv ->
-                                surfaceViewRef = sv
-                                previewSize?.let { size ->
-                                    if (size.width > 0 && size.height > 0) {
-                                        sv.holder.setFixedSize(size.width, size.height)
                                     }
-                                }
-                            },
-                        )
+                                },
+                                update = { tv ->
+                                    textureViewRef = tv
+                                    if (tv.width > 0 && tv.height > 0 && previewSize != null) {
+                                        configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
+                                    }
+                                },
+                            )
+                        }
                     }
-                } else {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                textureViewRef = this
-                                addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
-                                    val w = right - left
-                                    val h = bottom - top
-                                    if (w > 0 && h > 0 && !latestIsAwaitingFirstFrame) {
-                                        configureTextureTransform(
-                                            v as TextureView,
-                                            w,
-                                            h,
-                                            latestPreviewSize,
-                                            latestDisplayRotation,
-                                        )
-                                    }
-                                }
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    override fun onSurfaceTextureAvailable(
-                                        surface: SurfaceTexture,
-                                        width: Int,
-                                        height: Int,
-                                    ) {
-                                        if (!latestIsAwaitingFirstFrame) {
-                                            configureTextureTransform(
-                                                this@apply,
-                                                width,
-                                                height,
-                                                latestPreviewSize,
-                                                latestDisplayRotation,
-                                            )
-                                        }
-                                        latestOnAvailable(
-                                            PreviewSurfaceHandle(
-                                                token = viewToken,
-                                                key = surfaceKey,
-                                                input = PreviewSurfaceInput(
-                                                    surface = null,
-                                                    surfaceTexture = surface,
-                                                    isSurfaceView = false,
-                                                    viewWidth = width,
-                                                    viewHeight = height,
-                                                ),
-                                            ),
-                                        )
-                                    }
-
-                                    override fun onSurfaceTextureSizeChanged(
-                                        surface: SurfaceTexture,
-                                        width: Int,
-                                        height: Int,
-                                    ) {
-                                        if (!latestIsAwaitingFirstFrame) {
-                                            configureTextureTransform(
-                                                this@apply,
-                                                width,
-                                                height,
-                                                latestPreviewSize,
-                                                latestDisplayRotation,
-                                            )
-                                        }
-                                    }
-
-                                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                        latestOnDestroyed(viewToken)
-                                        return true
-                                    }
-
-                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-                                        if (latestIsAwaitingFirstFrame) {
-                                            latestOnFirstFrameRendered(surfaceKey)
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        update = { tv ->
-                            textureViewRef = tv
-                            if (tv.width > 0 && tv.height > 0 && previewSize != null && !latestIsAwaitingFirstFrame) {
-                                configureTextureTransform(tv, tv.width, tv.height, previewSize, displayRotation)
-                            }
-                        },
-                    )
                 }
-            }
-
             }
 
             if (yuvFallbackBitmap != null) {
@@ -605,51 +602,27 @@ fun CameraPreviewSurface(
                         .background(Color.White.copy(alpha = 0.55f)),
                 )
             }
-        }
-
-        // Transition snapshot overlay rendered OUTSIDE frameModifier with its own locked
-        // aspect ratio so switching aspect ratios, modes, or physical lenses NEVER stretches it.
-        val bmpToRender = transitionBitmap ?: activeTransitionBmp
-        val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
-        if (bmpToRender != null && currentAlpha > 0.005f) {
-            val snapAspectModifier = if (abs(activeSnapshotAspect - containerAspect) < 0.005f) {
-                Modifier.fillMaxSize()
-            } else if (containerAspect > activeSnapshotAspect) {
-                Modifier
-                    .fillMaxSize()
-                    .aspectRatio(activeSnapshotAspect, matchHeightConstraintsFirst = true)
-            } else {
-                Modifier
-                    .fillMaxSize()
-                    .aspectRatio(activeSnapshotAspect, matchHeightConstraintsFirst = false)
-            }
-            val sharpImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = currentAlpha }
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = snapAspectModifier
-                        .clipToBounds()
+            // Crisp handover snapshot rendered INSIDE frameModifier with ContentScale.Crop
+            // so it matches the exact live crop geometry synchronously on frame 1 in 4:3, 16:9,
+            // and FULL_SCREEN with zero letterboxing flash or black borders.
+            val bmpToRender = transitionBitmap ?: activeTransitionBmp
+            val currentAlpha = if (transitionBitmap != null) 1f else transitionAlphaAnim.value
+            if (bmpToRender != null && currentAlpha > 0.005f) {
+                val sharpImage = remember(bmpToRender) { bmpToRender.asImageBitmap() }
+                Image(
+                    bitmap = sharpImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = activeComposeColorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
                         .graphicsLayer {
+                            alpha = currentAlpha
                             val s = snapScaleAnim.value
                             scaleX = s
                             scaleY = s
                         },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        bitmap = sharpImage,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        colorFilter = activeComposeColorFilter,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                )
             }
         }
     }
@@ -659,7 +632,7 @@ private fun captureSurfaceViewSnapshot(sv: SurfaceView?): Bitmap? {
     if (sv == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
     if (!sv.holder.surface.isValid || sv.width <= 0 || sv.height <= 0) return null
     return runCatching {
-        val scale = minOf(1f, 1080f / maxOf(sv.width, sv.height).toFloat())
+        val scale = minOf(1f, 960f / maxOf(sv.width, sv.height).toFloat())
         val w = (sv.width * scale).roundToInt().coerceAtLeast(240)
         val h = (sv.height * scale).roundToInt().coerceAtLeast(240)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

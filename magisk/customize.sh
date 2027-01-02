@@ -45,7 +45,7 @@ done
 REPLACE="$REPLACE_LIST"
 
 ui_print "- Installation d'Optica dans /system/product/priv-app/Aperture"
-ui_print "- Installation des 6 bibliotheques natives C++ dans /system/lib64"
+ui_print "- Installation des 10 bibliotheques natives C++ dans /system/lib64"
 
 # Permissions strictes requises pour priv-app + libs natives
 set_perm_recursive "$MODPATH" 0 0 0755 0644

@@ -674,6 +674,30 @@ private fun OpticaViewfinderWorkspace(
             }
         }
 
+        // Large centered Mi Camera zoom readout (e.g. "0.6X") while zooming
+        AnimatedVisibility(
+            visible = (uiState.isZoomActive || uiState.isZoomRulerExpanded) && !uiState.showModesDrawer,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 86.dp),
+        ) {
+            Text(
+                text = com.example.ui.components.formatZoomBadge(uiState.globalZoom, showSuffix = true)
+                    .uppercase(Locale.US),
+                color = Color.White,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp,
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1.5f), 6f),
+                ),
+            )
+        }
+
         // Lightweight static translucent scrim (GPU alpha only, zero layout churn)
         if (uiState.showModesDrawer) {
             Box(

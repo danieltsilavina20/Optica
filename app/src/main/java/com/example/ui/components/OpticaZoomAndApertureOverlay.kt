@@ -248,11 +248,12 @@ fun HyperOsApertureControl(
 }
 
 /**
- * Modern Leica Camera continuous focal-length zoom dial.
- * - Idle state: crisp minimal optical stop badges (showing 35mm eq. / zoom) centered softly.
- * - Active/dragged state: fluid spring-animated curved barrel arc with 72 machined ticks,
- *   35mm focal length readout (e.g. "50 mm · 2.0×"), vermilion center index needle, tap-to-jump
- *   landmarks, and tactile haptic detents.
+ * Mi Camera-styled continuous zoom control matching Xiaomi tucana reference UI:
+ * - Collapsed state: compact row of 5 stops (0.6, 1, 3.7, 5, 10) with small white dots for
+ *   inactive stops and a translucent circular badge displaying the active zoom value (e.g. "1X").
+ * - Expanded state: 5 circular preset buttons (active = solid white/black text, inactive = dark
+ *   translucent/white text) above a straight horizontal white tick ruler with a taller yellow
+ *   indicator needle (#FFD60A).
  */
 @Composable
 fun HyperOsZoomControl(
@@ -274,64 +275,65 @@ fun HyperOsZoomControl(
     val haptics = LocalHapticFeedback.current
     val safeMin = minZoom.coerceAtLeast(0.4f)
     val safeMax = maxZoom.coerceAtLeast(safeMin + 0.5f)
+    // Ruler primary span matches Mi Camera presets (0.6x..10x) while allowing pinch/drag up to safeMax
+    val rulerMax = remember(safeMin, safeMax, isFrontSelected) {
+        if (isFrontSelected) safeMax else minOf(safeMax, 10.0f).coerceAtLeast(safeMin + 0.5f)
+    }
     val logMin = remember(safeMin) { ln(safeMin.toDouble()) }
-    val logMax = remember(safeMax) { ln(safeMax.toDouble()) }
+    val logRulerMax = remember(rulerMax) { ln(rulerMax.toDouble()) }
+    val logSafeMax = remember(safeMax) { ln(safeMax.toDouble()) }
 
     val clampedZoom = globalZoom.coerceIn(safeMin, safeMax)
-    val rawNormalized = remember(clampedZoom, safeMin, safeMax) {
-        ((ln(clampedZoom.toDouble()) - logMin) / (logMax - logMin))
+    val rawRulerNorm = remember(clampedZoom, safeMin, rulerMax) {
+        ((ln(clampedZoom.coerceIn(safeMin, rulerMax).toDouble()) - logMin) / (logRulerMax - logMin))
             .toFloat()
             .coerceIn(0f, 1f)
     }
-    val animatedNormalized by animateFloatAsState(
-        targetValue = rawNormalized,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
-        label = "leica_zoom_dial_spring",
-    )
-    val readoutScale by animateFloatAsState(
-        targetValue = if (isZoomActive) 1.07f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "leica_readout_scale",
+    val animatedRulerNorm by animateFloatAsState(
+        targetValue = rawRulerNorm,
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 620f),
+        label = "micam_zoom_ruler_spring",
     )
 
-    val landmarks = remember(safeMin, safeMax, isFrontSelected, hasMacroLens, hasUwLens, has2xLens, has5xLens) {
-        val candidates = if (isFrontSelected) {
+    // Strictly the 5 stops requested by user for rear camera: 0.6, 1, 3.7, 5, 10
+    val zoomStops = remember(safeMin, safeMax, isFrontSelected) {
+        val requested = if (isFrontSelected) {
             listOf(1.0f, 1.5f, 2.0f)
         } else {
-            buildList {
-                if (hasMacroLens && safeMin <= 0.45f) add(OpticaUiState.MACRO_ZOOM_VALUE)
-                if (hasUwLens && safeMin <= 0.65f) add(0.6f)
-                add(1.0f)
-                if (has2xLens || safeMax >= 2.0f) add(2.0f)
-                if (has5xLens || safeMax >= 5.0f) add(5.0f)
-                if (safeMax >= 10.0f) add(10.0f)
-                if (safeMax >= 20.0f) add(20.0f)
-                if (safeMax >= 50.0f) add(50.0f)
-            }
+            listOf(0.6f, 1.0f, 3.7f, 5.0f, 10.0f)
         }
-        candidates
-            .filter { it in safeMin..safeMax }
-            .distinct()
+        requested
+            .filter { it in (safeMin - 0.01f)..(safeMax + 0.01f) }
+            .ifEmpty { listOf(safeMin.coerceAtLeast(1.0f)) }
             .map { value ->
-                val pos = ((ln(value.toDouble()) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
-                val isMacroStop = hasMacroLens && abs(value - OpticaUiState.MACRO_ZOOM_VALUE) < 0.05f
-                val label = if (isMacroStop) "M" else formatZoomBadge(value, showSuffix = false)
-                val focal = if (isMacroStop) "M" else "${zoomToFocalMm(value)}"
-                RulerLandmark(pos, label, focal, value)
+                val clamped = value.coerceIn(safeMin, safeMax)
+                val norm = ((ln(clamped.coerceIn(safeMin, rulerMax).toDouble()) - logMin) / (logRulerMax - logMin))
+                    .toFloat()
+                    .coerceIn(0f, 1f)
+                RulerLandmark(
+                    normalizedPos = norm,
+                    label = formatZoomBadge(value, showSuffix = false),
+                    focalLabel = formatZoomBadge(value, showSuffix = true).uppercase(Locale.US),
+                    value = clamped,
+                )
             }
     }
 
-    // Compact quick optical stops for effortless idle Leica focal selection
-    val quickStops = remember(landmarks) {
-        landmarks.filter { it.value <= 5.05f }.take(4)
+    val activeStopIndex = remember(zoomStops, clampedZoom) {
+        if (zoomStops.isEmpty()) 0
+        else {
+            val clampedLog = ln(clampedZoom.toDouble())
+            zoomStops.indices.minByOrNull { idx ->
+                abs(ln(zoomStops[idx].value.toDouble()) - clampedLog)
+            } ?: 0
+        }
     }
 
     val latestZoom by rememberUpdatedState(clampedZoom)
     val latestOnZoom by rememberUpdatedState(onContinuousZoomChange)
-    val isMacro = !isFrontSelected && (selectedCameraId == "4" || (hasMacroLens && globalZoom < 0.49f))
-    val activeZoomLabel = if (isMacro) "Macro" else formatZoomBadge(clampedZoom, showSuffix = true)
-    val activeFocalMmLabel = if (isMacro) "Macro" else "${zoomToFocalMm(clampedZoom)} mm"
+    val activeZoomLabelUpper = formatZoomBadge(clampedZoom, showSuffix = true).uppercase(Locale.US)
     val showRuler = isRulerExpanded || isZoomActive
+    val miCamYellow = Color(0xFFFFD60A)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -340,178 +342,162 @@ fun HyperOsZoomControl(
         AnimatedContent(
             targetState = showRuler,
             transitionSpec = {
-                (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f))) togetherWith
-                    (fadeOut(tween(180)) + scaleOut(targetScale = 0.95f))
+                (fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(150))) togetherWith
+                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.97f))
             },
-            label = "leica_zoom_expand_anim",
+            label = "micam_zoom_expand_anim",
         ) { expanded ->
             if (expanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 380.dp)
-                        .padding(horizontal = 8.dp),
+                        .widthIn(max = 440.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Leica focal-length readout: crisp tabular 35mm mm + subtle vermilion zoom badge
+                    // Row of circular Mi Camera preset buttons: 0.6X, 1X, 3.7X, 5X, 10X
                     Row(
-                        modifier = Modifier.graphicsLayer {
-                            scaleX = readoutScale
-                            scaleY = readoutScale
-                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = activeFocalMmLabel,
-                            color = LeicaInk,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.6.sp,
-                            style = TextStyle(
-                                fontFeatureSettings = "tnum",
-                                shadow = Shadow(Color.Black.copy(alpha = 0.82f), Offset(0f, 1.5f), 5f),
-                            ),
-                        )
-                        if (!isMacro) {
+                        zoomStops.forEachIndexed { idx, stop ->
+                            val isSelected = idx == activeStopIndex
+                            val bgColor by animateColorAsState(
+                                targetValue = if (isSelected) Color.White else Color(0xFF1A1A1E).copy(alpha = 0.62f),
+                                animationSpec = tween(140),
+                                label = "micam_circle_bg",
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (isSelected) Color.Black else Color.White,
+                                animationSpec = tween(140),
+                                label = "micam_circle_fg",
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(3.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                            Text(
-                                text = activeZoomLabel,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.4.sp,
-                                style = TextStyle(
-                                    fontFeatureSettings = "tnum",
-                                    shadow = Shadow(Color.Black.copy(alpha = 0.78f), Offset(0f, 1f), 4f),
-                                ),
-                            )
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestOnZoom(stop.value)
+                                        onToggleRuler(true)
+                                    }
+                                    .testTag("zoom_preset_${stop.label.replace('.', '_')}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(bgColor),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stop.focalLabel,
+                                        color = fgColor,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    LeicaArcDialCanvas(
-                        normalizedValue = animatedNormalized,
-                        landmarks = landmarks,
-                        showLabels = true,
-                        showFocalLabels = true,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        curvedArc = false,
-                        onDeltaNormalized = { deltaNorm ->
-                            val curNorm = ((ln(latestZoom.coerceIn(safeMin, safeMax).toDouble()) - logMin) / (logMax - logMin)).toFloat()
-                            val nextNorm = (curNorm + deltaNorm).coerceIn(0f, 1f)
-                            val nextZoom = exp(logMin + nextNorm * (logMax - logMin)).toFloat()
+                    // Straight horizontal Mi Camera tick ruler with taller yellow needle
+                    MiCamLinearZoomRuler(
+                        normalizedValue = animatedRulerNorm,
+                        landmarks = zoomStops,
+                        accentColor = miCamYellow,
+                        onSetNormalized = { targetNorm ->
+                            val clampedNorm = targetNorm.coerceIn(0f, 1f)
+                            val targetLog = logMin + clampedNorm * (logRulerMax - logMin)
+                            val nextZoom = exp(targetLog.coerceAtMost(logSafeMax)).toFloat()
                             latestOnZoom(nextZoom)
-                        },
-                        onSelectLandmark = { lm ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            latestOnZoom(lm.value)
-                            onToggleRuler(true)
                         },
                         onInteractionStart = {
                             onToggleRuler(true)
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(48.dp)
+                            .padding(horizontal = 24.dp)
                             .testTag("continuous_zoom_slider"),
                     )
                 }
             } else {
-                // Calm modern Leica idle stop pill strip: whisper-thin dark glass bar with quick optical stops
-                Surface(
-                    color = LeicaObsidianGlass,
-                    shape = CircleShape,
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
+                // Collapsed Mi Camera dot/pill switcher: active shows "1X" badge, others are crisp white dots
+                Row(
                     modifier = Modifier
-                        .pointerInput(safeMin, safeMax) {
+                        .pointerInput(safeMin, safeMax, logRulerMax) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     onToggleRuler(true)
                                 },
                                 onHorizontalDrag = { _, dragAmount ->
-                                    val curNorm = ((ln(latestZoom.coerceIn(safeMin, safeMax).toDouble()) - logMin) / (logMax - logMin)).toFloat()
-                                    val nextNorm = (curNorm - dragAmount / 520f).coerceIn(0f, 1f)
-                                    val nextZoom = exp(logMin + nextNorm * (logMax - logMin)).toFloat()
+                                    val curNorm = ((ln(latestZoom.coerceIn(safeMin, rulerMax).toDouble()) - logMin) / (logRulerMax - logMin)).toFloat()
+                                    val nextNorm = (curNorm + dragAmount / 480f).coerceIn(0f, 1f)
+                                    val nextZoom = exp(logMin + nextNorm * (logRulerMax - logMin)).toFloat()
                                     latestOnZoom(nextZoom)
                                 },
                             )
                         }
+                        .padding(horizontal = 8.dp)
                         .testTag("zoom_pill_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (quickStops.size >= 2) {
-                            quickStops.forEach { stop ->
-                                val isActiveStop = if (isMacro) {
-                                    abs(stop.value - OpticaUiState.MACRO_ZOOM_VALUE) < 0.05f
-                                } else {
-                                    abs(clampedZoom - stop.value) / stop.value.coerceAtLeast(0.4f) < 0.14f
+                    zoomStops.forEachIndexed { idx, stop ->
+                        val isActiveStop = idx == activeStopIndex
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (isActiveStop) {
+                                        onToggleRuler(true)
+                                    } else {
+                                        latestOnZoom(stop.value)
+                                    }
                                 }
-                                val bgColor by animateColorAsState(
-                                    targetValue = if (isActiveStop) Color.White.copy(alpha = 0.14f) else Color.Transparent,
-                                    animationSpec = tween(180),
-                                    label = "leica_stop_bg",
-                                )
-                                val txtColor by animateColorAsState(
-                                    targetValue = if (isActiveStop) LeicaInk else LeicaMuted,
-                                    animationSpec = tween(180),
-                                    label = "leica_stop_fg",
-                                )
+                                .testTag("zoom_dot_${stop.label.replace('.', '_')}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isActiveStop) {
+                                Surface(
+                                    color = Color(0xFF141416).copy(alpha = 0.56f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.28f)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = activeZoomLabelUpper,
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = TextStyle(
+                                                fontFeatureSettings = "tnum",
+                                                shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1f), 2f),
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            } else {
                                 Box(
                                     modifier = Modifier
-                                        .defaultMinSize(minWidth = 40.dp, minHeight = 32.dp)
+                                        .size(5.dp)
                                         .clip(CircleShape)
-                                        .background(bgColor)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (isActiveStop) {
-                                                onToggleRuler(true)
-                                            } else {
-                                                latestOnZoom(stop.value)
-                                            }
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = if (isActiveStop && !isMacro) activeZoomLabel else "${stop.label}×",
-                                        color = txtColor,
-                                        fontSize = if (isActiveStop) 11.5.sp else 11.sp,
-                                        fontWeight = if (isActiveStop) FontWeight.SemiBold else FontWeight.Normal,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 56.dp, minHeight = 32.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleRuler(true)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "$activeFocalMmLabel · $activeZoomLabel",
-                                    color = LeicaInk,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                        .background(Color.White.copy(alpha = 0.90f)),
                                 )
                             }
                         }
@@ -519,6 +505,92 @@ fun HyperOsZoomControl(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MiCamLinearZoomRuler(
+    normalizedValue: Float,
+    landmarks: List<RulerLandmark>,
+    accentColor: Color,
+    onSetNormalized: (Float) -> Unit,
+    onInteractionStart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    var lastHapticLandmark by remember { mutableFloatStateOf(-1f) }
+    var lastTickBucket by remember { mutableFloatStateOf(-1f) }
+    val latestOnSet by rememberUpdatedState(onSetNormalized)
+    val latestOnStart by rememberUpdatedState(onInteractionStart)
+
+    LaunchedEffect(normalizedValue, landmarks) {
+        val hit = landmarks.firstOrNull { abs(it.normalizedPos - normalizedValue) < 0.018f }
+        if (hit != null && abs(hit.value - lastHapticLandmark) > 0.01f) {
+            lastHapticLandmark = hit.value
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } else if (hit == null) {
+            lastHapticLandmark = -1f
+            val bucket = (normalizedValue * 44f).roundToInt().toFloat()
+            if (lastTickBucket >= 0f && abs(bucket - lastTickBucket) >= 3f) {
+                lastTickBucket = bucket
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } else if (lastTickBucket < 0f) {
+                lastTickBucket = bucket
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    latestOnStart()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    latestOnSet((offset.x / w).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        latestOnStart()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        latestOnSet((offset.x / w).coerceIn(0f, 1f))
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        latestOnSet((change.position.x / w).coerceIn(0f, 1f))
+                    },
+                )
+            },
+    ) {
+        val tickCount = 44
+        val w = size.width
+        val centerY = size.height / 2f
+        val shortTickHalf = 5.5.dp.toPx()
+        val longNeedleHalf = 9.5.dp.toPx()
+        val tickStroke = 1.9.dp.toPx()
+        val needleStroke = 2.6.dp.toPx()
+
+        for (i in 0..tickCount) {
+            val x = w * (i.toFloat() / tickCount.toFloat())
+            drawLine(
+                color = Color.White.copy(alpha = 0.88f),
+                start = Offset(x, centerY - shortTickHalf),
+                end = Offset(x, centerY + shortTickHalf),
+                strokeWidth = tickStroke,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        val needleX = (w * normalizedValue.coerceIn(0f, 1f))
+        drawLine(
+            color = accentColor,
+            start = Offset(needleX, centerY - longNeedleHalf),
+            end = Offset(needleX, centerY + longNeedleHalf),
+            strokeWidth = needleStroke,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -616,7 +688,6 @@ private fun LeicaArcDialCanvas(
         val totalTicks = 72
         val baseLineY = 23.dp.toPx()
 
-        // Straight horizontal Leica precision ruler: ticks smoothly lengthen and brighten approaching center
         for (i in 0..totalTicks) {
             val tickNorm = i.toFloat() / totalTicks.toFloat()
             val x = centerX + tickNorm * scaleSpanPx + offsetPx
@@ -638,7 +709,6 @@ private fun LeicaArcDialCanvas(
                 isMid -> 11.5.dp.toPx()
                 else -> 8.5.dp.toPx()
             }
-            // Smooth center magnification anchored along a crisp horizontal baseline
             val tickHeight = edgeHeight + centerBoost * tickFocus * tickFocus
             val topY = baseLineY - tickHeight
             val strokeW = when {
@@ -668,7 +738,6 @@ private fun LeicaArcDialCanvas(
             )
         }
 
-        // Optical stop labels: continuous Leica spotlight magnification & fade along straight axis
         if (showLabels) {
             for (index in landmarks.indices) {
                 val lm = landmarks[index]
@@ -682,8 +751,6 @@ private fun LeicaArcDialCanvas(
                 if (labelAlpha <= 0.05f) continue
 
                 val stopTickFocus = exp(-(distRatio * distRatio) * 18.0f).coerceIn(0f, 1f)
-
-                // Smoothly glowing accent tick above the stop as it glides through center
                 if (stopTickFocus > 0.05f) {
                     val accentTopY = baseLineY - (10.dp.toPx() + 13.dp.toPx() * stopTickFocus)
                     drawLine(
@@ -695,7 +762,6 @@ private fun LeicaArcDialCanvas(
                     )
                 }
 
-                // Smooth scale & vertical lift as the measurement reaches the center needle
                 val labelScale = 0.58f + 0.48f * focus
                 val labelLiftY = -3.5.dp.toPx() * focus
                 val labelTopY = 30.dp.toPx() + labelLiftY
@@ -716,7 +782,6 @@ private fun LeicaArcDialCanvas(
             }
         }
 
-        // Fixed Leica center index needle with subtle pointer cap
         val needleTop = 3.dp.toPx()
         val needleBot = 24.dp.toPx()
         drawLine(
@@ -741,10 +806,6 @@ private fun LeicaArcDialCanvas(
         }
         drawPath(capPath, color = accentColor)
     }
-}
-
-private fun zoomToFocalMm(zoom: Float): Int {
-    return (zoom * 24f).roundToInt().coerceAtLeast(10)
 }
 
 fun formatZoomBadge(zoom: Float, showSuffix: Boolean): String {

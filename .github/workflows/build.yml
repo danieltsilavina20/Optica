@@ -1,4 +1,4 @@
-name: Build Lightweight Standalone Optica APK
+name: Build Optica APK & Magisk Module (Tucana)
 
 on:
   push:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    name: Build Optica Standalone APK (10 ARM64 NEON Libs)
+    name: Build Optica APK & Magisk Module (10 ARM64 NEON Libs)
     runs-on: ubuntu-latest
 
     steps:
@@ -180,9 +180,29 @@ jobs:
           mkdir -p dist
           cp "$APK_PATH" "$OUT_APK"
 
+      - name: Build Flashable Magisk Module (priv-app + CamX SAT 180)
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build_magisk_zip.sh
+          bash scripts/build_magisk_zip.sh app/build/outputs/apk/debug/app-debug.apk
+          test -s dist/Optica-Tucana-Aperture-Magisk.zip
+          {
+            echo ""
+            echo "### Module Magisk"
+            echo "- **Fichier** : \`dist/Optica-Tucana-Aperture-Magisk.zip\` ($(du -h dist/Optica-Tucana-Aperture-Magisk.zip | cut -f1))"
+            echo "- **Cible** : \`/system/product/priv-app/Aperture/Aperture.apk\` + 10 libs dans \`/system/lib64\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Standalone Lite APK
         uses: actions/upload-artifact@v4
         with:
           name: Optica-Standalone-Lite-APK
           path: dist/Optica-Standalone-Lite.apk
+          if-no-files-found: error
+
+      - name: Upload Magisk Module ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Optica-Tucana-Aperture-Magisk
+          path: dist/Optica-Tucana-Aperture-Magisk.zip
           if-no-files-found: error
